@@ -81,8 +81,11 @@ export async function getMarket(now = new Date()): Promise<MarketSnapshot> {
     getNewsFeed(),
     readRefreshState(),
   ]);
-  const dataUpdatedAt =
-    refreshState.lastSuccessAt ?? football.fetchedAt ?? news.fetchedAt;
+  // Show the older feed timestamp so a partial refresh does not imply that both feeds are current.
+  const feedTimes = [football.fetchedAt, news.fetchedAt]
+    .filter((value): value is string => value != null && Number.isFinite(Date.parse(value)))
+    .sort((a, b) => Date.parse(a) - Date.parse(b));
+  const dataUpdatedAt = feedTimes[0] ?? refreshState.lastSuccessAt;
   const key = [
     asOf,
     football.fetchedAt ?? "",

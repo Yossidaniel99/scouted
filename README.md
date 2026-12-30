@@ -29,6 +29,6 @@ This repo includes `render.yaml` for a free web service and a free Postgres data
 
 `npm start` applies `migrations/*.sql` before the server starts. `API_FOOTBALL_KEY` can be left empty. Free Render Postgres expires after 30 days, and a free web service spins down after inactivity.
 
-`.github/workflows/keepalive.yml` pings `/healthz` every 10 minutes so the free instance stays awake.
+`.github/workflows/keepalive.yml` wakes Scouted around the twice-daily refresh times and a few times during the day to catch completed matches. Render lets the free instance sleep between these wake-ups, preserving the workspace's shared free instance-hours.
 
 Optional fetch overrides for local tests: `THESPORTSDB_BASE_URL`, `API_FOOTBALL_BASE_URL`, `NEWS_BBC_RSS_URL`, `NEWS_GUARDIAN_RSS_URL`, `NEWS_ESPN_RSS_URL`, `FETCH_TIMEOUT_MS`.

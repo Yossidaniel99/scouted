@@ -1,4 +1,4 @@
-import { sql } from "./db";
+import { sql, withTransaction } from "./db";
 
 export type RefreshStateRow = {
   lastSuccessAt: string | null;
@@ -80,24 +80,41 @@ export async function markRefreshSuccess(
 
 export async function replaceTrackedFixtures(
   fixtures: TrackedFixtureRow[],
+  preservePrevious = false,
 ): Promise<void> {
-  await sql("delete from tracked_fixtures");
-  for (const fixture of fixtures) {
-    await sql(
-      `insert into tracked_fixtures (
-           fixture_key, source, kickoff_at, estimated_end_at, home_team, away_team, status, updated_at
-         ) values ($1, $2, $3::timestamptz, $4::timestamptz, $5, $6, $7, now())`,
-      [
-        fixture.fixtureKey,
-        fixture.source,
-        fixture.kickoffAt,
-        fixture.estimatedEndAt,
-        fixture.homeTeam,
-        fixture.awayTeam,
-        fixture.status,
-      ],
-    );
-  }
+  await withTransaction(async (tx) => {
+    if (preservePrevious) {
+      await tx.query(
+        "delete from tracked_fixtures where estimated_end_at + interval '20 minutes' <= now()",
+      );
+    } else {
+      await tx.query("delete from tracked_fixtures");
+    }
+    for (const fixture of fixtures) {
+      await tx.query(
+        `insert into tracked_fixtures (
+             fixture_key, source, kickoff_at, estimated_end_at, home_team, away_team, status, updated_at
+           ) values ($1, $2::text, $3::timestamptz, $4::timestamptz, $5, $6, $7, now())
+           on conflict (fixture_key) do update set
+             source = excluded.source,
+             kickoff_at = excluded.kickoff_at,
+             estimated_end_at = excluded.estimated_end_at,
+             home_team = excluded.home_team,
+             away_team = excluded.away_team,
+             status = excluded.status,
+             updated_at = now()`,
+        [
+          fixture.fixtureKey,
+          fixture.source,
+          fixture.kickoffAt,
+          fixture.estimatedEndAt,
+          fixture.homeTeam,
+          fixture.awayTeam,
+          fixture.status,
+        ],
+      );
+    }
+  });
 }
 
 export async function nextTrackedPostMatchAt(

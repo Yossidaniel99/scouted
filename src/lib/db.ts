@@ -149,6 +149,41 @@ async function startLocal(): Promise<PGlite> {
   }
 }
 
+export async function withRefreshLock(fn: () => Promise<void>): Promise<boolean> {
+  assertDatabaseReady();
+  if (databaseUrl === "") {
+    await fn();
+    return true;
+  }
+  cache.dbPool ??= new pg.Pool(poolConfig());
+  const client = await cache.dbPool.connect();
+  let locked = false;
+  let broken = false;
+  const onError = () => {
+    broken = true;
+  };
+  client.on("error", onError);
+  try {
+    const result = await client.query<{ locked: boolean }>(
+      "select pg_try_advisory_lock(7272742) as locked",
+    );
+    locked = result.rows[0]?.locked === true;
+    if (!locked) return false;
+    await fn();
+    return true;
+  } finally {
+    if (locked && !broken) {
+      try {
+        await client.query("select pg_advisory_unlock(7272742)");
+      } catch {
+        broken = true;
+      }
+    }
+    client.removeListener("error", onError);
+    client.release(broken);
+  }
+}
+
 export function asNumber(value: unknown): number {
   if (typeof value === "number") return value;
   if (typeof value === "string") return Number(value);

@@ -5,21 +5,19 @@ export async function fetchWithTimeout(
   init: RequestInit = {},
   timeoutMs = FETCH_TIMEOUT_MS,
 ): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  // The signal must remain active while the caller reads the response body.
+  const timeout = AbortSignal.timeout(timeoutMs);
   try {
     return await fetch(url, {
       ...init,
-      signal: controller.signal,
+      signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
       cache: "no-store",
     });
   } catch (error) {
-    if (error instanceof Error && error.name === "AbortError") {
+    if (timeout.aborted) {
       throw new Error(`timeout after ${timeoutMs}ms`);
     }
     throw error;
-  } finally {
-    clearTimeout(timer);
   }
 }
 

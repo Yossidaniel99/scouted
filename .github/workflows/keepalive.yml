@@ -1,27 +1,46 @@
 name: keepalive
 
+# Wake Scouted periodically without keeping the free instance running all month.
+# Render free web services share 750 instance-hours per workspace per month.
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    # 08:05 and 20:05 Asia/Jerusalem in winter (UTC+2), and both times in summer (UTC+3).
+    - cron: "5 5,6,17,18 * * *"
+    # Additional daytime and evening wake-ups to catch completed matches.
+    - cron: "5 9,12,15,21,23 * * *"
   workflow_dispatch:
+
+concurrency:
+  group: scouted-keepalive
+  cancel-in-progress: false
 
 jobs:
   ping:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - name: Wake Scouted and check /healthz
         run: |
           set -u
           url="https://scouted-bbka.onrender.com/healthz"
-          for attempt in 1 2 3 4 5 6; do
-            echo "Attempt ${attempt}: ${url}"
-            if curl -fsS --max-time 90 "$url"; then
-              echo
-              echo "healthz ok"
-              exit 0
-            fi
-            sleep $((attempt * 10))
-          done
-          echo "healthz failed after retries"
-          exit 1
+
+          ping() {
+            for attempt in 1 2 3 4 5 6; do
+              echo "Attempt ${attempt}: ${url}"
+              if curl -fsS --max-time 90 "$url"; then
+                echo
+                echo "healthz ok"
+                return 0
+              fi
+              sleep $((attempt * 10))
+            done
+            echo "healthz failed after retries"
+            return 1
+          }
+
+          ping || exit 1
+          # A single follow-up gives a long background refresh time to finish.
+          sleep 300
+          ping

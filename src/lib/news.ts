@@ -1,7 +1,7 @@
 import { foldName, readCache, writeCache } from "./cache";
 import { envUrl, fetchWithTimeout } from "./external-fetch";
 import { PLAYERS, type Player } from "./players";
-import { readSnapshot, writeSnapshot } from "./snapshots";
+import { readSnapshot, readSnapshotForRefresh, writeSnapshot } from "./snapshots";
 
 export type NewsItem = {
   id: string;
@@ -95,23 +95,33 @@ export function newsForPlayer(feed: NewsFeed, playerId: string): NewsItem[] {
 }
 
 export async function refreshNewsFeed(): Promise<NewsFeed> {
-  const previous = await getNewsFeed();
+  const stored = await readSnapshotForRefresh<NewsFeed>("news");
+  const previous = stored ? { ...stored.payload, fetchedAt: stored.fetchedAt } : emptyNewsFeed();
   const baseline = previous.fetchedAt ? previous : null;
   const feeds = newsFeeds();
   const collected: NewsItem[] = [];
   const errors: string[] = [];
+  const failedSources = new Set<string>();
   await Promise.all(
     feeds.map(async (feed) => {
       try {
         const xml = await fetchText(feed.url);
+        if (!/<(?:rss|rdf:RDF|feed)(?:\s|>)/i.test(xml)) {
+          throw new Error("Response was not an RSS feed");
+        }
         collected.push(...parseFeed(xml, feed.source));
       } catch (error) {
+        failedSources.add(feed.source);
         const message = error instanceof Error ? error.message : "fetch failed";
         errors.push(`${feed.source}: ${message}`);
         console.error(`[refresh] news ${feed.source}: ${message}`);
       }
     }),
   );
+
+  if (collected.length === 0 && errors.length > 0) {
+    throw new Error(`News refresh failed; previous snapshot retained. ${errors.join("; ")}`);
+  }
 
   if (collected.length === 0) {
     if (baseline) return baseline;
@@ -127,7 +137,8 @@ export async function refreshNewsFeed(): Promise<NewsFeed> {
   }
 
   const byUrl = new Map<string, NewsItem>();
-  for (const item of collected) {
+  const retained = (baseline?.items ?? []).filter((item) => failedSources.has(item.source));
+  for (const item of [...collected, ...retained]) {
     if (!byUrl.has(item.url)) byUrl.set(item.url, item);
   }
   const items = [...byUrl.values()].sort((a, b) =>
@@ -152,7 +163,9 @@ function parseFeed(xml: string, source: string): NewsItem[] {
     const url = decodeXml(tagText(block, "link") || tagText(block, "guid"));
     const publishedRaw = tagText(block, "pubDate") || tagText(block, "dc:date");
     if (!headline || !url) continue;
-    const publishedAt = toIso(publishedRaw);
+    const published = Date.parse(publishedRaw);
+    if (!publishedRaw || Number.isNaN(published) || !/^https?:\/\//i.test(url)) continue;
+    const publishedAt = new Date(published).toISOString();
     const playerIds = matchPlayers(headline);
     if (playerIds.length === 0) continue;
     const impact = classifyHeadline(headline);
@@ -254,12 +267,6 @@ function decodeXml(value: string): string {
     .replace(/&#39;/g, "'")
     .replace(/&apos;/g, "'")
     .trim();
-}
-
-function toIso(value: string): string {
-  const parsed = Date.parse(value);
-  if (Number.isNaN(parsed)) return new Date().toISOString();
-  return new Date(parsed).toISOString();
 }
 
 async function fetchText(url: string): Promise<string> {
