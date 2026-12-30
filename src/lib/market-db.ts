@@ -1,3 +1,4 @@
+import { isMediaEnabled } from "./media-flag";
 import { TOP_5_LEAGUES, type PositionGroup } from "./club-meta";
 import { asNumber, sql } from "./db";
 import { seedLegacyPlayersIfNeeded } from "./universe-sync";
@@ -185,8 +186,8 @@ function toCardItem(row: DbPlayerRow): PlayerCardItem {
     club: row.club,
     clubShort: row.club_short,
     clubColor: row.club_color,
-    clubLogoUrl: row.club_logo_url,
-    photoUrl: row.photo_url,
+    clubLogoUrl: isMediaEnabled() ? row.club_logo_url : null,
+    photoUrl: isMediaEnabled() ? row.photo_url : null,
     leagueId: row.league_id,
     league: row.league,
     shirtNumber: row.shirt_number,

@@ -165,11 +165,18 @@ const LEGACY_LEAGUE_ID: Record<string, number | null> = {
  * Ensures all 48 legacy players exist in the players table with their exact
  * legacy IDs so no existing holdings, trades, or URLs ever break.
  */
+let legacySeedDone = false;
+
 export async function seedLegacyPlayersIfNeeded(): Promise<void> {
+  if (legacySeedDone) return;
   const asOf = new Date().toISOString().slice(0, 10);
   const existing = await sql<{ id: string }>("select id from players where is_legacy_48 = true");
   const existingIds = new Set(existing.map((r) => r.id));
   const missing = PLAYERS.filter((p) => !existingIds.has(p.id));
+  if (missing.length === 0) {
+    legacySeedDone = true;
+    return;
+  }
 
   for (const p of missing) {
     const { position, positionGroup } = normalizePosition(p.position);
@@ -211,6 +218,7 @@ export async function seedLegacyPlayersIfNeeded(): Promise<void> {
   }
 
   await syncPricesFromPriceHistory();
+  legacySeedDone = true;
 }
 
 export async function syncStandings(): Promise<number> {
