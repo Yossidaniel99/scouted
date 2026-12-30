@@ -65,6 +65,31 @@ export async function GET(request: Request) {
       remainingApiFootballBudget(),
     ]);
 
+    const valuationRows = await sql<Record<string, string | number>>(
+      "select " +
+      "count(*) filter (where rebase_pending and merged_into is null) as pending_resets, " +
+      "count(*) filter (where is_legacy_48 and api_player_id is not null) as legacy_linked, " +
+      "count(*) filter (where is_legacy_48) as legacy_total, " +
+      "count(*) filter (where merged_into is not null) as merged, " +
+      "count(*) filter (where merged_into is null and target_price is not null and abs(current_price - target_price) > 0.011) as divergent " +
+      "from players",
+    );
+    const unmatchedLegacy = await sql<{ id: string }>(
+      "select id from players where is_legacy_48 = true and api_player_id is null order by id",
+    );
+    const mergedRemnants = await sql<{ cnt: string | number }>(
+      "select (" +
+      "(select count(*) from holdings h join players p on p.id=h.player_id where p.merged_into is not null) + " +
+      "(select count(*) from trades t join players p on p.id=t.player_id where p.merged_into is not null) + " +
+      "(select count(*) from price_history h join players p on p.id=h.player_id where p.merged_into is not null)" +
+      ") as cnt",
+    );
+    const valuation = {
+      ...Object.fromEntries(Object.entries(valuationRows[0] ?? {}).map(([k, v]) => [k, asNumber(v)])),
+      unmatchedLegacy: unmatchedLegacy.map((r) => r.id),
+      recordsOnMergedPlayers: asNumber(mergedRemnants[0]?.cnt ?? 0),
+    };
+
     const mem = process.memoryUsage();
     const activePlayers = statusCounts
       .filter((r) => r.active)
@@ -83,6 +108,7 @@ export async function GET(request: Request) {
       {
         status: "ok",
         showMedia: isMediaEnabled(),
+        valuation,
         players: {
           total: activePlayers + inactivePlayers,
           active: activePlayers,

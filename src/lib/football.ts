@@ -1,3 +1,4 @@
+import { sql } from "./db";
 import {
   canSpendApiFootball,
   noteApiFootballHeaders,
@@ -646,6 +647,18 @@ async function loadApiFootballData(previous: FootballFeed | null): Promise<{
   }
 
   const idMap = await loadApiPlayerIds(season, notes);
+  // The universe database is authoritative for linked legacy identities.
+  try {
+    const linked = await sql<{ id: string; api_player_id: number; api_team_id: number | null }>(
+      "select id, api_player_id, api_team_id from players where is_legacy_48 = true and api_player_id is not null and merged_into is null",
+    );
+    for (const row of linked) {
+      idMap[row.id] = row.api_player_id;
+      if (row.api_team_id != null) idMap[row.id + ":team"] = row.api_team_id;
+    }
+  } catch (error) {
+    console.warn("[football] could not read linked player identities:", error instanceof Error ? error.message : String(error));
+  }
   const teamIds = new Set<number>();
   for (const player of PLAYERS) {
     const teamId = idMap[`${player.id}:team`];

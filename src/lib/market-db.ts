@@ -319,6 +319,14 @@ export async function queryMarketPlayers(
   };
 }
 
+export async function getMergedPlayerRedirect(id: string): Promise<string | null> {
+  const rows = await sql<{ merged_into: string | null }>(
+    "select merged_into from players where id = $1 limit 1",
+    [id],
+  );
+  return rows[0]?.merged_into ?? null;
+}
+
 export async function getPlayerDetailById(id: string): Promise<PlayerDetail | null> {
   await seedLegacyPlayersIfNeeded();
   const rows = await sql<DbPlayerRow>("select * from players where id = $1 limit 1", [id]);

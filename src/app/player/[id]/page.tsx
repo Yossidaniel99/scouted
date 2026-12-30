@@ -1,11 +1,11 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 import { PlayerAvatar } from "@/components/PlayerAvatar";
 import { PriceChart } from "@/components/Sparkline";
 import { TradePanel } from "@/components/TradePanel";
 import { getSessionUser } from "@/lib/auth";
 import { formatCoins, formatPct } from "@/lib/format";
-import { getPlayerDetailById } from "@/lib/market-db";
+import { getMergedPlayerRedirect, getPlayerDetailById } from "@/lib/market-db";
 import type { DailyValuationResult } from "@/lib/valuation";
 import { isMediaEnabled } from "@/lib/media-flag";
 import { getNewsFeed, newsForPlayer } from "@/lib/news";
@@ -21,6 +21,8 @@ export default async function PlayerPage({
 }) {
   ensureRefreshLoop();
   const { id } = await params;
+  const canonical = await getMergedPlayerRedirect(id);
+  if (canonical) permanentRedirect("/player/" + encodeURIComponent(canonical));
   const detail = await getPlayerDetailById(id);
   if (!detail) notFound();
 
@@ -167,6 +169,21 @@ export default async function PlayerPage({
             Season stats, ratings, and match log below are live from API-Football.
           </p>
         )}
+        {priceHistory
+          .filter((h) =>
+            h.factors != null &&
+            typeof h.factors === "object" &&
+            !Array.isArray(h.factors) &&
+            "reset" in (h.factors as Record<string, unknown>),
+          )
+          .map((h) => {
+            const reset = (h.factors as DailyValuationResult).reset;
+            return reset ? (
+              <p key={h.date} className="muted" style={{ margin: "10px 0 0", fontSize: 12, lineHeight: 1.45 }}>
+                {h.date} · {reset.note}
+              </p>
+            ) : null;
+          })}
       </div>
 
       {/* Valuation Breakdown */}
@@ -197,8 +214,8 @@ export default async function PlayerPage({
             <StatTile label="Model Target (T)" value={formatCoins(breakdown.targetPrice)} />
           </div>
           <div className="muted" style={{ fontSize: 12, lineHeight: 1.5 }}>
-            Model {breakdown.modelVersion} · T = V × P(form) × N(news) · daily step 30%
-            toward T (capped ±6%/day{breakdown.capped ? ", cap applied today" : ""}).
+            Model {breakdown.modelVersion} · T = V × P(form) × N(news) · daily price moves
+            to T, capped at ±6%/day{breakdown.capped ? " (cap applied today)" : ""}.
             No demand factor, no simulated drift.
           </div>
         </div>
