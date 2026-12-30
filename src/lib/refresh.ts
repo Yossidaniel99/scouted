@@ -65,6 +65,12 @@ export async function refreshDecision(now = new Date()): Promise<RefreshDecision
     if (!feed?.apiFootballKeyPresent || !feed.apiFootballUpdatedAt) {
       return { needed: true, reason: "api-football-missing" };
     }
+    // Snapshots written before per-player recent ratings have no fixture label.
+    // Refresh once so ratings are not stuck on the old 8-day window until the next slot.
+    const games = feed.games ?? [];
+    if (games.length > 0 && !games.some((game) => Boolean(game.fixture))) {
+      return { needed: true, reason: "recent-ratings-missing" };
+    }
   }
   const slot = mostRecentSlot(now);
   if (lastSuccess < slot.getTime()) {
