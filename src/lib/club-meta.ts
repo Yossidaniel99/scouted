@@ -25,32 +25,59 @@ export const TOP_5_LEAGUES: readonly TopLeague[] = [
 ] as const;
 
 /**
- * Additional tradeable leagues. Strengths keep the published top-5 coefficients
- * unchanged and place each new league on the same log Transfermarkt-average
- * scale fitted to those five strengths (see /methodology).
+ * Extra leagues are synced in the background. Their published strength stays at
+ * the model's existing "other leagues" prior (0.85) until the production
+ * API-Football fee calibration writes a shrunk estimate.
  */
+export const EXTRA_LEAGUE_STRENGTH_PRIOR = 0.85;
+
 export const EXTRA_LEAGUES: readonly TopLeague[] = [
-  { id: 94, name: "Primeira Liga", shortName: "PLG", country: "Portugal", flag: "🇵🇹", strength: 0.83, teamCount: 18, calendar: "european", floor: 0.6, ceilingScale: 0.75 },
-  { id: 40, name: "Championship", shortName: "CH", country: "England", flag: "🏴󠁧󠁢󠁥󠁮󠁧󠁿", strength: 0.81, teamCount: 24, calendar: "european", floor: 0.6, ceilingScale: 0.72 },
-  { id: 88, name: "Eredivisie", shortName: "ERE", country: "Netherlands", flag: "🇳🇱", strength: 0.78, teamCount: 18, calendar: "european", floor: 0.55, ceilingScale: 0.7 },
-  { id: 144, name: "Belgian Pro League", shortName: "BPL", country: "Belgium", flag: "🇧🇪", strength: 0.74, teamCount: 18, calendar: "european", floor: 0.5, ceilingScale: 0.68 },
-  { id: 253, name: "MLS", shortName: "MLS", country: "USA", flag: "🇺🇸", strength: 0.69, teamCount: 30, calendar: "calendar", floor: 0.5, ceilingScale: 0.65 },
+  { id: 94, name: "Primeira Liga", shortName: "PLG", country: "Portugal", flag: "🇵🇹", strength: EXTRA_LEAGUE_STRENGTH_PRIOR, teamCount: 18, calendar: "european", floor: 0.6, ceilingScale: 0.75 },
+  { id: 40, name: "Championship", shortName: "CH", country: "England", flag: "🏴󠁧󠁢󠁥󠁮󠁧󠁿", strength: EXTRA_LEAGUE_STRENGTH_PRIOR, teamCount: 24, calendar: "european", floor: 0.6, ceilingScale: 0.72 },
+  { id: 88, name: "Eredivisie", shortName: "ERE", country: "Netherlands", flag: "🇳🇱", strength: EXTRA_LEAGUE_STRENGTH_PRIOR, teamCount: 18, calendar: "european", floor: 0.55, ceilingScale: 0.7 },
+  { id: 144, name: "Belgian Pro League", shortName: "BPL", country: "Belgium", flag: "🇧🇪", strength: EXTRA_LEAGUE_STRENGTH_PRIOR, teamCount: 18, calendar: "european", floor: 0.5, ceilingScale: 0.68 },
+  { id: 253, name: "MLS", shortName: "MLS", country: "USA", flag: "🇺🇸", strength: EXTRA_LEAGUE_STRENGTH_PRIOR, teamCount: 30, calendar: "calendar", floor: 0.5, ceilingScale: 0.65 },
 ] as const;
 
-export const TRADEABLE_LEAGUES: readonly TopLeague[] = [...TOP_5_LEAGUES, ...EXTRA_LEAGUES];
+export const SYNC_LEAGUES: readonly TopLeague[] = [...TOP_5_LEAGUES, ...EXTRA_LEAGUES];
+
+/** @deprecated Use visibleLeagues() for UI and SYNC_LEAGUES for data refresh. */
+export const TRADEABLE_LEAGUES: readonly TopLeague[] = SYNC_LEAGUES;
 
 export const TOP_5_LEAGUE_BY_ID = new Map<number, TopLeague>(
   TOP_5_LEAGUES.map((league) => [league.id, league]),
 );
 
-export const TRADEABLE_LEAGUE_BY_ID = new Map<number, TopLeague>(
-  TRADEABLE_LEAGUES.map((league) => [league.id, league]),
+export const EXTRA_LEAGUE_BY_ID = new Map<number, TopLeague>(
+  EXTRA_LEAGUES.map((league) => [league.id, league]),
 );
 
-export const UNIVERSE_LABEL = "Europe's top leagues + MLS";
+export const SYNC_LEAGUE_BY_ID = new Map<number, TopLeague>(
+  SYNC_LEAGUES.map((league) => [league.id, league]),
+);
+
+export const TRADEABLE_LEAGUE_BY_ID = SYNC_LEAGUE_BY_ID;
+
+export function visibleLeagues(extraEnabled: boolean): readonly TopLeague[] {
+  return extraEnabled ? SYNC_LEAGUES : TOP_5_LEAGUES;
+}
+
+export function universeLabel(extraEnabled: boolean): string {
+  return extraEnabled ? "Europe's top leagues + MLS" : "Top 5 European leagues";
+}
+
+export function isSyncedLeague(leagueId: number | null | undefined): boolean {
+  return leagueId != null && SYNC_LEAGUE_BY_ID.has(leagueId);
+}
+
+export function isVisibleLeague(leagueId: number | null | undefined, extraEnabled: boolean): boolean {
+  if (leagueId == null) return false;
+  if (TOP_5_LEAGUE_BY_ID.has(leagueId)) return true;
+  return extraEnabled && EXTRA_LEAGUE_BY_ID.has(leagueId);
+}
 
 export function isTradeableLeague(leagueId: number | null | undefined): boolean {
-  return leagueId != null && TRADEABLE_LEAGUE_BY_ID.has(leagueId);
+  return isSyncedLeague(leagueId);
 }
 
 const CLUB_META: Record<string, { short: string; color: string }> = {

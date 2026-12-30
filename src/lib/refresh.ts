@@ -15,7 +15,9 @@ import {
   seedLegacyPlayersIfNeeded,
 } from "./universe-sync";
 import { careerBackfillProgress, startCareerBackfillDrain } from "./career-backfill";
-import { TRADEABLE_LEAGUES } from "./club-meta";
+import { SYNC_LEAGUES } from "./club-meta";
+import { extraLeaguesEnabled } from "./extra-leagues-flag";
+import { runLeagueCalibration } from "./league-calibration";
 import { rebuildCareerValuesFromStoredStats } from "./career-store";
 import { loadPriorSeasonStatsIfNeeded } from "./prior-seasons";
 import { repairDisplayedQuotesFromHistory } from "./quote-repair";
@@ -70,7 +72,7 @@ export async function refreshDecision(now = new Date()): Promise<RefreshDecision
   }
   if (apiFootballKey()) {
     const covered = new Set(universeLeagueRows.map((row) => row.league_id));
-    if (TRADEABLE_LEAGUES.some((league) => !covered.has(league.id))) {
+    if (SYNC_LEAGUES.some((league) => !covered.has(league.id))) {
       return { needed: true, reason: "universe-missing" };
     }
   }
@@ -269,6 +271,15 @@ async function runCareerMaintenance(reason: string): Promise<void> {
   } catch (error) {
     console.warn(
       `[career] backfill failed (${reason}): ${
+        error instanceof Error ? error.message : "unknown error"
+      }`,
+    );
+  }
+  try {
+    await runLeagueCalibration(extraLeaguesEnabled());
+  } catch (error) {
+    console.warn(
+      `[calibration] failed (${reason}): ${
         error instanceof Error ? error.message : "unknown error"
       }`,
     );

@@ -1,5 +1,6 @@
 import { MarketBrowser } from "@/components/MarketBrowser";
-import type { PositionGroup } from "@/lib/club-meta";
+import { universeLabel, visibleLeagues, type PositionGroup } from "@/lib/club-meta";
+import { extraLeaguesEnabled } from "@/lib/extra-leagues-flag";
 import { queryMarketPlayers, type MarketSort } from "@/lib/market-db";
 import { isMediaEnabled } from "@/lib/media-flag";
 import { ensureRefreshLoop } from "@/lib/refresh";
@@ -60,7 +61,7 @@ export default async function ProspectsPage({
       <div>
         <h1 style={{ margin: 0, letterSpacing: "-0.04em" }}>U23 Prospects</h1>
         <p className="muted" style={{ margin: "6px 0 0" }}>
-          Players aged 23 and under across Europe&apos;s top leagues + MLS.
+          Players aged 23 and under across {universeLabel(extraLeaguesEnabled())}.
         </p>
       </div>
       <MarketBrowser
@@ -70,6 +71,7 @@ export default async function ProspectsPage({
         totalPages={result.totalPages}
         clubs={result.clubs}
         showMedia={isMediaEnabled()}
+        leagues={visibleLeagues(extraLeaguesEnabled())}
         basePath="/prospects"
         current={{
           tab: "u23",

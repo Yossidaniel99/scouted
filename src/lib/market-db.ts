@@ -2,7 +2,8 @@ import { loadPriorSeasonStatsIfNeeded } from "@/lib/prior-seasons";
 import { loadCareerChart, type CareerChartPayload } from "./career-store";
 import { FORM_RANK_SQL, RECENT_MINUTES_SQL } from "./form-rank";
 import { isMediaEnabled } from "./media-flag";
-import { TRADEABLE_LEAGUES, type PositionGroup } from "./club-meta";
+import { visibleLeagues, type PositionGroup } from "./club-meta";
+import { extraLeaguesEnabled } from "./extra-leagues-flag";
 import { asNumber, sql } from "./db";
 import { seedLegacyPlayersIfNeeded } from "./universe-sync";
 
@@ -253,14 +254,16 @@ export async function queryMarketPlayers(
   const page = Math.max(1, params.page ?? 1);
   const offset = (page - 1) * pageSize;
 
+  const visibleIds = visibleLeagues(extraLeaguesEnabled()).map((league) => league.id);
   const where: string[] = ["active = true"];
   const args: unknown[] = [];
   const pushArg = (val: unknown) => {
     args.push(val);
     return `$${args.length}`;
   };
+  where.push(`league_id = any(${pushArg(visibleIds)}::int[])`);
 
-  if (params.leagueId && TRADEABLE_LEAGUES.some((l) => l.id === params.leagueId)) {
+  if (params.leagueId && visibleIds.includes(params.leagueId)) {
     where.push(`league_id = ${pushArg(params.leagueId)}`);
   }
   if (params.clubId && Number.isInteger(params.clubId)) {
@@ -322,7 +325,8 @@ export async function queryMarketPlayers(
           [params.leagueId],
         )
       : sql<{ api_team_id: number; name: string; league_id: number }>(
-          "select api_team_id, name, league_id from teams order by name asc",
+          "select api_team_id, name, league_id from teams where league_id = any($1::int[]) order by name asc",
+          [visibleIds],
         ),
   ]);
 
@@ -518,40 +522,46 @@ export async function getHomeHighlights(): Promise<{
   totalActive: number;
 }> {
   await seedLegacyPlayersIfNeeded();
+  const visibleIds = visibleLeagues(extraLeaguesEnabled()).map((league) => league.id);
   const [u23Rows, moverRows, hotRows, ratedRows, leagueRows] = await Promise.all([
     sql<DbPlayerRow>(
       `select players.*, ${RECENT_MINUTES_SQL} from players
-       where active = true and age is not null and age <= 23
+       where active = true and league_id = any($1::int[]) and age is not null and age <= 23
        order by current_price desc, recent_avg_rating desc nulls last
        limit 4`,
+      [visibleIds],
     ),
     sql<DbPlayerRow>(
       `select players.*, ${RECENT_MINUTES_SQL} from players
-       where active = true and change_pct <> 0
+       where active = true and league_id = any($1::int[]) and change_pct <> 0
        order by abs(change_pct) desc, current_price desc
        limit 4`,
+      [visibleIds],
     ),
     sql<DbPlayerRow>(
       `select players.*, ${RECENT_MINUTES_SQL} from players
-       where active = true
+       where active = true and league_id = any($1::int[])
        order by traded_volume_7d desc, current_price desc
        limit 4`,
+      [visibleIds],
     ),
     sql<DbPlayerRow>(
       `select players.*, ${RECENT_MINUTES_SQL} from players
-       where active = true
+       where active = true and league_id = any($1::int[])
          and recent_avg_rating is not null
          and recent_games_count >= 3
          and ${FORM_RANK_SQL}
        order by recent_avg_rating desc, season_minutes desc
        limit 4`,
+      [visibleIds],
     ),
     sql<{ league: string; league_id: number | null; cnt: string | number }>(
       `select league, league_id, count(*) as cnt
        from players
-       where active = true
+       where active = true and league_id = any($1::int[])
        group by league, league_id
        order by cnt desc`,
+      [visibleIds],
     ),
   ]);
 

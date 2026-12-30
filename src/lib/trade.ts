@@ -1,6 +1,8 @@
 import { asNumber, withTransaction } from "./db";
 import { round2 } from "./format";
 import { seedLegacyPlayersIfNeeded } from "./universe-sync";
+import { isVisibleLeague } from "./club-meta";
+import { extraLeaguesEnabled } from "./extra-leagues-flag";
 
 export type TradeSide = "buy" | "sell";
 
@@ -106,8 +108,9 @@ export async function executeTrade(input: {
       active: boolean;
       price_valued: boolean;
       rebase_pending: boolean;
+      league_id: number | null;
     }>(
-      "select id, current_price, active, price_valued, rebase_pending from players where id = $1 for share",
+      "select id, current_price, active, price_valued, rebase_pending, league_id from players where id = $1 for share",
       [canonicalId],
     );
     const player = players.rows[0];
@@ -116,6 +119,13 @@ export async function executeTrade(input: {
     if (input.side === "buy" && !player.active) {
       throw new TradeError(
         "This player is no longer active in the tradeable leagues. Existing holders can still sell.",
+        400,
+      );
+    }
+
+    if (input.side === "buy" && !isVisibleLeague(player.league_id, extraLeaguesEnabled())) {
+      throw new TradeError(
+        "This player is not in the current tradeable universe. Existing holders can still sell.",
         400,
       );
     }

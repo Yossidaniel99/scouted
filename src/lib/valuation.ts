@@ -1,4 +1,9 @@
-import { TRADEABLE_LEAGUE_BY_ID } from "./club-meta";
+import {
+  EXTRA_LEAGUE_BY_ID,
+  EXTRA_LEAGUE_STRENGTH_PRIOR,
+  SYNC_LEAGUE_BY_ID,
+  TOP_5_LEAGUE_BY_ID,
+} from "./club-meta";
 
 export type PositionGroup = "GK" | "DF" | "MF" | "FW";
 
@@ -17,7 +22,7 @@ function round2(value: number): number {
  * No demand factor. Contract length and national-team caps are unavailable in API-Football.
  */
 export const MODEL_META = {
-  version: "v1.3",
+  version: "v1.2",
   calibrationDate: "2026-12-30",
   calibrationSample: 800,
   calibrationUniverse: 2847,
@@ -64,8 +69,21 @@ const CEILING_BY_POS: Record<PositionGroup, number> = {
 };
 
 const FLOOR_BY_LEAGUE: Record<number, number> = Object.fromEntries(
-  [...TRADEABLE_LEAGUE_BY_ID.values()].map((league) => [league.id, league.floor]),
+  [...SYNC_LEAGUE_BY_ID.values()].map((league) => [league.id, league.floor]),
 );
+
+const calibratedStrength = new Map<number, number>();
+
+export function setCalibratedLeagueStrengths(
+  rows: Array<{ leagueId: number; strength: number }>,
+): void {
+  calibratedStrength.clear();
+  for (const row of rows) {
+    if (!EXTRA_LEAGUE_BY_ID.has(row.leagueId)) continue;
+    if (!Number.isFinite(row.strength)) continue;
+    calibratedStrength.set(row.leagueId, row.strength);
+  }
+}
 
 export const CURRENT_PERFORMANCE = {
   baselineRating: 6.75,
@@ -92,6 +110,8 @@ export type ModelValueInput = {
   recentMinutes: number;
   /** Multi-season baseline. When present, replaces current-season minutes, rating and production in V. */
   baseline?: SeasonBaseline | null;
+  /** Used by the fee calibration grid search. Live pricing leaves this unset. */
+  leagueStrengthOverride?: number | null;
 };
 
 export type SeasonStatSlice = {
@@ -197,8 +217,13 @@ function round4(value: number): number {
 }
 
 export function leagueStrengthFor(leagueId: number | null): number {
-  if (leagueId == null) return 0.85;
-  return TRADEABLE_LEAGUE_BY_ID.get(leagueId)?.strength ?? 0.85;
+  if (leagueId == null) return EXTRA_LEAGUE_STRENGTH_PRIOR;
+  const top = TOP_5_LEAGUE_BY_ID.get(leagueId);
+  if (top) return top.strength;
+  const calibrated = calibratedStrength.get(leagueId);
+  if (calibrated != null) return calibrated;
+  if (EXTRA_LEAGUE_BY_ID.has(leagueId)) return EXTRA_LEAGUE_STRENGTH_PRIOR;
+  return EXTRA_LEAGUE_STRENGTH_PRIOR;
 }
 
 
@@ -257,7 +282,10 @@ export function computeExchangeXIValue(input: ModelValueInput): ModelValueBreakd
   const ageDev2 = ageDev * ageDev;
   const ageOver29 = Math.max(0, age - 29) / 5;
 
-  const lgStrength = leagueStrengthFor(input.leagueId);
+  const lgStrength =
+    input.leagueStrengthOverride != null && Number.isFinite(input.leagueStrengthOverride)
+      ? input.leagueStrengthOverride
+      : leagueStrengthFor(input.leagueId);
   const teamCount = Math.max(2, input.leagueTeamCount ?? 20);
   const rank = clamp(input.standingRank ?? Math.ceil(teamCount / 2), 1, teamCount);
   const rankNorm = 1 - (rank - 1) / (teamCount - 1);
@@ -385,7 +413,7 @@ export function computeExchangeXIValue(input: ModelValueInput): ModelValueBreakd
   // Sanity layer 2: floors & ceilings by league and position
   const floor = input.leagueId != null ? (FLOOR_BY_LEAGUE[input.leagueId] ?? 0.5) : 0.5;
   const ceilingScale =
-    input.leagueId != null ? (TRADEABLE_LEAGUE_BY_ID.get(input.leagueId)?.ceilingScale ?? 1) : 1;
+    input.leagueId != null ? (SYNC_LEAGUE_BY_ID.get(input.leagueId)?.ceilingScale ?? 1) : 1;
   const ceiling = (CEILING_BY_POS[input.positionGroup] ?? 180) * ceilingScale;
   const preClamp = val;
   val = clamp(val, floor, ceiling);

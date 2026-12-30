@@ -19,9 +19,9 @@ import {
   computeShortName,
   nationFlag,
   normalizePosition,
-  TRADEABLE_LEAGUE_BY_ID,
-  TRADEABLE_LEAGUES,
-  isTradeableLeague,
+  SYNC_LEAGUE_BY_ID,
+  SYNC_LEAGUES,
+  isVisibleLeague,
   type PositionGroup,
   type TopLeague,
 } from "./club-meta";
@@ -30,6 +30,8 @@ import {
   heuristicSeasonYear,
   parseLeagueSeasonPayload,
 } from "./league-season";
+import { extraLeaguesEnabled } from "./extra-leagues-flag";
+import { loadCalibratedLeagueStrengths } from "./league-calibration";
 import { asNumber, sql, withTransaction } from "./db";
 import { getNewsFeed } from "./news";
 import { buildSeasonBaseline, evaluatePlayerDaily, MODEL_META, stepDailyPrice, MODEL_ROLLOUT_DAYS, type PriceReset, type RecentFormInput, type SeasonStatSlice, type SourcedNewsInput } from "./valuation";
@@ -46,6 +48,7 @@ const API_RESERVE = 250;
 const SQUAD_REFRESH_MS = 7 * 24 * 60 * 60 * 1000;
 const DEFAULT_MAX_FIXTURE_CALLS = 400;
 const MIN_COMPLETE_UNIVERSE = 4000;
+const EXTRA_LEAGUE_IDS = new Set([94, 40, 88, 144, 253]);
 
 const leagueSeasonCache = new Map<number, number>();
 
@@ -268,7 +271,7 @@ async function seasonForLeague(league: TopLeague): Promise<number> {
 
 export async function resolveLeagueSeasons(): Promise<void> {
   const today = new Date().toISOString().slice(0, 10);
-  for (const league of TRADEABLE_LEAGUES) {
+  for (const league of SYNC_LEAGUES) {
     if ((await remainingApiFootballBudget()) <= API_RESERVE) break;
     const fallback = heuristicSeasonYear(league);
     const data = await apiGet<ApiLeagueSeasonItem[]>(`/leagues?id=${league.id}`);
@@ -314,7 +317,7 @@ export async function syncStandings(): Promise<number> {
   let updated = 0;
   const seenTeamIds: number[] = [];
   let completedAllLeagues = true;
-  for (const league of TRADEABLE_LEAGUES) {
+  for (const league of SYNC_LEAGUES) {
     if ((await remainingApiFootballBudget()) <= API_RESERVE) {
       completedAllLeagues = false;
       break;
@@ -458,7 +461,7 @@ export async function syncSquadsAndSeasonStats(force = false): Promise<{
     "select league_id, count(*) as cnt from players where active = true and league_id is not null group by league_id",
   );
   const covered = new Set(leagueCoverage.filter((row) => asNumber(row.cnt) > 0).map((row) => row.league_id));
-  const missingLeague = TRADEABLE_LEAGUES.some((league) => !covered.has(league.id));
+  const missingLeague = SYNC_LEAGUES.some((league) => !covered.has(league.id));
 
   if (!force && !missingLeague && activeCount >= MIN_COMPLETE_UNIVERSE && Date.now() - lastSync < SQUAD_REFRESH_MS) {
     return { skipped: true, upserted: 0, completedAllLeagues: true };
@@ -499,7 +502,7 @@ export async function syncSquadsAndSeasonStats(force = false): Promise<{
   let totalUpserted = 0;
   let completedAllLeagues = true;
 
-  for (const league of TRADEABLE_LEAGUES) {
+  for (const league of SYNC_LEAGUES) {
     if ((await remainingApiFootballBudget()) <= API_RESERVE) {
       completedAllLeagues = false;
       break;
@@ -777,9 +780,11 @@ export async function syncSquadsAndSeasonStats(force = false): Promise<{
 /** Backfill completed prior seasons used by the 50/30/20 baseline. */
 export async function syncPriorSeasonStatsForUniverse(): Promise<number> {
   let upserted = 0;
-  for (const league of TRADEABLE_LEAGUES) {
+  for (const league of SYNC_LEAGUES) {
     const current = await seasonForLeague(league);
-    for (const season of [current - 1, current - 2]) {
+    const depth = EXTRA_LEAGUE_IDS.has(league.id) ? 5 : 2;
+    for (let offset = 1; offset <= depth; offset += 1) {
+      const season = current - offset;
       const existing = await sql<{ cnt: string | number }>(
         "select count(*) as cnt from player_season_stats where league_id = $1 and season = $2",
         [league.id, season],
@@ -851,7 +856,7 @@ export async function syncFixturesAndMatchStats(
   const upcomingCutoffMs = nowMs + 7 * 24 * 60 * 60 * 1000;
   const recentCutoffMs = nowMs - 24 * 60 * 60 * 1000;
 
-  for (const league of TRADEABLE_LEAGUES) {
+  for (const league of SYNC_LEAGUES) {
     if ((await remainingApiFootballBudget()) <= API_RESERVE) break;
     const season = await seasonForLeague(league);
     const data = await apiGet<ApiFixtureItem[]>(
@@ -1074,7 +1079,7 @@ export async function syncFixturesAndMatchStats(
 
 export async function syncInjuries(): Promise<number> {
   let count = 0;
-  for (const league of TRADEABLE_LEAGUES) {
+  for (const league of SYNC_LEAGUES) {
     if ((await remainingApiFootballBudget()) <= API_RESERVE) break;
     const season = await seasonForLeague(league);
     const data = await apiGet<ApiInjuryItem[]>(
@@ -1295,7 +1300,7 @@ async function doSyncOutsideLegacyPlayers(): Promise<void> {
   const due = rows.filter((r) => {
     if (!r.squad_updated_at) return true;
     const elapsed = Date.now() - new Date(r.squad_updated_at).getTime();
-    if (TRADEABLE_LEAGUE_BY_ID.has(r.league_id ?? -1)) return elapsed >= SQUAD_REFRESH_MS;
+    if (SYNC_LEAGUE_BY_ID.has(r.league_id ?? -1)) return elapsed >= SQUAD_REFRESH_MS;
     return elapsed >= 10 * 60 * 60 * 1000;
   });
   if (due.length === 0) return;
@@ -1318,7 +1323,7 @@ async function doSyncOutsideLegacyPlayers(): Promise<void> {
         continue;
       }
       const domesticIds = new Set<number>([
-        ...TRADEABLE_LEAGUES.map((l) => l.id),
+        ...SYNC_LEAGUES.map((l) => l.id),
         OUTSIDE_LEGACY_LEAGUES[row.id]!,
       ]);
       const candidates = (item.statistics ?? [])
@@ -1335,7 +1340,7 @@ async function doSyncOutsideLegacyPlayers(): Promise<void> {
       if (!fetchedLeagues.has(leagueId)) {
         fetchedLeagues.add(leagueId);
         const standings = await apiGet<StandingsLeague[]>(
-          "/standings?league=" + leagueId + "&season=" + (TRADEABLE_LEAGUE_BY_ID.get(leagueId) ? await seasonForLeague(TRADEABLE_LEAGUE_BY_ID.get(leagueId)!) : europeanSeasonYear()),
+          "/standings?league=" + leagueId + "&season=" + (SYNC_LEAGUE_BY_ID.get(leagueId) ? await seasonForLeague(SYNC_LEAGUE_BY_ID.get(leagueId)!) : europeanSeasonYear()),
         );
         const groups = standings?.response?.[0]?.league?.standings ?? [];
         const entries = [...new Map(
@@ -1400,7 +1405,7 @@ async function doSyncOutsideLegacyPlayers(): Promise<void> {
           Number(stat.cards?.yellow ?? 0) || 0,
           (Number(stat.cards?.red ?? 0) || 0) + (Number(stat.cards?.yellowred ?? 0) || 0),
           buildSearchText(legacy.name, club, nationality),
-          TRADEABLE_LEAGUE_BY_ID.has(leagueId),
+          SYNC_LEAGUE_BY_ID.has(leagueId),
         ],
       );
     } catch (error) {
@@ -1413,7 +1418,7 @@ async function doSyncOutsideLegacyPlayers(): Promise<void> {
 }
 
 export function isTop5League(leagueId: number | null | undefined): boolean {
-  return isTradeableLeague(leagueId);
+  return isVisibleLeague(leagueId, extraLeaguesEnabled());
 }
 
 
@@ -1640,7 +1645,7 @@ async function publishDailyValuationsNow(
     team_played: number | null;
   }>(
     "select api_player_id, season, minutes, rating, goals, assists, team_played from player_season_stats where season >= $1",
-    [Math.min(...TRADEABLE_LEAGUES.map((league) => heuristicSeasonYear(league))) - 2],
+    [Math.min(...SYNC_LEAGUES.map((league) => heuristicSeasonYear(league))) - 5],
   ).catch(() => []);
   const priorSeasons = new Map<number, Map<number, SeasonStatSlice>>();
   for (const row of priorSeasonRows) {
@@ -1656,11 +1661,22 @@ async function publishDailyValuationsNow(
     priorSeasons.set(row.api_player_id, bySeason);
   }
 
+  try {
+    await loadCalibratedLeagueStrengths();
+  } catch (error) {
+    console.warn("[valuation] calibrated league strengths unavailable:", error instanceof Error ? error.message : String(error));
+  }
+
+  const extraEnabled = extraLeaguesEnabled();
   const computed: ComputedRow[] = [];
   for (const p of playerRows) {
     // Do not consume the one-time reset before real data for an outside-league
     // legacy player has been fetched.
     if (OUTSIDE_LEGACY_LEAGUES[p.id] != null && p.squad_updated_at == null && p.rebase_pending) {
+      continue;
+    }
+    // Extra-league players stay unpriced until EXTRA_LEAGUES_ENABLED is turned on.
+    if (!isVisibleLeague(p.league_id, extraEnabled)) {
       continue;
     }
     const team = p.api_team_id != null ? teamById.get(p.api_team_id) : undefined;
@@ -1725,7 +1741,7 @@ async function publishDailyValuationsNow(
         baseline: p.api_player_id == null
           ? null
           : (() => {
-              const league = p.league_id != null ? TRADEABLE_LEAGUE_BY_ID.get(p.league_id) : undefined;
+              const league = p.league_id != null ? SYNC_LEAGUE_BY_ID.get(p.league_id) : undefined;
               const currentSeason = league
                 ? (leagueSeasonCache.get(league.id) ?? heuristicSeasonYear(league))
                 : europeanSeasonYear();
