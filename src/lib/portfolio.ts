@@ -1,3 +1,4 @@
+import { avatarUrlFor } from "./avatar-url";
 import { asNumber, sql } from "./db";
 import { round2, STARTING_CASH } from "./format";
 import { seedLegacyPlayersIfNeeded } from "./universe-sync";
@@ -197,8 +198,13 @@ export async function getPortfolio(userId: number): Promise<PortfolioView | null
     display_name: string | null;
     cash: string | number;
     created_at: string | Date;
+    photo_updated_at: string | Date | null;
   }>(
-    "select nickname, display_name, cash, created_at from users where id = $1 and is_house = false and is_bot = false and deleted_at is null limit 1",
+    `select u.nickname, u.display_name, u.cash, u.created_at, p.updated_at as photo_updated_at
+     from users u
+     left join profile_photos p on p.user_id = u.id
+     where u.id = $1 and u.is_house = false and u.is_bot = false and u.deleted_at is null
+     limit 1`,
     [userId],
   );
   const user = users[0];
@@ -215,7 +221,7 @@ export async function getPortfolio(userId: number): Promise<PortfolioView | null
   return {
     nickname: user.nickname,
     displayName: user.display_name || user.nickname,
-    avatarUrl: `/api/avatar/${userId}`,
+    avatarUrl: avatarUrlFor(userId, user.photo_updated_at ?? user.display_name ?? user.nickname),
     cash,
     holdingsValue,
     totalValue,
@@ -235,6 +241,7 @@ type RankedTrader = {
   isBot: boolean;
   persona: string | null;
   avatarSeed: string | null;
+  photoUpdatedAt: string | Date | null;
   createdAt: string;
   totalValue: number;
   pnl: number;
@@ -251,6 +258,7 @@ async function loadRankedTraders(sort: LeaderboardSort): Promise<RankedTrader[]>
     bot_persona: string | null;
     avatar_seed: string | null;
     created_at: string | Date;
+    photo_updated_at: string | Date | null;
     total_value: string | number;
   }>(
     `select
@@ -261,13 +269,15 @@ async function loadRankedTraders(sort: LeaderboardSort): Promise<RankedTrader[]>
        u.bot_persona,
        u.avatar_seed,
        u.created_at,
-       round((u.cash + coalesce(sum(h.shares * p.current_price), 0))::numeric, 2) as total_value
+       p.updated_at as photo_updated_at,
+       round((u.cash + coalesce(sum(h.shares * pl.current_price), 0))::numeric, 2) as total_value
      from users u
      left join holdings h on h.user_id = u.id
-     left join players p on p.id = h.player_id
+     left join players pl on pl.id = h.player_id
+     left join profile_photos p on p.user_id = u.id
      where (u.is_house = false or u.is_bot = true)
        and u.deleted_at is null
-     group by u.id, u.nickname, u.display_name, u.is_bot, u.bot_persona, u.avatar_seed, u.cash, u.created_at`,
+     group by u.id, u.nickname, u.display_name, u.is_bot, u.bot_persona, u.avatar_seed, u.cash, u.created_at, p.updated_at`,
   );
 
   const traders = rows
@@ -282,6 +292,7 @@ async function loadRankedTraders(sort: LeaderboardSort): Promise<RankedTrader[]>
         isBot: row.is_bot,
         persona: row.bot_persona,
         avatarSeed: row.avatar_seed,
+        photoUpdatedAt: row.photo_updated_at,
         createdAt: iso(row.created_at),
         totalValue,
         pnl,
@@ -328,7 +339,9 @@ export async function getLeaderboard(options?: {
     humanRank: row.isBot ? null : (humanRankByName.get(row.nickname) ?? null),
     nickname: row.nickname,
     displayName: row.displayName,
-    avatarUrl: row.isBot ? null : `/api/avatar/${row.id}`,
+    avatarUrl: row.isBot
+      ? null
+      : avatarUrlFor(row.id, row.photoUpdatedAt ?? row.displayName),
     totalValue: row.totalValue,
     pnl: row.pnl,
     pnlPct: row.pnlPct,
@@ -380,12 +393,15 @@ export async function getPublicTrader(nickname: string): Promise<PublicTraderVie
     bot_persona: string | null;
     avatar_seed: string | null;
     created_at: string | Date;
+    photo_updated_at: string | Date | null;
   }>(
-    `select id, nickname, display_name, cash, is_bot, bot_persona, avatar_seed, created_at
-     from users
-     where nickname_normalized = $1
-       and (is_house = false or is_bot = true)
-       and deleted_at is null
+    `select u.id, u.nickname, u.display_name, u.cash, u.is_bot, u.bot_persona, u.avatar_seed, u.created_at,
+            p.updated_at as photo_updated_at
+     from users u
+     left join profile_photos p on p.user_id = u.id
+     where u.nickname_normalized = $1
+       and (u.is_house = false or u.is_bot = true)
+       and u.deleted_at is null
      limit 1`,
     [nickname.trim().toLowerCase()],
   );
@@ -409,7 +425,9 @@ export async function getPublicTrader(nickname: string): Promise<PublicTraderVie
   return {
     nickname: user.nickname,
     displayName: user.is_bot ? user.nickname : user.display_name || user.nickname,
-    avatarUrl: user.is_bot ? null : `/api/avatar/${userId}`,
+    avatarUrl: user.is_bot
+      ? null
+      : avatarUrlFor(userId, user.photo_updated_at ?? user.display_name ?? user.nickname),
     isBot: user.is_bot,
     persona: user.bot_persona,
     personaLabel: user.is_bot ? personaLabel(user.bot_persona) : null,

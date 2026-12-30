@@ -1,4 +1,4 @@
-import { getSessionUser, hitRateLimit } from "@/lib/auth";
+import { avatarUrlFor, getSessionUser, hitRateLimit } from "@/lib/auth";
 import { isTrustedBrowserWrite, jsonError, readJsonBody } from "@/lib/http";
 import { ProfileError, saveUploadedAvatar, updateDisplayName } from "@/lib/profile";
 
@@ -22,7 +22,7 @@ export async function POST(request: Request) {
       const bytes = Buffer.from(await file.arrayBuffer());
       await saveUploadedAvatar(user.id, bytes, file.type);
       return Response.json(
-        { ok: true, avatarUrl: `${user.avatarUrl}?v=${Date.now()}` },
+        { ok: true, avatarUrl: avatarUrlFor(user.id, Date.now()) },
         { headers: { "cache-control": "no-store" } },
       );
     }

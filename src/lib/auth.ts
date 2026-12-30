@@ -2,8 +2,11 @@ import { randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
 import { asNumber, sql, withTransaction } from "./db";
 import { STARTING_CASH } from "./format";
+import { avatarUrlFor } from "./avatar-url";
 import { reservedNameError } from "./display-name";
 import { hashToken } from "./session-token";
+
+export { avatarUrlFor };
 
 export { hashToken };
 
@@ -31,24 +34,22 @@ export function normalizeNickname(raw: string): string | null {
   return nickname;
 }
 
-export function avatarUrlFor(userId: number): string {
-  return `/api/avatar/${userId}`;
-}
-
 type SessionRow = {
   id: string | number;
   nickname: string;
   display_name: string | null;
   cash: string | number;
   is_guest: boolean | null;
+  photo_updated_at: string | Date | null;
 };
 
 async function userFromToken(token: string): Promise<SessionUser | null> {
   if (!token || token.length < 16 || token.length > 256) return null;
   const rows = await sql<SessionRow>(
-    `select u.id, u.nickname, u.display_name, u.cash, u.is_guest
+    `select u.id, u.nickname, u.display_name, u.cash, u.is_guest, p.updated_at as photo_updated_at
      from sessions s
      join users u on u.id = s.user_id
+     left join profile_photos p on p.user_id = u.id
      where s.token_hash = $1
        and s.expires_at > now()
        and u.is_house = false
@@ -60,13 +61,14 @@ async function userFromToken(token: string): Promise<SessionUser | null> {
   const row = rows[0];
   if (!row) return null;
   const id = asNumber(row.id);
+  const displayName = row.display_name || row.nickname;
   return {
     id,
     nickname: row.nickname,
-    displayName: row.display_name || row.nickname,
+    displayName,
     cash: asNumber(row.cash),
     isGuest: row.is_guest !== false,
-    avatarUrl: avatarUrlFor(id),
+    avatarUrl: avatarUrlFor(id, row.photo_updated_at ?? displayName),
   };
 }
 
@@ -138,7 +140,7 @@ export async function createUserSession(nickname: string): Promise<{
       displayName: row.display_name,
       cash: asNumber(row.cash),
       isGuest: true,
-      avatarUrl: avatarUrlFor(id),
+      avatarUrl: avatarUrlFor(id, row.display_name),
     };
   });
 
