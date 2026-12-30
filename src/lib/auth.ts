@@ -1,15 +1,26 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
 import { asNumber, sql, withTransaction } from "./db";
 import { STARTING_CASH } from "./format";
+import { reservedNameError } from "./display-name";
+import { hashToken } from "./session-token";
+
+export { hashToken };
 
 export const SESSION_COOKIE = "scouted_session";
+export const AUTH_SESSION_COOKIES = [
+  "authjs.session-token",
+  "__Secure-authjs.session-token",
+] as const;
 const SESSION_DAYS = 365;
 
 export type SessionUser = {
   id: number;
   nickname: string;
+  displayName: string;
   cash: number;
+  isGuest: boolean;
+  avatarUrl: string;
 };
 
 const NICKNAME_RE = /^[A-Za-z0-9_]{3,16}$/;
@@ -20,33 +31,56 @@ export function normalizeNickname(raw: string): string | null {
   return nickname;
 }
 
-export function hashToken(token: string): string {
-  return createHash("sha256").update(token).digest("hex");
+export function avatarUrlFor(userId: number): string {
+  return `/api/avatar/${userId}`;
 }
 
-export async function getSessionUser(): Promise<SessionUser | null> {
-  const jar = await cookies();
-  const token = jar.get(SESSION_COOKIE)?.value;
-  if (!token || token.length < 32 || token.length > 128) return null;
-  const rows = await sql<{
-    id: string | number;
-    nickname: string;
-    cash: string | number;
-  }>(
-    `select u.id, u.nickname, u.cash
+type SessionRow = {
+  id: string | number;
+  nickname: string;
+  display_name: string | null;
+  cash: string | number;
+  is_guest: boolean | null;
+};
+
+async function userFromToken(token: string): Promise<SessionUser | null> {
+  if (!token || token.length < 16 || token.length > 256) return null;
+  const rows = await sql<SessionRow>(
+    `select u.id, u.nickname, u.display_name, u.cash, u.is_guest
      from sessions s
      join users u on u.id = s.user_id
-     where s.token_hash = $1 and u.is_house = false
+     where s.token_hash = $1
+       and s.expires_at > now()
+       and u.is_house = false
+       and u.is_bot = false
+       and u.deleted_at is null
      limit 1`,
     [hashToken(token)],
   );
   const row = rows[0];
   if (!row) return null;
+  const id = asNumber(row.id);
   return {
-    id: asNumber(row.id),
+    id,
     nickname: row.nickname,
+    displayName: row.display_name || row.nickname,
     cash: asNumber(row.cash),
+    isGuest: row.is_guest !== false,
+    avatarUrl: avatarUrlFor(id),
   };
+}
+
+export async function getSessionUser(): Promise<SessionUser | null> {
+  const jar = await cookies();
+  for (const name of AUTH_SESSION_COOKIES) {
+    const token = jar.get(name)?.value;
+    if (!token) continue;
+    const user = await userFromToken(token);
+    if (user) return user;
+  }
+  const guest = jar.get(SESSION_COOKIE)?.value;
+  if (!guest) return null;
+  return userFromToken(guest);
 }
 
 export async function createUserSession(nickname: string): Promise<{
@@ -54,6 +88,9 @@ export async function createUserSession(nickname: string): Promise<{
   token: string;
 }> {
   const normalized = nickname.toLowerCase();
+  if (reservedNameError(nickname)) {
+    throw new NicknameTakenError();
+  }
   const token = randomBytes(32).toString("hex");
   const tokenHash = hashToken(token);
 
@@ -65,25 +102,43 @@ export async function createUserSession(nickname: string): Promise<{
     if (existing.rows[0]) {
       throw new NicknameTakenError();
     }
+    const displayTaken = await tx.query<{ id: string | number }>(
+      `select id from users
+       where display_name_normalized = $1 and deleted_at is null
+       limit 1`,
+      [normalized],
+    );
+    if (displayTaken.rows[0]) {
+      throw new NicknameTakenError();
+    }
     const inserted = await tx.query<{
       id: string | number;
       nickname: string;
+      display_name: string;
       cash: string | number;
     }>(
-      `insert into users (nickname, nickname_normalized, cash, is_house)
-       values ($1, $2, $3, false)
-       returning id, nickname, cash`,
+      `insert into users (
+         nickname, nickname_normalized, display_name, display_name_normalized,
+         cash, is_house, is_guest, avatar_kind
+       )
+       values ($1, $2, $1, $2, $3, false, true, 'generated')
+       returning id, nickname, display_name, cash`,
       [nickname, normalized, STARTING_CASH],
     );
     const row = inserted.rows[0];
     await tx.query(
-      "insert into sessions (user_id, token_hash) values ($1, $2)",
+      `insert into sessions (user_id, token_hash, expires_at, session_kind)
+       values ($1, $2, now() + interval '365 days', 'guest')`,
       [row.id, tokenHash],
     );
+    const id = asNumber(row.id);
     return {
-      id: asNumber(row.id),
+      id,
       nickname: row.nickname,
+      displayName: row.display_name,
       cash: asNumber(row.cash),
+      isGuest: true,
+      avatarUrl: avatarUrlFor(id),
     };
   });
 
@@ -93,6 +148,17 @@ export async function createUserSession(nickname: string): Promise<{
 export async function destroySession(token: string | undefined): Promise<void> {
   if (!token) return;
   await sql("delete from sessions where token_hash = $1", [hashToken(token)]);
+}
+
+export async function destroyCurrentSessions(): Promise<void> {
+  const jar = await cookies();
+  const tokens = [
+    jar.get(SESSION_COOKIE)?.value,
+    ...AUTH_SESSION_COOKIES.map((name) => jar.get(name)?.value),
+  ].filter((value): value is string => Boolean(value));
+  for (const token of tokens) {
+    await destroySession(token);
+  }
 }
 
 export function sessionCookieOptions() {

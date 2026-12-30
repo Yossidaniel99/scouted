@@ -15,9 +15,11 @@
   "dependencies": {
     "@electric-sql/pglite": "^0.6.4",
     "next": "^15.5.31",
+    "next-auth": "^5.0.0-beta.32",
     "pg": "^8.23.1",
     "react": "^19.1.2",
-    "react-dom": "^19.1.2"
+    "react-dom": "^19.1.2",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3",
@@ -26,6 +28,7 @@
     "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/sharp": "^0.31.1",
     "eslint": "^9",
     "eslint-config-next": "15.5.9",
     "tailwindcss": "^4",

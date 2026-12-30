@@ -1,8 +1,11 @@
 import Link from "next/link";
+import { GuestSaveBanner } from "@/components/GuestSaveBanner";
 import { JoinCard } from "@/components/JoinCard";
 import { LiveDataNote } from "@/components/LiveDataNote";
 import { QuoteRow } from "@/components/QuoteRow";
+import { UserAvatar } from "@/components/UserAvatar";
 import { getSessionUser } from "@/lib/auth";
+import { enabledOAuthProviders } from "@/lib/oauth-providers";
 import { Money } from "@/components/Money";
 import { formatDataUpdatedAt } from "@/lib/market";
 import { getHomeHighlights } from "@/lib/market-db";
@@ -21,6 +24,7 @@ export default async function HomePage() {
     readRefreshState(),
   ]);
   const showMedia = isMediaEnabled();
+  const providers = enabledOAuthProviders();
 
   return (
     <div style={{ display: "grid", gap: 22, paddingTop: 12 }}>
@@ -49,16 +53,20 @@ export default async function HomePage() {
         </p>
         {user ? (
           <div className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
-            <div>
-              Welcome back, <strong>{user.nickname}</strong>
+            <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+              <UserAvatar src={user.avatarUrl} name={user.displayName} size={40} />
+              <div>
+                Welcome back, <strong>{user.displayName}</strong>
+              </div>
             </div>
             <div className="muted">Cash <Money coins={user.cash} /></div>
+            <GuestSaveBanner show={user.isGuest} />
             <Link href="/market" className="lime-btn">
               Open the market
             </Link>
           </div>
         ) : (
-          <JoinCard />
+          <JoinCard providers={providers} />
         )}
       </section>
 

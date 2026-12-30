@@ -7,6 +7,7 @@ import {
   SESSION_COOKIE,
   sessionCookieOptions,
 } from "@/lib/auth";
+import { reservedNameError } from "@/lib/display-name";
 import { isTrustedBrowserWrite, jsonError, readJsonBody } from "@/lib/http";
 
 function isUniqueViolation(error: unknown): boolean {
@@ -29,6 +30,8 @@ export async function POST(request: Request) {
   if (!nickname) {
     return jsonError("Use 3–16 letters, numbers, or underscores", 400);
   }
+  const reserved = reservedNameError(nickname);
+  if (reserved) return jsonError(reserved, 409);
 
   const limited = await hitRateLimit("join:global", 2000, 60 * 60 * 1000);
   if (limited) return jsonError("The market is busy. Try again in a bit.", 429);

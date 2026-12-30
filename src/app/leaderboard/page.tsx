@@ -172,13 +172,14 @@ export default async function LeaderboardPage({
               >
                 <strong className="muted">{row.rank}</strong>
                 <TraderAvatar
-                  nickname={row.nickname}
+                  nickname={row.displayName}
                   isBot={row.isBot}
                   avatarSeed={row.avatarSeed}
+                  avatarUrl={row.avatarUrl}
                 />
                 <div>
                   <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                    <strong>{row.nickname}</strong>
+                    <strong>{row.displayName}</strong>
                     {row.isBot && <BotBadge compact />}
                   </div>
                   <div className="muted" style={{ fontSize: 12 }}>

@@ -1,6 +1,6 @@
 # Exchange XI
 
-A free football-player stock market. Pick a nickname, get 10,000 play coins, and buy or sell shares in stars and young prospects. No account password and no sign-in beyond the nickname.
+A free football-player stock market. Play as a guest with a nickname, or sign in with Google, X, or Facebook to keep a portfolio across devices. Everyone starts with 10,000 play coins.
 
 The visible tradeable universe is every squad player in the Premier League, La Liga, Serie A, Bundesliga and Ligue 1. Primeira Liga, Championship, Eredivisie, Belgian Pro League and MLS are synced in the background, and stay hidden and unpriced until `EXTRA_LEAGUES_ENABLED=true`. Share prices are a play-money simulation. Daily movement includes labelled simulated drift. Real adjustments are applied only from sourced match facts and published headlines. Injuries and match ratings appear only when `API_FOOTBALL_KEY` is set.
 
@@ -25,6 +25,7 @@ This repo includes `render.yaml` for the web service (Starter) and the Postgres 
 - Health check path: `/healthz`
 - Required env: `DATABASE_URL`
 - Optional env: `API_FOOTBALL_KEY`, `API_FOOTBALL_DAILY_CAP`, `CAREER_BACKFILL_SECRET`, `BOTS_ENABLED` (default true; set `false` to hide labeled bot traders and skip their scheduled trades), `EXTRA_LEAGUES_ENABLED`, `LEAGUE_CALIBRATION_SECRET`
+- Optional social sign-in: `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `AUTH_TWITTER_ID`, `AUTH_TWITTER_SECRET`, `AUTH_FACEBOOK_ID`, `AUTH_FACEBOOK_SECRET`. See `docs/oauth-setup.md`.
 - Render sets `PORT`. The app listens on `0.0.0.0:$PORT`.
 
 `npm start` applies `migrations/*.sql` before the server starts. `API_FOOTBALL_KEY` can be left empty.

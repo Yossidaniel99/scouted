@@ -21,6 +21,8 @@ export type HoldingView = {
 
 export type PortfolioView = {
   nickname: string;
+  displayName: string;
+  avatarUrl: string;
   cash: number;
   holdingsValue: number;
   totalValue: number;
@@ -58,6 +60,8 @@ export type LeaderboardRow = {
   rank: number;
   humanRank: number | null;
   nickname: string;
+  displayName: string;
+  avatarUrl: string | null;
   totalValue: number;
   pnl: number;
   pnlPct: number;
@@ -88,6 +92,8 @@ export type LeaderboardView = {
 
 export type PublicTraderView = {
   nickname: string;
+  displayName: string;
+  avatarUrl: string | null;
   isBot: boolean;
   persona: string | null;
   personaLabel: string | null;
@@ -188,10 +194,11 @@ export async function getPortfolio(userId: number): Promise<PortfolioView | null
   await seedLegacyPlayersIfNeeded();
   const users = await sql<{
     nickname: string;
+    display_name: string | null;
     cash: string | number;
     created_at: string | Date;
   }>(
-    "select nickname, cash, created_at from users where id = $1 and is_house = false and is_bot = false limit 1",
+    "select nickname, display_name, cash, created_at from users where id = $1 and is_house = false and is_bot = false and deleted_at is null limit 1",
     [userId],
   );
   const user = users[0];
@@ -207,6 +214,8 @@ export async function getPortfolio(userId: number): Promise<PortfolioView | null
 
   return {
     nickname: user.nickname,
+    displayName: user.display_name || user.nickname,
+    avatarUrl: `/api/avatar/${userId}`,
     cash,
     holdingsValue,
     totalValue,
@@ -222,6 +231,7 @@ export async function getPortfolio(userId: number): Promise<PortfolioView | null
 type RankedTrader = {
   id: number;
   nickname: string;
+  displayName: string;
   isBot: boolean;
   persona: string | null;
   avatarSeed: string | null;
@@ -236,6 +246,7 @@ async function loadRankedTraders(sort: LeaderboardSort): Promise<RankedTrader[]>
   const rows = await sql<{
     id: string | number;
     nickname: string;
+    display_name: string | null;
     is_bot: boolean;
     bot_persona: string | null;
     avatar_seed: string | null;
@@ -245,6 +256,7 @@ async function loadRankedTraders(sort: LeaderboardSort): Promise<RankedTrader[]>
     `select
        u.id,
        u.nickname,
+       u.display_name,
        u.is_bot,
        u.bot_persona,
        u.avatar_seed,
@@ -253,8 +265,9 @@ async function loadRankedTraders(sort: LeaderboardSort): Promise<RankedTrader[]>
      from users u
      left join holdings h on h.user_id = u.id
      left join players p on p.id = h.player_id
-     where u.is_house = false or u.is_bot = true
-     group by u.id, u.nickname, u.is_bot, u.bot_persona, u.avatar_seed, u.cash, u.created_at`,
+     where (u.is_house = false or u.is_bot = true)
+       and u.deleted_at is null
+     group by u.id, u.nickname, u.display_name, u.is_bot, u.bot_persona, u.avatar_seed, u.cash, u.created_at`,
   );
 
   const traders = rows
@@ -265,6 +278,7 @@ async function loadRankedTraders(sort: LeaderboardSort): Promise<RankedTrader[]>
       return {
         id: asNumber(row.id),
         nickname: row.nickname,
+        displayName: row.is_bot ? row.nickname : row.display_name || row.nickname,
         isBot: row.is_bot,
         persona: row.bot_persona,
         avatarSeed: row.avatar_seed,
@@ -313,6 +327,8 @@ export async function getLeaderboard(options?: {
     rank: start + index + 1,
     humanRank: row.isBot ? null : (humanRankByName.get(row.nickname) ?? null),
     nickname: row.nickname,
+    displayName: row.displayName,
+    avatarUrl: row.isBot ? null : `/api/avatar/${row.id}`,
     totalValue: row.totalValue,
     pnl: row.pnl,
     pnlPct: row.pnlPct,
@@ -358,16 +374,18 @@ export async function getPublicTrader(nickname: string): Promise<PublicTraderVie
   const users = await sql<{
     id: string | number;
     nickname: string;
+    display_name: string | null;
     cash: string | number;
     is_bot: boolean;
     bot_persona: string | null;
     avatar_seed: string | null;
     created_at: string | Date;
   }>(
-    `select id, nickname, cash, is_bot, bot_persona, avatar_seed, created_at
+    `select id, nickname, display_name, cash, is_bot, bot_persona, avatar_seed, created_at
      from users
      where nickname_normalized = $1
        and (is_house = false or is_bot = true)
+       and deleted_at is null
      limit 1`,
     [nickname.trim().toLowerCase()],
   );
@@ -390,6 +408,8 @@ export async function getPublicTrader(nickname: string): Promise<PublicTraderVie
 
   return {
     nickname: user.nickname,
+    displayName: user.is_bot ? user.nickname : user.display_name || user.nickname,
+    avatarUrl: user.is_bot ? null : `/api/avatar/${userId}`,
     isBot: user.is_bot,
     persona: user.bot_persona,
     personaLabel: user.is_bot ? personaLabel(user.bot_persona) : null,

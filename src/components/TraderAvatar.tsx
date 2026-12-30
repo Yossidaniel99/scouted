@@ -2,11 +2,13 @@ export function TraderAvatar({
   nickname,
   isBot,
   avatarSeed,
+  avatarUrl,
   size = 36,
 }: {
   nickname: string;
   isBot: boolean;
   avatarSeed?: string | null;
+  avatarUrl?: string | null;
   size?: number;
 }) {
   if (isBot) {
@@ -22,6 +24,26 @@ export function TraderAvatar({
           width: size,
           height: size,
           borderRadius: 12,
+          display: "block",
+          background: "#11151d",
+        }}
+      />
+    );
+  }
+
+  if (avatarUrl) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={avatarUrl}
+        alt=""
+        width={size}
+        height={size}
+        style={{
+          width: size,
+          height: size,
+          borderRadius: 12,
+          objectFit: "cover",
           display: "block",
           background: "#11151d",
         }}
