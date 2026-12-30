@@ -1,0 +1,94 @@
+export function Sparkline({
+  values,
+  width = 88,
+  height = 32,
+}: {
+  values: number[];
+  width?: number;
+  height?: number;
+}) {
+  if (values.length < 2) return null;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min || 1;
+  const points = values.map((value, index) => {
+    const x = (index / (values.length - 1)) * width;
+    const y = height - ((value - min) / span) * (height - 4) - 2;
+    return `${x},${y}`;
+  });
+  const up = values[values.length - 1] >= values[0];
+  return (
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden>
+      <polyline
+        fill="none"
+        stroke={up ? "var(--up)" : "var(--down)"}
+        strokeWidth="2"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+        points={points.join(" ")}
+      />
+    </svg>
+  );
+}
+
+export function PriceChart({
+  values,
+  labels,
+}: {
+  values: number[];
+  labels: string[];
+}) {
+  const width = 640;
+  const height = 220;
+  if (values.length < 2) return null;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min || 1;
+  const coords = values.map((value, index) => {
+    const x = (index / (values.length - 1)) * width;
+    const y = height - 24 - ((value - min) / span) * (height - 48);
+    return { x, y };
+  });
+  const line = coords.map((point) => `${point.x},${point.y}`).join(" ");
+  const area = `0,${height} ${line} ${width},${height}`;
+  const up = values[values.length - 1] >= values[0];
+  const color = up ? "#3dd68c" : "#ff6b7a";
+  return (
+    <div>
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        width="100%"
+        height="220"
+        role="img"
+        aria-label="Price history"
+      >
+        <defs>
+          <linearGradient id="chartFill" x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0%" stopColor={color} stopOpacity="0.28" />
+            <stop offset="100%" stopColor={color} stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        <polygon points={area} fill="url(#chartFill)" />
+        <polyline
+          fill="none"
+          stroke={color}
+          strokeWidth="3"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          points={line}
+        />
+      </svg>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          color: "var(--muted)",
+          fontSize: 12,
+        }}
+      >
+        <span>{labels[0]}</span>
+        <span>{labels[labels.length - 1]}</span>
+      </div>
+    </div>
+  );
+}
