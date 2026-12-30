@@ -123,6 +123,12 @@ V = clamp(exp(ln(V_raw)) * ${MODEL_META.duanSmearing} * teenDamp, leagueFloor, p
       </section>
 
       <section className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
+                <p className="muted" style={{ margin: 0, fontSize: 13, lineHeight: 1.55 }}>
+          <strong>Age curve:</strong> the fitted curve falls from age 17 because transfer fees include resale value. A plateau from 23 to 27, with the post-27 decline kept, was tested on the same point-in-time sample. It lowered 5-fold CV R² from 0.494 to 0.416 and raised MdAPE from 50.3% to 55.2%, so v1.2 keeps the fitted age curve. Capping the teen premium at age 21 changed CV R² only to 0.483, and Yamal still reached the forward ceiling.
+        </p>
+      </section>
+
+      <section className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
         <strong>4. Daily Target, Price Updates &amp; Anti-Front-Running</strong>
         <pre
           style={{
@@ -139,7 +145,7 @@ Daily price: P_t = clamp(T, P_{t-1} × 0.94, P_{t-1} × 1.06)`}</pre>
         <ul className="muted" style={{ margin: 0, paddingLeft: 18, lineHeight: 1.6, fontSize: 14 }}>
           <li><strong>P(form) (±10% cap):</strong> position-aware multiplier from the player&apos;s last 5 played matches (average rating vs 6.8, goals/90, assists/90, minutes share vs 0.70, and cards).</li>
           <li><strong>N(news) (±6% cap):</strong> sourced headlines only (BBC Sport, The Guardian, ESPN RSS with source, date, and link), decaying with a 3-day half-life. If no strict match exists, N = 1.00.</li>
-          <li><strong>Daily price &amp; ±6% cap:</strong> every player moves directly to T. The only exception is the ±6% daily limit. Model v1.2 does not reset prices. Existing prices move toward the new target by at most 6% per day. The earlier v1.1 reset remains recorded in price history.</li>
+          <li><strong>Daily price &amp; ±6% cap:</strong> every player moves directly to T. The only exception is the ±6% daily limit. Before launch, a model-version change resets every price once to the new target, and the reset is recorded in price history. This is controlled by PRELAUNCH_RESET_ON_MODEL_CHANGE, which defaults to true until launch. After launch the flag is set to false: a new model is not applied as a one-day jump. The published target moves linearly from the price at the version change to the new model target over 10 days, and the daily ±6% cap still applies. The rollout is the same for every player.</li>
           <li><strong>Atomic updates:</strong> all player prices are computed together and published in a single database transaction at scheduled refreshes (~08:00 and ~20:00 Israel time, plus post-match).</li>
           <li><strong>Inactive players:</strong> players who leave Europe&apos;s top 5 leagues become sell-only so existing holders can always exit.</li>
         </ul>

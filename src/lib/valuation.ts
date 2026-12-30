@@ -37,7 +37,11 @@ export const MODEL_META = {
   publishedMdapePct: 51.5,
   duanSmearing: 1.423,
   dailyMoveCapPct: 6.0,
+  rolloutDays: 10,
 } as const;
+
+/** After launch, a new model target is phased in linearly over this many days. */
+export const MODEL_ROLLOUT_DAYS = MODEL_META.rolloutDays;
 
 export const MODEL_COEF = {
   intercept: -0.75,
