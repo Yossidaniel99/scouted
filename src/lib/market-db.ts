@@ -36,6 +36,7 @@ export type DbPlayerRow = {
   shirt_number: number | null;
   active: boolean;
   is_legacy_48: boolean;
+  price_valued: boolean;
   season_appearances: number;
   season_lineups: number;
   season_minutes: number;
@@ -76,6 +77,7 @@ export type PlayerCardItem = {
   shirtNumber: number | null;
   age: number | null;
   active: boolean;
+  priceValued: boolean;
   price: number;
   changePct: number;
   recentAvgRating: number | null;
@@ -193,6 +195,7 @@ function toCardItem(row: DbPlayerRow): PlayerCardItem {
     shirtNumber: row.shirt_number,
     age: row.age,
     active: row.active,
+    priceValued: row.price_valued,
     price,
     changePct: asNumber(row.change_pct),
     recentAvgRating: row.recent_avg_rating == null ? null : asNumber(row.recent_avg_rating),

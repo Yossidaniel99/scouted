@@ -90,8 +90,9 @@ export async function executeTrade(input: {
       id: string;
       current_price: string | number;
       active: boolean;
+      price_valued: boolean;
     }>(
-      "select id, current_price, active from players where id = $1 for share",
+      "select id, current_price, active, price_valued from players where id = $1 for share",
       [input.playerId],
     );
     const player = players.rows[0];
@@ -100,6 +101,13 @@ export async function executeTrade(input: {
     if (input.side === "buy" && !player.active) {
       throw new TradeError(
         "This player is no longer active in the top 5 leagues. Existing holders can still sell.",
+        400,
+      );
+    }
+
+    if (input.side === "buy" && !player.price_valued) {
+      throw new TradeError(
+        "Valuation coming soon — buying is paused until this player is model-valued.",
         400,
       );
     }

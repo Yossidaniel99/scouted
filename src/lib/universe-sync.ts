@@ -187,11 +187,11 @@ export async function seedLegacyPlayersIfNeeded(): Promise<void> {
       `insert into players (
         id, name, short_name, initials, birth_date, age, nationality, flag,
         position, position_group, club, club_short, club_color, league_id, league,
-        active, is_legacy_48, current_price, prev_price, search_text
+        active, is_legacy_48, price_valued, current_price, prev_price, search_text
       ) values (
         $1, $2, $3, $4, $5::date, $6, $7, $8,
         $9, $10, $11, $12, $13, $14, $15,
-        $16, true, $17, $17, $18
+        $16, true, true, $17, $17, $18
       )
       on conflict (id) do nothing`,
       [
@@ -1016,7 +1016,8 @@ export async function syncPricesFromPriceHistory(): Promise<void> {
       group by player_id
     )
     update players p
-    set current_price = l.cur_price,
+    set price_valued = true,
+        current_price = l.cur_price,
         prev_price = coalesce(l.prev_price, l.cur_price),
         change_pct = coalesce(l.cur_change, 0),
         week_change_pct = case

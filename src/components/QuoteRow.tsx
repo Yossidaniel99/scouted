@@ -123,13 +123,32 @@ export function QuoteRow({
         </div>
       </div>
       <div style={{ textAlign: "right" }}>
-        <div style={{ fontWeight: 700 }}>{formatCoins(quote.price)}</div>
-        <div className={up ? "up" : "down"} style={{ fontSize: 12, fontWeight: 700 }}>
-          {formatPct(quote.changePct)}
-        </div>
-        <div style={{ marginTop: 4, display: "flex", justifyContent: "flex-end" }}>
-          <Sparkline values={quote.spark} />
-        </div>
+        {quote.priceValued ? (
+          <>
+            <div style={{ fontWeight: 700 }}>{formatCoins(quote.price)}</div>
+            <div className={up ? "up" : "down"} style={{ fontSize: 12, fontWeight: 700 }}>
+              {formatPct(quote.changePct)}
+            </div>
+            <div style={{ marginTop: 4, display: "flex", justifyContent: "flex-end" }}>
+              <Sparkline values={quote.spark} />
+            </div>
+          </>
+        ) : (
+          <span
+            className="muted"
+            style={{
+              fontSize: 11,
+              fontWeight: 700,
+              padding: "3px 8px",
+              borderRadius: 999,
+              background: "rgba(255, 255, 255, 0.06)",
+              display: "inline-block",
+              whiteSpace: "nowrap",
+            }}
+          >
+            Valuation coming soon
+          </span>
+        )}
       </div>
     </Link>
   );

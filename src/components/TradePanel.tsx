@@ -13,6 +13,7 @@ export function TradePanel({
   cash,
   sharesOwned,
   active = true,
+  priceValued = true,
 }: {
   playerId: string;
   playerName: string;
@@ -21,9 +22,11 @@ export function TradePanel({
   cash: number;
   sharesOwned: number;
   active?: boolean;
+  priceValued?: boolean;
 }) {
   const router = useRouter();
-  const [side, setSide] = useState<"buy" | "sell">(active ? "buy" : "sell");
+  const canBuy = active && priceValued;
+  const [side, setSide] = useState<"buy" | "sell">(canBuy ? "buy" : "sell");
   const [shares, setShares] = useState("1");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -101,14 +104,28 @@ export function TradePanel({
           paused; existing holders can still sell at the current price.
         </div>
       )}
+      {active && !priceValued && (
+        <div
+          style={{
+            padding: "8px 10px",
+            borderRadius: 10,
+            background: "rgba(255, 196, 61, 0.1)",
+            border: "1px solid rgba(255, 196, 61, 0.3)",
+            fontSize: 13,
+          }}
+        >
+          Valuation coming soon — buying is paused until this player is model-valued.
+          Existing holders can still sell.
+        </div>
+      )}
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
         <button
           type="button"
           className="chip"
           data-active={side === "buy"}
-          disabled={!active}
+          disabled={!canBuy}
           onClick={() => setSide("buy")}
-          style={{ justifyContent: "center", opacity: active ? 1 : 0.45 }}
+          style={{ justifyContent: "center", opacity: canBuy ? 1 : 0.45 }}
         >
           Buy
         </button>
@@ -162,7 +179,7 @@ export function TradePanel({
       <button
         type="button"
         className="lime-btn"
-        disabled={busy || !validShares || (side === "buy" && !active)}
+        disabled={busy || !validShares || (side === "buy" && !canBuy)}
         onClick={submit}
       >
         {busy

@@ -127,20 +127,22 @@ export default async function PlayerPage({
               Share price
             </div>
             <div style={{ fontSize: 32, fontWeight: 800, letterSpacing: "-0.04em" }}>
-              {formatCoins(player.price)}
+              {player.priceValued ? formatCoins(player.price) : "Valuation coming soon"}
             </div>
           </div>
-          <div style={{ textAlign: "right" }}>
-            <div
-              className={player.changePct >= 0 ? "up" : "down"}
-              style={{ fontWeight: 800 }}
-            >
-              {formatPct(player.changePct)} today
+          {player.priceValued && (
+            <div style={{ textAlign: "right" }}>
+              <div
+                className={player.changePct >= 0 ? "up" : "down"}
+                style={{ fontWeight: 800 }}
+              >
+                {formatPct(player.changePct)} today
+              </div>
+              <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
+                {formatPct(player.weekChangePct)} this week
+              </div>
             </div>
-            <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
-              {formatPct(player.weekChangePct)} this week
-            </div>
-          </div>
+          )}
         </div>
         {hasHistory ? (
           <div style={{ marginTop: 12 }}>
@@ -169,6 +171,7 @@ export default async function PlayerPage({
         cash={user?.cash ?? 0}
         sharesOwned={holding?.shares ?? 0}
         active={player.active}
+        priceValued={player.priceValued}
       />
 
       {/* Injury banner (if any) */}
