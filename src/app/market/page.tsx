@@ -1,5 +1,6 @@
+import { LiveDataNote } from "@/components/LiveDataNote";
 import { MarketBrowser } from "@/components/MarketBrowser";
-import { getMarket, toQuoteCard } from "@/lib/market";
+import { formatDataUpdatedAt, getMarket, toQuoteCard } from "@/lib/market";
 
 export default async function MarketPage() {
   const market = await getMarket();
@@ -11,6 +12,12 @@ export default async function MarketPage() {
           Same prices for every scout · {market.asOf} UTC · simulated drift plus
           sourced facts only
         </p>
+        <p className="muted" style={{ margin: "6px 0 0" }}>
+          {`data updated at ${formatDataUpdatedAt(market.dataUpdatedAt)}`}
+        </p>
+        <div style={{ marginTop: 10 }}>
+          <LiveDataNote show={market.liveDataLoading} />
+        </div>
       </div>
       <MarketBrowser quotes={market.quotes.map(toQuoteCard)} />
     </div>

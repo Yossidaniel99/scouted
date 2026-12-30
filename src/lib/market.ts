@@ -2,6 +2,9 @@ import { getFootballFeed, type FootballFeed } from "./football";
 import { formatCoins, formatPct, round2, STARTING_CASH } from "./format";
 import { getNewsFeed, newsForPlayer, type NewsFeed, type NewsItem } from "./news";
 import { PLAYERS, playerAge, type Player } from "./players";
+import { ensureRefreshLoop } from "./refresh";
+import { readRefreshState } from "./refresh-state";
+import { formatJerusalem } from "./schedule";
 
 export const MARKET_EPOCH = "2026-09-01";
 export { formatCoins, formatPct, round2, STARTING_CASH };
@@ -59,6 +62,8 @@ export type MarketSnapshot = {
   sources: SourceStatus;
   football: FootballFeed;
   news: NewsFeed;
+  liveDataLoading: boolean;
+  dataUpdatedAt: string | null;
 };
 
 let cached: { key: string; snapshot: MarketSnapshot } | null = null;
@@ -69,16 +74,27 @@ export function utcToday(now = new Date()): string {
 }
 
 export async function getMarket(now = new Date()): Promise<MarketSnapshot> {
+  ensureRefreshLoop();
   const asOf = utcToday(now);
-  const [football, news] = await Promise.all([getFootballFeed(), getNewsFeed()]);
+  const [football, news, refreshState] = await Promise.all([
+    getFootballFeed(),
+    getNewsFeed(),
+    readRefreshState(),
+  ]);
+  // Show the older feed timestamp so a partial refresh does not imply that both feeds are current.
+  const feedTimes = [football.fetchedAt, news.fetchedAt]
+    .filter((value): value is string => value != null && Number.isFinite(Date.parse(value)))
+    .sort((a, b) => Date.parse(a) - Date.parse(b));
+  const dataUpdatedAt = feedTimes[0] ?? refreshState.lastSuccessAt;
   const key = [
     asOf,
     football.fetchedAt ?? "",
     news.fetchedAt ?? "",
+    dataUpdatedAt ?? "",
     football.apiFootballKeyPresent ? "api" : "safe",
   ].join(":");
   if (cached && cached.key === key) return cached.snapshot;
-  inflight ??= buildMarket(asOf, football, news, key).finally(() => {
+  inflight ??= buildMarket(asOf, football, news, key, dataUpdatedAt).finally(() => {
     inflight = null;
   });
   return inflight;
@@ -89,6 +105,7 @@ async function buildMarket(
   football: FootballFeed,
   news: NewsFeed,
   key: string,
+  dataUpdatedAt: string | null,
 ): Promise<MarketSnapshot> {
   const quotes = PLAYERS.map((player) => quotePlayer(player, asOf, football, news));
   const byId: Record<string, PlayerQuote> = {};
@@ -99,6 +116,8 @@ async function buildMarket(
     byId,
     football,
     news,
+    liveDataLoading: !football.fetchedAt || !news.fetchedAt,
+    dataUpdatedAt,
     sources: {
       sportsDbUpdatedAt: football.sportsDbUpdatedAt,
       newsUpdatedAt: news.fetchedAt,
@@ -364,4 +383,8 @@ export function todaysTape(snapshot: MarketSnapshot, limit = 6): PlayerQuote[] {
 export function formatUpdated(value: string | null): string {
   if (!value) return "not updated yet";
   return `${value.replace("T", " ").slice(0, 16)} UTC`;
+}
+
+export function formatDataUpdatedAt(value: string | null): string {
+  return formatJerusalem(value);
 }

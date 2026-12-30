@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { JoinCard } from "@/components/JoinCard";
+import { LiveDataNote } from "@/components/LiveDataNote";
 import { QuoteRow } from "@/components/QuoteRow";
 import { getSessionUser } from "@/lib/auth";
 import {
@@ -28,6 +29,7 @@ export default async function HomePage() {
         >
           Free simulation · play money only
         </p>
+        <LiveDataNote show={market.liveDataLoading} />
         <h1
           style={{
             margin: 0,

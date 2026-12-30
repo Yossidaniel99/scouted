@@ -154,6 +154,10 @@ export default async function PlayerPage({
               {injury.fixture ? ` · fixture ${injury.fixture}` : ""}
             </div>
           </>
+        ) : !market.football.fetchedAt ? (
+          <p className="muted" style={{ margin: 0, lineHeight: 1.45 }}>
+            Live injury data is loading. Scouted does not invent fitness claims.
+          </p>
         ) : (
           <p className="muted" style={{ margin: 0, lineHeight: 1.45 }}>
             {market.football.apiFootballStatus}. No current injury or suspension was
@@ -169,6 +173,12 @@ export default async function PlayerPage({
             <p className="muted" style={{ margin: 0, lineHeight: 1.45 }}>
               Per-game ratings need an API-Football key. Until then, Scouted only
               lists match facts TheSportsDB actually returned.
+            </p>
+          </div>
+        ) : !market.football.fetchedAt ? (
+          <div className="card" style={{ padding: 16 }}>
+            <p className="muted" style={{ margin: 0 }}>
+              Live match ratings are loading.
             </p>
           </div>
         ) : games.length === 0 ? (
