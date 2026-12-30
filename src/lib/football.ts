@@ -61,6 +61,14 @@ export type RatedGame = {
   goals: number | null;
   assists: number | null;
   source: string;
+  /** Full fixture label, e.g. "Barcelona vs Real Sociedad". */
+  fixture?: string;
+  home?: string;
+  away?: string;
+  /** False when API-Football lists the player with no minutes in this finished fixture. */
+  played?: boolean;
+  /** False when the player is absent from the API-Football fixture player list (not in squad). */
+  listed?: boolean;
 };
 
 export type FootballFeed = {
@@ -649,7 +657,10 @@ async function loadApiFootballData(previous: FootballFeed | null): Promise<{
 
   const failedInjuryLeagues = new Set<string>();
   const injuries = await loadLeagueInjuries(season, idMap, notes, failedInjuryLeagues);
+  // Upcoming/live fixtures (for post-match scheduling) still come from the league window.
   const rated = await loadLeagueRatedGames(season, idMap, teamIds, notes);
+  // Per-player ratings come from each club's own last finished matches, regardless of date.
+  const recent = await loadTeamRecentRatedGames(season, idMap, notes);
   const failedInjuryPlayers = new Set(
     PLAYERS.filter((player) => failedInjuryLeagues.has(player.league)).map((player) => player.id),
   );
@@ -660,18 +671,11 @@ async function loadApiFootballData(previous: FootballFeed | null): Promise<{
   );
   const mergedInjuries = [...injuries, ...retainedInjuries];
 
-  const cutoff = new Date();
-  cutoff.setUTCDate(cutoff.getUTCDate() - 8);
-  const cutoffDate = cutoff.toISOString().slice(0, 10);
-  const gameKeys = new Set(rated.games.map((game) => `${game.playerId}:${game.fixtureId}`));
-  const retainedGames = rated.incomplete
-    ? previousGames.filter(
-        (game) =>
-          game.date >= cutoffDate &&
-          !gameKeys.has(`${game.playerId}:${game.fixtureId}`),
-      )
-    : [];
-  const mergedGames = [...rated.games, ...retainedGames];
+  const recentPlayers = new Set(recent.coveredPlayers);
+  const retainedGames = previousGames.filter(
+    (game) => !recentPlayers.has(game.playerId),
+  );
+  const mergedGames = [...recent.games, ...retainedGames];
 
   const leaguesWithApi = [...new Set(PLAYERS.map((player) => player.league))].filter(
     (league) => Boolean(API_LEAGUE_IDS[league]),
@@ -685,7 +689,7 @@ async function loadApiFootballData(previous: FootballFeed | null): Promise<{
     games: mergedGames.length > 0 ? mergedGames : previousGames,
     status: allFailed
       ? "API-Football refresh failed; previous injury and rating data retained"
-      : failedInjuryLeagues.size > 0 || rated.incomplete
+      : failedInjuryLeagues.size > 0 || rated.incomplete || recent.incomplete
         ? `API-Football partially updated for season ${season}; some previous data retained`
         : `API-Football live for season ${season}`,
     notes,
@@ -721,7 +725,7 @@ async function loadApiPlayerIds(
   season: number,
   notes: string[],
 ): Promise<Record<string, number>> {
-  const cached = await readCache<Record<string, number>>("api:player-ids");
+  const cached = await readCache<Record<string, number>>("api:player-ids:v2");
   const map = { ...(cached?.payload ?? {}) };
   const missing = PLAYERS.filter(
     (player) => !map[player.id] || !map[`${player.id}:team`],
@@ -758,8 +762,10 @@ async function loadApiPlayerIds(
     }
   }
 
+  const fallbackClubIds = await loadApiClubTeamIds(season, notes);
   for (const player of PLAYERS) {
     if (map[player.id] && map[`${player.id}:team`]) continue;
+    const teamId = fallbackClubIds[player.club];
     if (!(await canSpendApiFootball(1))) {
       notes.push("API-Football player search stopped near the daily request cap");
       break;
@@ -769,7 +775,9 @@ async function loadApiPlayerIds(
         player.name.normalize("NFD").replace(/\p{M}/gu, ""),
       );
       const data = await apiGet<{ response?: ApiPlayerSearch[] }>(
-        `/players?search=${query}&season=${season}`,
+        teamId
+          ? `/players?search=${query}&season=${season}&team=${teamId}`
+          : `/players?league=${API_LEAGUE_IDS[player.league] ?? 39}&search=${query}&season=${season}`,
       );
       const hit = pickApiPlayer(player, data.response ?? []);
       if (!hit?.player?.id) {
@@ -777,8 +785,8 @@ async function loadApiPlayerIds(
         continue;
       }
       map[player.id] = hit.player.id;
-      const teamId = hit.statistics?.[0]?.team?.id;
-      if (teamId) map[`${player.id}:team`] = teamId;
+      const hitTeamId = hit.statistics?.[0]?.team?.id ?? teamId;
+      if (hitTeamId) map[`${player.id}:team`] = hitTeamId;
     } catch (error) {
       notes.push(
         `API-Football search ${player.name}: ${
@@ -788,7 +796,7 @@ async function loadApiPlayerIds(
     }
   }
 
-  await writeCache("api:player-ids", map);
+  await writeCache("api:player-ids:v2", map);
   return map;
 }
 
@@ -887,6 +895,183 @@ async function loadLeagueInjuries(
   }
 
   return injuries;
+}
+
+const RECENT_TEAM_FIXTURES = 30;
+const RECENT_GAMES_PER_PLAYER = 5;
+
+type CachedFixturePlayers = {
+  finished: boolean;
+  rows: ApiFixturePlayers[];
+};
+
+/**
+ * Ratings from each tracked player's own last played matches (all competitions, any date).
+ * Walks the club's last 30 finished fixtures until 5 matches with minutes, and keeps
+ * intervening did-not-play fixtures so they can be shown as such.
+ * Team fixture lists are fetched once per club per refresh; finished fixture player stats are
+ * cached in Postgres and never refetched.
+ */
+async function loadTeamRecentRatedGames(
+  season: number,
+  idMap: Record<string, number>,
+  notes: string[],
+): Promise<{ games: RatedGame[]; coveredPlayers: string[]; incomplete: boolean }> {
+  const games: RatedGame[] = [];
+  const coveredPlayers: string[] = [];
+  let incomplete = false;
+
+  const clubs = [...new Set(PLAYERS.map((player) => player.club))];
+  const clubIds = await loadApiClubTeamIds(season, notes);
+  const fixturesByTeam = new Map<number, ApiFixture[]>();
+
+  for (const club of clubs) {
+    const teamId = clubIds[club];
+    if (!teamId) {
+      notes.push(`API-Football team id not found for ${club}; recent ratings skipped`);
+      incomplete = true;
+      continue;
+    }
+    if (fixturesByTeam.has(teamId)) continue;
+    if (!(await canSpendApiFootball(1))) {
+      notes.push("API-Football recent fixtures stopped near the daily request cap");
+      incomplete = true;
+      break;
+    }
+    try {
+      const data = await apiGet<{ response?: ApiFixture[] }>(
+        `/fixtures?team=${teamId}&last=${RECENT_TEAM_FIXTURES}`,
+      );
+      const finished = (data.response ?? [])
+        .filter((fixture) => fixture.fixture?.id && isFinishedStatus(fixture.fixture?.status?.short))
+        .sort((a, b) => String(b.fixture?.date ?? "").localeCompare(String(a.fixture?.date ?? "")));
+      fixturesByTeam.set(teamId, finished);
+    } catch (error) {
+      incomplete = true;
+      notes.push(
+        `API-Football recent fixtures ${club}: ${error instanceof Error ? error.message : "failed"}`,
+      );
+    }
+  }
+
+  const fixtureIds = new Set<number>();
+  for (const list of fixturesByTeam.values()) {
+    for (const fixture of list) fixtureIds.add(fixture.fixture!.id!);
+  }
+  const playersByFixture = new Map<number, ApiFixturePlayers[]>();
+  for (const fixtureId of fixtureIds) {
+    const cached = await readCache<CachedFixturePlayers | ApiFixturePlayers[]>(
+      `api:fixture-players:${fixtureId}`,
+    );
+    const payload = cached?.payload;
+    if (Array.isArray(payload)) {
+      if (payload.length > 0) {
+        playersByFixture.set(fixtureId, payload);
+        continue;
+      }
+    } else if (payload && payload.finished) {
+      if (payload.rows.length > 0) playersByFixture.set(fixtureId, payload.rows);
+      continue;
+    }
+    if (!(await canSpendApiFootball(1))) {
+      notes.push("API-Football fixture ratings stopped near the daily request cap");
+      incomplete = true;
+      break;
+    }
+    try {
+      const data = await apiGet<{ response?: ApiFixturePlayers[] }>(
+        `/fixtures/players?fixture=${fixtureId}`,
+      );
+      const rows = data.response ?? [];
+      // Finished fixtures are cached even when API-Football has no player stats
+      // (common for club friendlies), so they are not refetched on every refresh.
+      await writeCache(`api:fixture-players:${fixtureId}`, { finished: true, rows });
+      if (rows.length > 0) {
+        playersByFixture.set(fixtureId, rows);
+      } else {
+        notes.push(`API-Football fixture ${fixtureId}: no player statistics returned`);
+      }
+    } catch (error) {
+      incomplete = true;
+      notes.push(
+        `API-Football fixture ${fixtureId}: ${error instanceof Error ? error.message : "failed"}`,
+      );
+    }
+  }
+
+  for (const player of PLAYERS) {
+    const apiId = idMap[player.id];
+    const teamId = clubIds[player.club] ?? idMap[`${player.id}:team`];
+    if (!apiId || !teamId) continue;
+    const fixtures = fixturesByTeam.get(teamId);
+    if (!fixtures) continue;
+    const rows: RatedGame[] = [];
+    let missingStats = false;
+    let playedCount = 0;
+    for (const fixture of fixtures) {
+      if (playedCount >= RECENT_GAMES_PER_PLAYER) break;
+      const fixtureId = fixture.fixture!.id!;
+      const teams = playersByFixture.get(fixtureId);
+      if (!teams) {
+        missingStats = true;
+        continue;
+      }
+      const home = fixture.teams?.home?.name ?? "Home";
+      const away = fixture.teams?.away?.name ?? "Away";
+      const isHome = fixture.teams?.home?.id === teamId;
+      const base = {
+        playerId: player.id,
+        fixtureId: String(fixtureId),
+        date: fixture.fixture?.date?.slice(0, 10) ?? "",
+        opponent: isHome ? away : home,
+        competition: fixture.league?.name ?? "Match",
+        fixture: `${home} vs ${away}`,
+        home,
+        away,
+        source: "API-Football",
+      };
+      let found: NonNullable<ApiFixturePlayers["players"]>[number] | null = null;
+      for (const team of teams) {
+        for (const row of team.players ?? []) {
+          if (row.player?.id === apiId) found = row;
+        }
+      }
+      if (!found) {
+        rows.push({
+          ...base,
+          rating: null,
+          minutes: null,
+          goals: null,
+          assists: null,
+          played: false,
+          listed: false,
+        });
+        continue;
+      }
+      const stats = found.statistics?.[0];
+      const minutes = stats?.games?.minutes ?? null;
+      const played = minutes != null && minutes > 0;
+      if (played) playedCount += 1;
+      const ratingRaw = stats?.games?.rating;
+      const rating = ratingRaw == null || ratingRaw === "" ? null : Number(ratingRaw);
+      rows.push({
+        ...base,
+        rating: played && rating != null && Number.isFinite(rating) ? rating : null,
+        minutes,
+        goals: played ? (stats?.goals?.total ?? 0) : null,
+        assists: played ? (stats?.goals?.assists ?? 0) : null,
+        played,
+        listed: true,
+      });
+    }
+    if (missingStats && rows.length === 0) continue;
+    // If the player did not play in the fetched window, still show the latest club fixtures as did-not-play.
+    const shown = playedCount === 0 ? rows.slice(0, 5) : rows;
+    coveredPlayers.push(player.id);
+    games.push(...shown);
+  }
+
+  return { games, coveredPlayers, incomplete };
 }
 
 async function loadLeagueRatedGames(
@@ -1044,12 +1229,36 @@ function pickSquadPlayer(
   const wanted = new Set(
     [player.name, ...player.aliases].map((alias) => foldName(alias)),
   );
-  return (
-    rows.find((row) => {
-      const name = foldName(String(row.name ?? ""));
-      return Boolean(name) && (wanted.has(name) || [...wanted].some((alias) => name.includes(alias)));
-    }) ?? null
-  );
+  const exact = rows.find((row) => wanted.has(foldName(String(row.name ?? ""))));
+  if (exact) return exact;
+  // Whole-word alias match only, and only when it identifies one squad player.
+  // "Rodri" must not match "I. Rodriguez", and "El Mala" must not pick a brother.
+  const contained = rows.filter((row) => {
+    const name = foldName(String(row.name ?? ""));
+    if (!name) return false;
+    const padded = " " + name + " ";
+    return [...wanted].some((alias) => alias && padded.includes(" " + alias + " "));
+  });
+  if (contained.length === 1) return contained[0]!;
+  // API-Football squads often abbreviate first names ("L. Karl", "A. Gray").
+  // Accept a unique squad entry whose surname matches and whose first initial agrees.
+  const abbreviated = rows.filter((row) => {
+    const parts = foldName(String(row.name ?? "")).split(" ").filter(Boolean);
+    if (parts.length < 2 || parts[0]!.length !== 1) return false;
+    const initial = parts[0]!;
+    const surname = parts.slice(1).join(" ");
+    return [...wanted].some((alias) => {
+      const words = alias.split(" ").filter(Boolean);
+      if (words.length < 2 || words[0]![0] !== initial) return false;
+      const aliasSurname = words.slice(1).join(" ");
+      return (
+        aliasSurname === surname ||
+        aliasSurname.endsWith(" " + surname) ||
+        surname.endsWith(" " + aliasSurname)
+      );
+    });
+  });
+  return abbreviated.length === 1 ? abbreviated[0]! : null;
 }
 
 function pickApiPlayer(player: Player, rows: ApiPlayerSearch[]): ApiPlayerSearch | null {
@@ -1060,11 +1269,20 @@ function pickApiPlayer(player: Player, rows: ApiPlayerSearch[]): ApiPlayerSearch
     const names = [row.player?.name, row.player?.firstname, row.player?.lastname]
       .filter(Boolean)
       .map((value) => foldName(String(value)));
-    return names.some(
-      (name) => wanted.has(name) || [...wanted].some((alias) => name.includes(alias)),
-    );
+    return names.some((name) => {
+      if (wanted.has(name)) return true;
+      const padded = " " + name + " ";
+      return [...wanted].some((alias) => alias && padded.includes(" " + alias + " "));
+    });
   });
-  return named[0] ?? null;
+  if (named.length === 1) return named[0]!;
+  const exact = named.find((row) => {
+    const names = [row.player?.name, row.player?.firstname, row.player?.lastname]
+      .filter(Boolean)
+      .map((value) => foldName(String(value)));
+    return names.some((name) => wanted.has(name));
+  });
+  return exact ?? null;
 }
 
 function currentInjury(rows: ApiInjury[]): ApiInjury | null {
@@ -1161,30 +1379,77 @@ async function throttleSportsDb(): Promise<void> {
   release();
 }
 
+let lastApiFootballCall = 0;
+let apiFootballGate: Promise<void> = Promise.resolve();
+const API_FOOTBALL_GAP_MS = 220;
+
+async function throttleApiFootball(): Promise<void> {
+  const previous = apiFootballGate;
+  let release: () => void = () => undefined;
+  apiFootballGate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await previous;
+  const wait = API_FOOTBALL_GAP_MS - (Date.now() - lastApiFootballCall);
+  if (wait > 0) await sleep(wait);
+  lastApiFootballCall = Date.now();
+  release();
+}
+
+function apiFootballErrorText(errors: unknown): string {
+  if (!errors || typeof errors !== "object") return "";
+  return Object.values(errors as Record<string, unknown>).map(String).join(" ");
+}
+
 async function apiGet<T>(path: string): Promise<T> {
   const key = apiFootballKey();
   if (!key) throw new Error("API_FOOTBALL_KEY is not set");
-  if (!(await canSpendApiFootball(1))) {
-    throw new Error("API-Football daily request cap reached");
+  let lastError: Error | null = null;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    if (!(await canSpendApiFootball(1))) {
+      throw new Error("API-Football daily request cap reached");
+    }
+    await throttleApiFootball();
+    await recordApiFootballRequest();
+    try {
+      const response = await fetchWithTimeout(apiFootballBase() + path, {
+        headers: { "x-apisports-key": key },
+      });
+      noteApiFootballHeaders(response.headers);
+      if (response.status === 429) {
+        lastError = new Error("HTTP 429");
+        await sleep(1500 * (attempt + 1));
+        continue;
+      }
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const data = (await response.json()) as T;
+      const errors = (data as { errors?: unknown } | null)?.errors;
+      const errorText = apiFootballErrorText(errors);
+      if (
+        path !== "/status" &&
+        !path.startsWith("/leagues") &&
+        errors &&
+        typeof errors === "object" &&
+        Object.keys(errors).length > 0
+      ) {
+        if (/rate|limit|too many/i.test(errorText)) {
+          lastError = new Error("API-Football rate limit");
+          await sleep(1500 * (attempt + 1));
+          continue;
+        }
+        throw new Error("API-Football returned an error response");
+      }
+      return data;
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error("fetch failed");
+      if (attempt < 3 && /timeout|fetch failed|HTTP 5/i.test(lastError.message)) {
+        await sleep(800 * (attempt + 1));
+        continue;
+      }
+      throw lastError;
+    }
   }
-  await recordApiFootballRequest();
-  const response = await fetchWithTimeout(`${apiFootballBase()}${path}`, {
-    headers: { "x-apisports-key": key },
-  });
-  noteApiFootballHeaders(response.headers);
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const data = (await response.json()) as T;
-  const errors = (data as { errors?: unknown } | null)?.errors;
-  if (
-    path !== "/status" &&
-    !path.startsWith("/leagues") &&
-    errors &&
-    typeof errors === "object" &&
-    Object.keys(errors).length > 0
-  ) {
-    throw new Error("API-Football returned an error response");
-  }
-  return data;
+  throw lastError ?? new Error("API-Football request failed");
 }
 
 function sportsDbBase(): string {
