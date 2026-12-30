@@ -45,6 +45,9 @@ export type DbPlayerRow = {
   season_assists: number;
   season_yellow_cards: number;
   season_red_cards: number;
+  model_value: string | number | null;
+  target_price: string | number | null;
+  price_factors: unknown;
   current_price: string | number;
   prev_price: string | number;
   change_pct: string | number;
@@ -107,6 +110,9 @@ export type PlayerDetail = {
   player: PlayerCardItem & {
     birthDate: string | null;
     isLegacy48: boolean;
+    modelValue: number | null;
+    targetPrice: number | null;
+    priceFactors: unknown;
     prevPrice: number;
     weekChangePct: number;
     injuryReason: string | null;
@@ -379,6 +385,12 @@ export async function getPlayerDetailById(id: string): Promise<PlayerDetail | nu
       ...card,
       birthDate,
       isLegacy48: row.is_legacy_48,
+      modelValue: row.model_value == null ? null : asNumber(row.model_value),
+      targetPrice: row.target_price == null ? null : asNumber(row.target_price),
+      priceFactors:
+        typeof row.price_factors === "string"
+          ? (() => { try { return JSON.parse(row.price_factors); } catch { return null; } })()
+          : row.price_factors ?? null,
       prevPrice: asNumber(row.prev_price),
       weekChangePct: asNumber(row.week_change_pct),
       injuryReason: row.injury_reason,

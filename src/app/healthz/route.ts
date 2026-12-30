@@ -33,8 +33,8 @@ export async function GET(request: Request) {
       sql<{ league: string; league_id: number | null; cnt: string | number }>(
         "select league, league_id, count(*) as cnt from players where active = true group by league, league_id order by cnt desc",
       ),
-      sql<{ active: boolean; cnt: string | number }>(
-        "select active, count(*) as cnt from players group by active",
+      sql<{ active: boolean; price_valued: boolean; cnt: string | number }>(
+        "select active, price_valued, count(*) as cnt from players group by active, price_valued",
       ),
       sql<{ cnt: string | number }>("select count(*) as cnt from teams"),
       sql<{
@@ -66,12 +66,18 @@ export async function GET(request: Request) {
     ]);
 
     const mem = process.memoryUsage();
-    const activePlayers = asNumber(
-      statusCounts.find((r) => r.active)?.cnt ?? 0,
-    );
-    const inactivePlayers = asNumber(
-      statusCounts.find((r) => !r.active)?.cnt ?? 0,
-    );
+    const activePlayers = statusCounts
+      .filter((r) => r.active)
+      .reduce((s, r) => s + asNumber(r.cnt), 0);
+    const inactivePlayers = statusCounts
+      .filter((r) => !r.active)
+      .reduce((s, r) => s + asNumber(r.cnt), 0);
+    const valuedPlayers = statusCounts
+      .filter((r) => r.price_valued)
+      .reduce((s, r) => s + asNumber(r.cnt), 0);
+    const unvaluedPlayers = statusCounts
+      .filter((r) => !r.price_valued)
+      .reduce((s, r) => s + asNumber(r.cnt), 0);
 
     return Response.json(
       {
@@ -81,6 +87,8 @@ export async function GET(request: Request) {
           total: activePlayers + inactivePlayers,
           active: activePlayers,
           inactive: inactivePlayers,
+          valued: valuedPlayers,
+          unvalued: unvaluedPlayers,
           byLeague: leagueCounts.map((r) => ({
             leagueId: r.league_id,
             league: r.league,

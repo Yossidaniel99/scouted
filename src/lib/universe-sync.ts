@@ -17,7 +17,9 @@ import {
   TOP_5_LEAGUES,
   type PositionGroup,
 } from "./club-meta";
-import { asNumber, sql } from "./db";
+import { asNumber, sql, withTransaction } from "./db";
+import { getNewsFeed } from "./news";
+import { evaluatePlayerDaily, type RecentFormInput, type SourcedNewsInput } from "./valuation";
 import { envUrl, fetchWithTimeout } from "./external-fetch";
 import { apiFootballKey } from "./football";
 import { PLAYERS, type Player as LegacyPlayer } from "./players";
@@ -1077,7 +1079,7 @@ export async function runUniverseSync(options?: {
     options?.maxFixtureCalls ?? DEFAULT_MAX_FIXTURE_CALLS,
   );
   const injuriesSynced = await syncInjuries();
-  await syncPricesFromPriceHistory();
+  await publishDailyValuations();
 
   console.log(
     `[universe] sync complete: teams=${standingsTeams}, squads=${squads.upserted} (skipped=${squads.skipped}), fixtures=${fixtures.fixturesSynced}, matchStats=${fixtures.playerStatsFetched} (pending=${fixtures.pendingRemaining}), injuries=${injuriesSynced}`,
@@ -1095,4 +1097,327 @@ export async function runUniverseSync(options?: {
 
 export function isTop5League(leagueId: number | null | undefined): boolean {
   return leagueId != null && TOP_5_LEAGUE_BY_ID.has(leagueId);
+}
+
+
+/**
+ * Computes Exchange XI model valuations for every player and publishes all
+ * updated prices and daily factor breakdowns ATOMICALLY inside one Postgres
+ * transaction so no user can trade ahead of a partial price update.
+ */
+export async function publishDailyValuations(
+  asOfDate = new Date().toISOString().slice(0, 10),
+): Promise<{ valued: number }> {
+  await seedLegacyPlayersIfNeeded();
+
+  const [playerRows, teamRows, recentRows, priorPriceRows, sparkRows, newsFeed] =
+    await Promise.all([
+      sql<{
+        id: string;
+        api_player_id: number | null;
+        age: number | null;
+        position_group: PositionGroup;
+        api_team_id: number | null;
+        league_id: number | null;
+        active: boolean;
+        price_valued: boolean;
+        current_price: string | number;
+        season_minutes: number;
+        season_rating: string | number | null;
+        season_goals: number;
+        season_assists: number;
+      }>(
+        `select id, api_player_id, age, position_group, api_team_id, league_id,
+                active, price_valued, current_price, season_minutes, season_rating,
+                season_goals, season_assists
+         from players`,
+      ),
+      sql<{
+        api_team_id: number;
+        league_id: number;
+        standing_rank: number | null;
+        points: number | null;
+        played: number | null;
+      }>(
+        "select api_team_id, league_id, standing_rank, points, played from teams",
+      ),
+      sql<{
+        api_player_id: number;
+        games_cnt: number;
+        avg_rating: string | number | null;
+        total_minutes: number;
+        goals: number;
+        assists: number;
+        yellows: number;
+        reds: number;
+      }>(`
+        with recent as (
+          select
+            api_player_id, rating, minutes, goals, assists, yellow_cards, red_cards,
+            row_number() over (partition by api_player_id order by match_date desc, api_fixture_id desc) as rn
+          from player_match_stats
+          where played = true
+        )
+        select
+          api_player_id,
+          count(*)::int as games_cnt,
+          round(avg(rating)::numeric, 2) as avg_rating,
+          coalesce(sum(minutes), 0)::int as total_minutes,
+          coalesce(sum(goals), 0)::int as goals,
+          coalesce(sum(assists), 0)::int as assists,
+          coalesce(sum(yellow_cards), 0)::int as yellows,
+          coalesce(sum(red_cards), 0)::int as reds
+        from recent
+        where rn <= 5
+        group by api_player_id
+      `),
+      sql<{
+        player_id: string;
+        prev_price: string | number | null;
+        week_price: string | number | null;
+      }>(
+        `with prior as (
+           select
+             player_id, price, price_date,
+             row_number() over (partition by player_id order by price_date desc) as rn
+           from price_history
+           where price_date < $1::date
+         )
+         select
+           player_id,
+           max(case when rn = 1 then price end) as prev_price,
+           max(case when rn = 7 then price end) as week_price
+         from prior
+         where rn <= 7
+         group by player_id`,
+        [asOfDate],
+      ),
+      sql<{
+        player_id: string;
+        spark: number[] | string;
+      }>(
+        `with prior as (
+           select
+             player_id, price, price_date,
+             row_number() over (partition by player_id order by price_date desc) as rn
+           from price_history
+           where price_date < $1::date
+         )
+         select
+           player_id,
+           jsonb_agg(price::float8 order by price_date asc) as spark
+         from prior
+         where rn <= 13
+         group by player_id`,
+        [asOfDate],
+      ),
+      getNewsFeed(),
+    ]);
+
+  const teamById = new Map(teamRows.map((t) => [t.api_team_id, t]));
+  const teamCountByLeague = new Map<number, number>();
+  for (const t of teamRows) {
+    teamCountByLeague.set(t.league_id, (teamCountByLeague.get(t.league_id) ?? 0) + 1);
+  }
+  const recentByApiId = new Map(recentRows.map((r) => [r.api_player_id, r]));
+  const priorByPid = new Map(priorPriceRows.map((r) => [r.player_id, r]));
+  const sparkByPid = new Map<string, number[]>();
+  for (const row of sparkRows) {
+    let arr: unknown = row.spark;
+    if (typeof arr === "string") {
+      try { arr = JSON.parse(arr); } catch { arr = []; }
+    }
+    if (Array.isArray(arr)) {
+      sparkByPid.set(row.player_id, arr.map(Number).filter(Number.isFinite));
+    }
+  }
+
+  // Index sourced news items by playerId (only items already strictly matched by news.ts)
+  const newsByPid = new Map<string, SourcedNewsInput[]>();
+  for (const item of newsFeed.items) {
+    if (!item.source || !item.url || !item.publishedAt || item.impactPct === 0) continue;
+    for (const pid of item.playerIds) {
+      const list = newsByPid.get(pid) ?? [];
+      list.push({
+        headline: item.headline,
+        source: item.source,
+        url: item.url,
+        publishedAt: item.publishedAt,
+        impactPct: item.impactPct,
+      });
+      newsByPid.set(pid, list);
+    }
+  }
+
+  type ComputedRow = {
+    id: string;
+    modelValue: number;
+    targetPrice: number;
+    dailyPrice: number;
+    prevPrice: number;
+    changePct: number;
+    weekChangePct: number;
+    factorsJson: string;
+    sparkJson: string;
+  };
+
+  const computed: ComputedRow[] = [];
+  for (const p of playerRows) {
+    const team = p.api_team_id != null ? teamById.get(p.api_team_id) : undefined;
+    const recent = p.api_player_id != null ? recentByApiId.get(p.api_player_id) : undefined;
+    const prior = priorByPid.get(p.id);
+
+    const recentForm: RecentFormInput = recent
+      ? {
+          gamesPlayed: recent.games_cnt,
+          avgRating: recent.avg_rating == null ? null : asNumber(recent.avg_rating),
+          totalMinutes: recent.total_minutes,
+          goals: recent.goals,
+          assists: recent.assists,
+          yellowCards: recent.yellows,
+          redCards: recent.reds,
+        }
+      : {
+          gamesPlayed: 0,
+          avgRating: null,
+          totalMinutes: 0,
+          goals: 0,
+          assists: 0,
+          yellowCards: 0,
+          redCards: 0,
+        };
+
+    // Preserve smooth continuity for already-valued players (including legacy 48);
+    // first-time valuation opens directly at model target T.
+    const prevPrice =
+      prior?.prev_price != null
+        ? asNumber(prior.prev_price)
+        : p.price_valued
+          ? asNumber(p.current_price)
+          : null;
+
+    const evalRes = evaluatePlayerDaily({
+      modelInput: {
+        age: p.age,
+        positionGroup: p.position_group,
+        leagueId: p.league_id,
+        standingRank: team?.standing_rank ?? null,
+        leagueTeamCount:
+          p.league_id != null ? (teamCountByLeague.get(p.league_id) ?? 20) : 20,
+        teamPlayed: team?.played ?? null,
+        teamPoints: team?.points ?? null,
+        seasonMinutes: p.season_minutes,
+        seasonRating: p.season_rating == null ? null : asNumber(p.season_rating),
+        seasonGoals: p.season_goals,
+        seasonAssists: p.season_assists,
+        recentAvgRating: recentForm.avgRating,
+        recentGamesCount: recentForm.gamesPlayed,
+        recentMinutes: recentForm.totalMinutes,
+      },
+      recentForm,
+      newsItems: newsByPid.get(p.id) ?? [],
+      prevPrice,
+      asOfDate,
+    });
+
+    const weekBase = prior?.week_price != null ? asNumber(prior.week_price) : null;
+    const weekChangePct =
+      weekBase != null && weekBase > 0
+        ? Math.round(((evalRes.dailyPrice - weekBase) / weekBase) * 10000) / 100
+        : evalRes.changePct;
+
+    const priorSpark = sparkByPid.get(p.id) ?? [];
+    const spark = [...priorSpark.slice(-13), evalRes.dailyPrice];
+    if (spark.length === 1) spark.unshift(evalRes.dailyPrice);
+
+    computed.push({
+      id: p.id,
+      modelValue: evalRes.modelValue,
+      targetPrice: evalRes.targetPrice,
+      dailyPrice: evalRes.dailyPrice,
+      prevPrice: evalRes.prevPrice,
+      changePct: evalRes.changePct,
+      weekChangePct,
+      factorsJson: JSON.stringify(evalRes),
+      sparkJson: JSON.stringify(spark),
+    });
+  }
+
+  // Publish ALL players' prices and today's price_history ATOMICALLY in one transaction
+  const CHUNK = 150;
+  await withTransaction(async (tx) => {
+    for (let i = 0; i < computed.length; i += CHUNK) {
+      const batch = computed.slice(i, i + CHUNK);
+
+      // 1) Upsert today's price_history (never mutates past days)
+      const phValues: string[] = [];
+      const phArgs: unknown[] = [];
+      let pIdx = 1;
+      for (const row of batch) {
+        phValues.push(
+          `($${pIdx++}, $${pIdx++}::date, $${pIdx++}, $${pIdx++}, $${pIdx++}::jsonb, 'daily')`,
+        );
+        phArgs.push(row.id, asOfDate, row.dailyPrice, row.changePct, row.factorsJson);
+      }
+      await tx.query(
+        `insert into price_history (player_id, price_date, price, change_pct, factors, origin)
+         values ${phValues.join(", ")}
+         on conflict (player_id, price_date) do update set
+           price = excluded.price,
+           change_pct = excluded.change_pct,
+           factors = excluded.factors,
+           origin = 'daily',
+           recorded_at = now()`,
+        phArgs,
+      );
+
+      // 2) Update players current quote & model breakdown
+      const upValues: string[] = [];
+      const upArgs: unknown[] = [];
+      let uIdx = 1;
+      for (const row of batch) {
+        upValues.push(
+          `($${uIdx++}, $${uIdx++}::numeric, $${uIdx++}::numeric, $${uIdx++}::numeric, $${uIdx++}::numeric, $${uIdx++}::numeric, $${uIdx++}::numeric, $${uIdx++}::jsonb, $${uIdx++}::jsonb)`,
+        );
+        upArgs.push(
+          row.id,
+          row.modelValue,
+          row.targetPrice,
+          row.dailyPrice,
+          row.prevPrice,
+          row.changePct,
+          row.weekChangePct,
+          row.factorsJson,
+          row.sparkJson,
+        );
+      }
+      await tx.query(
+        `update players p
+         set model_value = v.model_value,
+             target_price = v.target_price,
+             current_price = v.daily_price,
+             prev_price = v.prev_price,
+             change_pct = v.change_pct,
+             week_change_pct = v.week_change_pct,
+             price_factors = v.factors,
+             spark = v.spark,
+             price_valued = true,
+             price_updated_at = now()
+         from (values ${upValues.join(", ")}) as v(
+           id, model_value, target_price, daily_price, prev_price,
+           change_pct, week_change_pct, factors, spark
+         )
+         where p.id = v.id`,
+        upArgs,
+      );
+    }
+
+    await tx.query(
+      "update universe_sync_state set last_valuation_date = $1::date, updated_at = now() where singleton = true",
+      [asOfDate],
+    );
+  });
+
+  console.log(`[valuation] atomically published ${computed.length} player valuations for ${asOfDate}`);
+  return { valued: computed.length };
 }

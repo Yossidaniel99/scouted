@@ -1,0 +1,166 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { PGlite } from "@electric-sql/pglite";
+import { readdir, readFile } from "node:fs/promises";
+import {
+  computeExchangeXIValue,
+  evaluatePlayerDaily,
+  formFactor,
+  newsFactor,
+  stepDailyPrice,
+} from "../src/lib/valuation.ts";
+
+test("computeExchangeXIValue is monotonic in rating, goals, minutes, and club strength", () => {
+  const base = {
+    age: 24,
+    positionGroup: "FW",
+    leagueId: 39,
+    standingRank: 10,
+    leagueTeamCount: 20,
+    teamPlayed: 17,
+    teamPoints: 24,
+    seasonMinutes: 900,
+    seasonRating: 6.9,
+    seasonGoals: 4,
+    seasonAssists: 2,
+    recentAvgRating: 6.9,
+    recentGamesCount: 5,
+    recentMinutes: 400,
+  };
+  const vBase = computeExchangeXIValue(base).modelValue;
+  const vHigherRating = computeExchangeXIValue({ ...base, seasonRating: 7.8 }).modelValue;
+  const vMoreGoals = computeExchangeXIValue({ ...base, seasonGoals: 14 }).modelValue;
+  const vBetterClub = computeExchangeXIValue({ ...base, standingRank: 1, teamPoints: 42 }).modelValue;
+  const vOlder = computeExchangeXIValue({ ...base, age: 34 }).modelValue;
+
+  assert.ok(vHigherRating > vBase, "Higher rating must increase V");
+  assert.ok(vMoreGoals > vBase, "More goals must increase V");
+  assert.ok(vBetterClub > vBase, "Stronger club must increase V");
+  assert.ok(vOlder < vBase, "Age 34 must be lower than peak age 24");
+});
+
+test("teen damping prevents unplayed 17-year-old from getting inflated value", () => {
+  const unplayedTeen = computeExchangeXIValue({
+    age: 17,
+    positionGroup: "FW",
+    leagueId: 39,
+    standingRank: 1,
+    leagueTeamCount: 20,
+    teamPlayed: 17,
+    teamPoints: 40,
+    seasonMinutes: 15,
+    seasonRating: 7.5,
+    seasonGoals: 0,
+    seasonAssists: 0,
+    recentAvgRating: null,
+    recentGamesCount: 0,
+    recentMinutes: 0,
+  });
+  assert.equal(unplayedTeen.teenDamped, true);
+  assert.ok(unplayedTeen.modelValue < 15, `Expected damped teen < 15, got ${unplayedTeen.modelValue}`);
+});
+
+test("formFactor is capped at ±10% and newsFactor decays with 3-day half-life capped at ±6%", () => {
+  const hot = formFactor(
+    { gamesPlayed: 5, avgRating: 9.5, totalMinutes: 450, goals: 10, assists: 5, yellowCards: 0, redCards: 0 },
+    "FW",
+  );
+  assert.equal(hot.factor, 1.1);
+
+  const cold = formFactor(
+    { gamesPlayed: 5, avgRating: 4.5, totalMinutes: 100, goals: 0, assists: 0, yellowCards: 4, redCards: 2 },
+    "FW",
+  );
+  assert.equal(cold.factor, 0.9);
+
+  const news = newsFactor(
+    [
+      {
+        headline: "Wins Golden Boy award",
+        source: "BBC Sport",
+        url: "https://www.bbc.com/sport/1",
+        publishedAt: "2026-12-27T23:59:59Z", // exactly 3 days before 2026-12-30 -> 0.5x decay
+        impactPct: 2.0,
+      },
+    ],
+    "2026-12-30",
+  );
+  assert.ok(Math.abs(news.detail.deltaPct - 1.0) < 0.05, `Expected ~1.0% after 3-day half-life, got ${news.detail.deltaPct}`);
+});
+
+test("stepDailyPrice moves 30% toward target and caps daily move at ±6%", () => {
+  const mild = stepDailyPrice(100, 110);
+  assert.equal(mild.dailyPrice, 103);
+  assert.equal(mild.capped, false);
+
+  const hugeUp = stepDailyPrice(100, 200);
+  assert.equal(hugeUp.dailyPrice, 106);
+  assert.equal(hugeUp.capped, true);
+
+  const hugeDown = stepDailyPrice(100, 20);
+  assert.equal(hugeDown.dailyPrice, 94);
+  assert.equal(hugeDown.capped, true);
+});
+
+test("evaluatePlayerDaily opens new players at T and converges legacy players smoothly", () => {
+  const modelInput = {
+    age: 25,
+    positionGroup: "FW",
+    leagueId: 39,
+    standingRank: 2,
+    leagueTeamCount: 20,
+    teamPlayed: 17,
+    teamPoints: 36,
+    seasonMinutes: 1400,
+    seasonRating: 7.5,
+    seasonGoals: 12,
+    seasonAssists: 3,
+    recentAvgRating: 7.6,
+    recentGamesCount: 5,
+    recentMinutes: 430,
+  };
+  const recentForm = {
+    gamesPlayed: 5,
+    avgRating: 7.6,
+    totalMinutes: 430,
+    goals: 4,
+    assists: 1,
+    yellowCards: 1,
+    redCards: 0,
+  };
+  const fresh = evaluatePlayerDaily({
+    modelInput,
+    recentForm,
+    newsItems: [],
+    prevPrice: null,
+    asOfDate: "2026-12-30",
+  });
+  assert.equal(fresh.dailyPrice, fresh.targetPrice);
+
+  const legacy = evaluatePlayerDaily({
+    modelInput,
+    recentForm,
+    newsItems: [],
+    prevPrice: 180,
+    asOfDate: "2026-12-30",
+  });
+  assert.equal(legacy.dailyPrice, 169.2); // capped at -6%
+  assert.equal(legacy.capped, true);
+});
+
+test("migrations 001..009 apply cleanly", async () => {
+  const db = new PGlite();
+  try {
+    const files = (await readdir("migrations")).filter((f) => f.endsWith(".sql")).sort();
+    assert.ok(files.includes("009_valuation_model.sql"));
+    for (const f of files) {
+      await db.exec(await readFile(`migrations/${f}`, "utf8"));
+    }
+    const cols = await db.query(
+      "select column_name from information_schema.columns where table_name = 'players' and column_name in ('model_value','target_price','price_factors','price_valued')",
+    );
+    assert.equal(cols.rows.length, 4);
+  } finally {
+    await db.close();
+  }
+});
