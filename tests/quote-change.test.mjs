@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { displayedQuoteFromHistory, sharePriceChartSeries, sparklineTone } from "../src/lib/quote-change.ts";
-import { cardOverall, cardTier } from "../src/lib/card-rating.ts";
+import { cardTierFromValue } from "../src/lib/card-rating.ts";
+import { cardAverageLabel } from "../src/lib/form-rank.ts";
 import {
   careerBackfillBudget,
   compareBackfillPriority,
   estimateCareerBackfill,
+  shouldContinueCareerDrain,
 } from "../src/lib/career-backfill-budget.ts";
+import { apiFootballMinGapMs } from "../src/lib/api-football-usage.ts";
 import { backcalcCareerValues, parseTransferFeeMillions } from "../src/lib/career-value.ts";
 import { isPlaceholderPhotoUrl, normalizeMediaUrl } from "../src/lib/player-media.ts";
 
@@ -74,14 +77,14 @@ test("sparkline tone follows the printed daily percent, including a flat reset",
   assert.equal(sparklineTone(0), "flat");
 });
 
-test("card overall is a log score from model value", () => {
-  assert.equal(cardOverall({ modelValue: 1 }), 48);
-  assert.equal(cardOverall({ modelValue: 10 }), 68);
-  assert.equal(cardOverall({ modelValue: 100 }), 88);
-  assert.equal(cardOverall({ modelValue: 171.17 }), 93);
-  assert.equal(cardTier(93), "icon");
-  assert.equal(cardTier(76), "silver");
-  assert.equal(cardOverall({ seasonRating: 7.6 }), 76);
+test("card tiers follow value bands and AVG needs a real sample", () => {
+  assert.equal(cardTierFromValue(171.17), "icon");
+  assert.equal(cardTierFromValue(51), "gold");
+  assert.equal(cardTierFromValue(20), "silver");
+  assert.equal(cardTierFromValue(1.07), "bronze");
+  assert.equal(cardAverageLabel({ recentAvgRating: 8.8, recentGamesCount: 5, recentMinutes: 450 }), "8.8");
+  assert.equal(cardAverageLabel({ recentAvgRating: 8.6, recentGamesCount: 2, recentMinutes: 180 }), "—");
+  assert.equal(cardAverageLabel({ recentAvgRating: 8.6, recentGamesCount: 3, recentMinutes: 90 }), "—");
 });
 
 test("career backfill budget never spends the daily operations reserve", () => {
@@ -100,17 +103,43 @@ test("backfill priority prefers higher price, then 7-day volume", () => {
   assert.deepEqual(rows.map((row) => row.id), ["c", "b", "a"]);
 });
 
-test("full backfill estimate stays within a handful of days at the default cap", () => {
-  const estimate = estimateCareerBackfill({
+test("full backfill estimate follows API_FOOTBALL_DAILY_CAP", () => {
+  const previous = process.env.API_FOOTBALL_DAILY_CAP;
+  delete process.env.API_FOOTBALL_DAILY_CAP;
+  const base = estimateCareerBackfill({
     playerCount: 3117,
     meanListedSeasons: 8,
     alreadyStoredSeasonsPerPlayer: 3,
     standingsLeagueSeasons: 150,
   });
-  assert.equal(estimate.requestsPerPlayer, 7);
-  assert.equal(estimate.totalRequests, 21969);
-  assert.ok(estimate.dailyBackfillCapacity >= 5000);
-  assert.ok(estimate.daysNeeded <= 5);
+  assert.equal(base.requestsPerPlayer, 7);
+  assert.equal(base.totalRequests, 21969);
+  assert.ok(base.dailyBackfillCapacity >= 5000);
+
+  process.env.API_FOOTBALL_DAILY_CAP = "70000";
+  const ultra = estimateCareerBackfill({
+    playerCount: 3117,
+    meanListedSeasons: 8,
+    alreadyStoredSeasonsPerPlayer: 3,
+    standingsLeagueSeasons: 150,
+  });
+  assert.ok(ultra.dailyBackfillCapacity > 60000);
+  assert.equal(ultra.daysNeeded, 1);
+  if (previous == null) delete process.env.API_FOOTBALL_DAILY_CAP;
+  else process.env.API_FOOTBALL_DAILY_CAP = previous;
+});
+
+test("career drain keeps going while players remain and a slice did work", () => {
+  assert.equal(shouldContinueCareerDrain({ pending: 12, processed: 4, spentBudget: 20 }), true);
+  assert.equal(shouldContinueCareerDrain({ pending: 12, processed: 3, spentBudget: 0 }), true);
+  assert.equal(shouldContinueCareerDrain({ pending: 12, processed: 0, spentBudget: 0 }), false);
+  assert.equal(shouldContinueCareerDrain({ pending: 0, processed: 8, spentBudget: 40 }), false);
+});
+
+test("API-Football pacing stays under the plan per-minute limit", () => {
+  assert.ok(apiFootballMinGapMs(300) >= 180);
+  assert.ok(60_000 / apiFootballMinGapMs(300) <= 300);
+  assert.ok(60_000 / apiFootballMinGapMs(450) <= 450);
 });
 
 test("career back-calc skips empty seasons and does not invent gaps", () => {

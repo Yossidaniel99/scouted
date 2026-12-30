@@ -1,5 +1,6 @@
 import { getSessionUser } from "@/lib/auth";
-import { formatCoins, formatPct } from "@/lib/market";
+import { formatPct } from "@/lib/market";
+import { Money } from "@/components/Money";
 import { getLeaderboard } from "@/lib/portfolio";
 
 export default async function LeaderboardPage() {
@@ -36,7 +37,7 @@ export default async function LeaderboardPage() {
                 </div>
               </div>
               <div style={{ textAlign: "right" }}>
-                <div style={{ fontWeight: 700 }}>{formatCoins(row.totalValue)}</div>
+                <div style={{ fontWeight: 700 }}><Money coins={row.totalValue} /></div>
                 <div
                   className={row.pnl > 0 ? "up" : row.pnl < 0 ? "down" : "muted"}
                   style={{ fontSize: 12 }}

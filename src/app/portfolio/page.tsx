@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { JoinCard } from "@/components/JoinCard";
 import { getSessionUser } from "@/lib/auth";
-import { formatCoins, formatPct } from "@/lib/market";
+import { formatPct } from "@/lib/market";
+import { Money } from "@/components/Money";
 import { getPortfolio } from "@/lib/portfolio";
 
 export default async function PortfolioPage() {
@@ -11,7 +12,7 @@ export default async function PortfolioPage() {
       <div style={{ display: "grid", gap: 14, paddingTop: 8 }}>
         <h1 style={{ margin: 0, letterSpacing: "-0.04em" }}>Portfolio</h1>
         <p className="muted" style={{ margin: 0 }}>
-          Pick a nickname to start with 10,000 play coins.
+          Pick a nickname to start with €10B play-money Exchange XI value.
         </p>
         <JoinCard nextPath="/portfolio" />
       </div>
@@ -34,17 +35,17 @@ export default async function PortfolioPage() {
       <div className="card" style={{ padding: 16, display: "grid", gap: 8 }}>
         <div className="muted">Total value</div>
         <div style={{ fontSize: 34, fontWeight: 800, letterSpacing: "-0.04em" }}>
-          {formatCoins(portfolio.totalValue)}
+          <Money coins={portfolio.totalValue} />
         </div>
         <div
           className={portfolio.pnl > 0 ? "up" : portfolio.pnl < 0 ? "down" : "muted"}
           style={{ fontWeight: 700 }}
         >
           {portfolio.pnl > 0 ? "+" : ""}
-          {formatCoins(portfolio.pnl)} · {formatPct(portfolio.pnlPct)}
+          <Money coins={portfolio.pnl} /> · {formatPct(portfolio.pnlPct)}
         </div>
         <div className="muted" style={{ fontSize: 13 }}>
-          Cash {formatCoins(portfolio.cash)} · Shares {formatCoins(portfolio.holdingsValue)}
+          Cash <Money coins={portfolio.cash} /> · Shares <Money coins={portfolio.holdingsValue} />
         </div>
       </div>
 
@@ -74,17 +75,17 @@ export default async function PortfolioPage() {
                 <strong>{holding.shortName}</strong>
                 <div className="muted" style={{ fontSize: 12 }}>
                   {holding.shares} {holding.shares === 1 ? "share" : "shares"} · avg{" "}
-                  {formatCoins(holding.avgCost)}
+                  <Money coins={holding.avgCost} />
                 </div>
               </div>
               <div style={{ textAlign: "right" }}>
-                <div style={{ fontWeight: 700 }}>{formatCoins(holding.value)}</div>
+                <div style={{ fontWeight: 700 }}><Money coins={holding.value} /></div>
                 <div
                   className={holding.pnl > 0 ? "up" : holding.pnl < 0 ? "down" : "muted"}
                   style={{ fontSize: 12 }}
                 >
                   {holding.pnl > 0 ? "+" : ""}
-                  {formatCoins(holding.pnl)}
+                  <Money coins={holding.pnl} />
                 </div>
               </div>
             </Link>
@@ -112,10 +113,10 @@ export default async function PortfolioPage() {
                   {trade.side === "buy" ? "Bought" : "Sold"} {trade.shortName}
                 </strong>
                 <div className="muted" style={{ fontSize: 12 }}>
-                  {trade.shares} @ {formatCoins(trade.price)}
+                  {trade.shares} @ <Money coins={trade.price} />
                 </div>
               </div>
-              <div>{formatCoins(trade.total)}</div>
+              <div><Money coins={trade.total} /></div>
             </div>
           ))
         )}

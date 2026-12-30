@@ -4,7 +4,7 @@ A free football-player stock market. Pick a nickname, get 10,000 play coins, and
 
 Share prices are a play-money simulation. Daily movement includes labelled simulated drift. Real adjustments are applied only from sourced match facts and published headlines. Injuries and match ratings appear only when `API_FOOTBALL_KEY` is set.
 
-Pages read a Postgres snapshot of matches, headlines, injuries, and ratings. A background job refreshes that snapshot at about 08:00 and 20:00 Asia/Jerusalem, and again shortly after tracked matches finish. Restarts do not refetch when the snapshot is already current; boot fetches only if there is no snapshot or a scheduled slot was missed. The first request after a cold start does not wait on TheSportsDB, RSS, or API-Football. If no snapshot exists yet, the market still renders with a "Live data loading" note. API-Football usage is tracked and skipped near a daily cap (default 7,000 requests, configurable with `API_FOOTBALL_DAILY_CAP`, with a reserve of 200). If `API_FOOTBALL_KEY` is set but the stored football snapshot has no API-Football data yet, a restart or deploy refreshes immediately instead of waiting for the next slot.
+Pages read a Postgres snapshot of matches, headlines, injuries, and ratings. A background job refreshes that snapshot at about 08:00 and 20:00 Asia/Jerusalem, and again shortly after tracked matches finish. Restarts do not refetch when the snapshot is already current; boot fetches only if there is no snapshot or a scheduled slot was missed. The first request after a cold start does not wait on TheSportsDB, RSS, or API-Football. If no snapshot exists yet, the market still renders with a "Live data loading" note. API-Football usage is tracked and skipped near a daily cap (default 7,000 requests, configurable with `API_FOOTBALL_DAILY_CAP`, with a reserve of 200). Career-history backfill reads that same cap, keeps an extra 800-request operations reserve for the regular refreshes, and drains on boot whenever players are still pending. `/healthz?details=1` reports backfill progress. If `CAREER_BACKFILL_SECRET` is set, `POST /api/career-backfill` with `Authorization: Bearer <secret>` can start the same drain. If `API_FOOTBALL_KEY` is set but the stored football snapshot has no API-Football data yet, a restart or deploy refreshes immediately instead of waiting for the next slot.
 
 ## Local
 
@@ -24,7 +24,7 @@ This repo includes `render.yaml` for the web service (Starter) and the Postgres 
 - Start command: `npm start`
 - Health check path: `/healthz`
 - Required env: `DATABASE_URL`
-- Optional env: `API_FOOTBALL_KEY`
+- Optional env: `API_FOOTBALL_KEY`, `API_FOOTBALL_DAILY_CAP`, `CAREER_BACKFILL_SECRET`
 - Render sets `PORT`. The app listens on `0.0.0.0:$PORT`.
 
 `npm start` applies `migrations/*.sql` before the server starts. `API_FOOTBALL_KEY` can be left empty.

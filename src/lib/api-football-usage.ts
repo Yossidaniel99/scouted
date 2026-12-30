@@ -1,8 +1,10 @@
 import { sql } from "./db";
+import { sleep } from "./pool";
 
-// API-Football Pro allows 7,500 requests/day. Override with API_FOOTBALL_DAILY_CAP.
+// Daily cap comes from API_FOOTBALL_DAILY_CAP. Default stays conservative if unset.
 export const DEFAULT_API_FOOTBALL_DAILY_CAP = 7000;
 export const API_FOOTBALL_RESERVE = 200;
+const DEFAULT_PER_MINUTE_LIMIT = 300;
 
 export function apiFootballDailyCap(): number {
   const raw = process.env.API_FOOTBALL_DAILY_CAP?.trim();
@@ -19,18 +21,64 @@ function usableLimit(): number {
 
 let headerRemaining: number | null = null;
 let headerDate = "";
+let minuteLimit: number | null = null;
+let minuteRemaining: number | null = null;
+let minuteNotedAt = 0;
+let lastPacedCallAt = 0;
+let paceGate: Promise<void> = Promise.resolve();
 
 function utcDate(now = new Date()): string {
   return now.toISOString().slice(0, 10);
 }
 
+function readHeaderNumber(headers: Headers, name: string): number | null {
+  const raw = headers.get(name);
+  if (raw == null || raw.trim() === "") return null;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : null;
+}
+
 export function noteApiFootballHeaders(headers: Headers): void {
-  const raw = headers.get("x-ratelimit-requests-remaining");
-  if (raw == null || raw.trim() === "") return;
-  const remaining = Number(raw);
-  if (Number.isFinite(remaining)) {
+  const remaining = readHeaderNumber(headers, "x-ratelimit-requests-remaining");
+  if (remaining != null) {
     headerRemaining = remaining;
     headerDate = utcDate();
+  }
+  const nextMinuteLimit = readHeaderNumber(headers, "x-ratelimit-limit");
+  const nextMinuteRemaining = readHeaderNumber(headers, "x-ratelimit-remaining");
+  if (nextMinuteLimit != null && nextMinuteLimit > 0) minuteLimit = nextMinuteLimit;
+  if (nextMinuteRemaining != null) {
+    minuteRemaining = nextMinuteRemaining;
+    minuteNotedAt = Date.now();
+  }
+}
+
+/** Gap that leaves about 30% of the per-minute plan for scheduled refreshes. */
+export function apiFootballMinGapMs(perMinuteLimit = minuteLimit ?? DEFAULT_PER_MINUTE_LIMIT): number {
+  const usable = Math.max(1, Math.floor(Math.max(1, perMinuteLimit) * 0.7));
+  return Math.max(180, Math.ceil(60_000 / usable));
+}
+
+export async function waitForApiFootballSlot(): Promise<void> {
+  const previous = paceGate;
+  let release: () => void = () => undefined;
+  paceGate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await previous;
+  try {
+    if (minuteRemaining === 0 && Date.now() - minuteNotedAt < 60_000) {
+      const wait = 60_000 - (Date.now() - minuteNotedAt) + 250;
+      if (wait > 0) await sleep(wait);
+      minuteRemaining = null;
+    }
+    const gap = apiFootballMinGapMs();
+    const wait = gap - (Date.now() - lastPacedCallAt);
+    if (wait > 0) await sleep(wait);
+    lastPacedCallAt = Date.now();
+    if (minuteRemaining != null && minuteRemaining > 0) minuteRemaining -= 1;
+  } finally {
+    release();
   }
 }
 

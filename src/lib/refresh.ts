@@ -14,7 +14,7 @@ import {
   runUniverseSync,
   seedLegacyPlayersIfNeeded,
 } from "./universe-sync";
-import { careerBackfillProgress, runCareerBackfillSlice } from "./career-backfill";
+import { careerBackfillProgress, startCareerBackfillDrain } from "./career-backfill";
 import { rebuildCareerValuesFromStoredStats } from "./career-store";
 import { loadPriorSeasonStatsIfNeeded } from "./prior-seasons";
 import { repairDisplayedQuotesFromHistory } from "./quote-repair";
@@ -174,7 +174,7 @@ async function armNextWake(): Promise<void> {
     try {
       const progress = await careerBackfillProgress();
       if (progress.pending > 0) {
-        wakeAt = Math.min(wakeAt, Date.now() + 20 * 60 * 1000);
+        wakeAt = Math.min(wakeAt, Date.now() + 2 * 60 * 1000);
       }
     } catch {
       // Career tables may not exist until migrations finish.
@@ -246,11 +246,12 @@ async function runCareerMaintenance(reason: string): Promise<void> {
     );
   }
   try {
-    const slice = await runCareerBackfillSlice();
-    if (slice.processed > 0 || slice.spentBudget > 0) {
+    const progress = await careerBackfillProgress();
+    if (progress.pending > 0 || progress.total === 0) {
       console.log(
-        `[career] backfill slice (${reason}): players=${slice.processed}, requests=${slice.spentBudget}, remaining=${slice.remainingBudget}`,
+        `[career] starting backfill drain (${reason}): pending=${progress.pending}, complete=${progress.complete}/${progress.total}`,
       );
+      startCareerBackfillDrain(reason);
     }
   } catch (error) {
     console.warn(

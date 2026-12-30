@@ -1,5 +1,6 @@
 import { loadPriorSeasonStatsIfNeeded } from "@/lib/prior-seasons";
 import { loadCareerChart, type CareerChartPayload } from "./career-store";
+import { FORM_RANK_SQL, RECENT_MINUTES_SQL } from "./form-rank";
 import { isMediaEnabled } from "./media-flag";
 import { TOP_5_LEAGUES, type PositionGroup } from "./club-meta";
 import { asNumber, sql } from "./db";
@@ -56,6 +57,7 @@ export type DbPlayerRow = {
   week_change_pct: string | number;
   recent_avg_rating: string | number | null;
   recent_games_count: number;
+  recent_minutes?: number | null;
   traded_volume_7d: string | number;
   spark: number[] | string;
   injured: boolean;
@@ -87,6 +89,7 @@ export type PlayerCardItem = {
   changePct: number;
   recentAvgRating: number | null;
   recentGamesCount: number;
+  recentMinutes: number;
   tradedVolume7d: number;
   injured: boolean;
   spark: number[];
@@ -222,6 +225,7 @@ function toCardItem(row: DbPlayerRow): PlayerCardItem {
     changePct: asNumber(row.change_pct),
     recentAvgRating: row.recent_avg_rating == null ? null : asNumber(row.recent_avg_rating),
     recentGamesCount: row.recent_games_count,
+    recentMinutes: row.recent_minutes == null ? 0 : asNumber(row.recent_minutes),
     tradedVolume7d: asNumber(row.traded_volume_7d),
     injured: row.injured,
     spark: parseSpark(row.spark, price),
@@ -294,7 +298,9 @@ export async function queryMarketPlayers(
   } else if (params.sort === "change_asc") {
     orderBy = "change_pct asc, current_price desc, name asc";
   } else if (params.sort === "rating_desc") {
-    orderBy = "recent_avg_rating desc nulls last, season_rating desc nulls last, current_price desc";
+    where.push("recent_avg_rating is not null");
+    where.push(FORM_RANK_SQL);
+    orderBy = "recent_avg_rating desc nulls last, season_minutes desc, current_price desc";
   }
 
   const whereSql = where.join(" and ");
@@ -307,7 +313,7 @@ export async function queryMarketPlayers(
       args,
     ),
     sql<DbPlayerRow>(
-      `select * from players where ${whereSql} order by ${orderBy} limit ${limitPlaceholder} offset ${offsetPlaceholder}`,
+      `select players.*, ${RECENT_MINUTES_SQL} from players where ${whereSql} order by ${orderBy} limit ${limitPlaceholder} offset ${offsetPlaceholder}`,
       [...args, pageSize, offset],
     ),
     params.leagueId
@@ -352,7 +358,10 @@ export async function getPlayerDetailById(id: string): Promise<PlayerDetail | nu
   } catch (error) {
     console.warn("[player] prior season stats load failed:", error instanceof Error ? error.message : String(error));
   }
-  const rows = await sql<DbPlayerRow>("select * from players where id = $1 limit 1", [id]);
+  const rows = await sql<DbPlayerRow>(
+    `select players.*, ${RECENT_MINUTES_SQL} from players where id = $1 limit 1`,
+    [id],
+  );
   const row = rows[0];
   if (!row) return null;
 
@@ -511,26 +520,29 @@ export async function getHomeHighlights(): Promise<{
   await seedLegacyPlayersIfNeeded();
   const [u23Rows, moverRows, hotRows, ratedRows, leagueRows] = await Promise.all([
     sql<DbPlayerRow>(
-      `select * from players
+      `select players.*, ${RECENT_MINUTES_SQL} from players
        where active = true and age is not null and age <= 23
        order by current_price desc, recent_avg_rating desc nulls last
        limit 4`,
     ),
     sql<DbPlayerRow>(
-      `select * from players
+      `select players.*, ${RECENT_MINUTES_SQL} from players
        where active = true and change_pct <> 0
        order by abs(change_pct) desc, current_price desc
        limit 4`,
     ),
     sql<DbPlayerRow>(
-      `select * from players
+      `select players.*, ${RECENT_MINUTES_SQL} from players
        where active = true
        order by traded_volume_7d desc, current_price desc
        limit 4`,
     ),
     sql<DbPlayerRow>(
-      `select * from players
-       where active = true and recent_avg_rating is not null and recent_games_count >= 2
+      `select players.*, ${RECENT_MINUTES_SQL} from players
+       where active = true
+         and recent_avg_rating is not null
+         and recent_games_count >= 3
+         and ${FORM_RANK_SQL}
        order by recent_avg_rating desc, season_minutes desc
        limit 4`,
     ),

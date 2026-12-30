@@ -138,7 +138,7 @@ export async function executeTrade(input: {
     let nextShares = currentShares;
 
     if (input.side === "buy") {
-      if (cash < total) throw new TradeError("Not enough coins");
+      if (cash < total) throw new TradeError("Not enough play money");
       cash = round2(cash - total);
       nextShares = currentShares + input.shares;
       const nextAvg =

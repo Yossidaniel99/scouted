@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { formatCoins } from "@/lib/format";
+import { formatPlayMoney } from "@/lib/format";
 
 export type CareerChartPoint = { date: string; value: number; season?: number };
 export type CareerTransferMarker = {
@@ -81,8 +81,8 @@ export function CareerValueChart({
 
       {allValues.length < 1 ? (
         <p className="muted" style={{ margin: 0, fontSize: 13, lineHeight: 1.45 }}>
-          Career history is not stored for this player yet. Missing seasons stay blank until API-Football
-          stats are backfilled.
+          Career history is not stored for this player yet. Missing seasons stay blank until
+          historical stats are backfilled.
         </p>
       ) : (
         <ChartSvg
@@ -224,7 +224,7 @@ function ChartSvg({
             .map((marker) => (
               <li key={`${marker.date}-${marker.toTeam}`}>
                 {marker.date}: {marker.fromTeam ?? "Unknown"} → {marker.toTeam ?? "Unknown"} · fee{" "}
-                {formatCoins(marker.feeMillions!)} coins
+                {formatPlayMoney(marker.feeMillions!)}
                 {marker.feeText ? ` (${marker.feeText})` : ""}
               </li>
             ))}

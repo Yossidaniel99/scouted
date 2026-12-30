@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { formatCoins } from "@/lib/format";
+import { formatPlayMoneyPrecise, playMoneyTitle } from "@/lib/format";
 
 export function TradePanel({
   playerId,
@@ -37,11 +37,11 @@ export function TradePanel({
       <div className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
         <strong>Trade {playerName}</strong>
         <p className="muted" style={{ margin: 0, fontSize: 14 }}>
-          Pick a nickname to get 10,000 free play coins and trade against the house
+          Pick a nickname to get €10B play-money Exchange XI value and trade against the house
           at the current price.
         </p>
         <Link href="/#play" className="lime-btn">
-          Start with 10,000 coins
+          Start with €10B
         </Link>
       </div>
     );
@@ -80,7 +80,7 @@ export function TradePanel({
         return;
       }
       setMessage(
-        `${side === "buy" ? "Bought" : "Sold"} ${parsedShares} share${parsedShares === 1 ? "" : "s"} for ${formatCoins(data.total)} coins`,
+        `${side === "buy" ? "Bought" : "Sold"} ${parsedShares} share${parsedShares === 1 ? "" : "s"} for ${formatPlayMoneyPrecise(Number(data.total))}`,
       );
       router.refresh();
     } finally {
@@ -168,12 +168,10 @@ export function TradePanel({
         </div>
       </div>
 
-      <div
-        className="muted"
-        style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}
-      >
-        <span>Cash {formatCoins(cash)} coins</span>
-        <span>Total {formatCoins(total)} coins</span>
+      <div className="muted" style={{ display: "grid", gap: 4, fontSize: 13 }}>
+        <span title={playMoneyTitle(cash)}>Cash {formatPlayMoneyPrecise(cash)}</span>
+        <span title={playMoneyTitle(price)}>Price {formatPlayMoneyPrecise(price)}</span>
+        <span title={playMoneyTitle(total)}>Total {formatPlayMoneyPrecise(total)}</span>
       </div>
 
       <button

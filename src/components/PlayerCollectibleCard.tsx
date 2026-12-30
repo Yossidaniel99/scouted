@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState, type CSSProperties } from "react";
-import { CARD_TIER_STYLE, cardOverall, cardTier } from "@/lib/card-rating";
+import { CARD_TIER_STYLE, cardTierFromValue } from "@/lib/card-rating";
+import { cardAverageLabel } from "@/lib/form-rank";
 import {
   isPlaceholderPhotoUrl,
   normalizeMediaUrl,
@@ -26,6 +27,9 @@ export type CollectibleCardPlayer = {
   seasonMinutes?: number | null;
   seasonGoals?: number | null;
   seasonAssists?: number | null;
+  recentAvgRating?: number | null;
+  recentGamesCount?: number;
+  recentMinutes?: number;
 };
 
 const CARD_CLIP = "polygon(8% 0, 92% 0, 100% 7%, 100% 86%, 50% 100%, 0 86%, 0 7%)";
@@ -39,15 +43,16 @@ export function PlayerCollectibleCard({
   showMedia?: boolean;
   variant?: "hero" | "compact";
 }) {
-  const overall = cardOverall({
-    modelValue: player.modelValue,
-    seasonRating: player.seasonRating,
+  const average = cardAverageLabel({
+    recentAvgRating: player.recentAvgRating,
+    recentGamesCount: player.recentGamesCount ?? 0,
+    recentMinutes: player.recentMinutes ?? 0,
   });
-  const tier = cardTier(overall);
+  const tier = cardTierFromValue(player.modelValue);
   const style = CARD_TIER_STYLE[tier];
   const compact = variant === "compact";
   const width = compact ? 66 : 240;
-  const height = compact ? 96 : 356;
+  const height = compact ? 104 : 356;
   const photoUrl = showMedia ? normalizeMediaUrl(player.photoUrl) : null;
   const logoUrl = showMedia ? normalizeMediaUrl(player.clubLogoUrl) : null;
 
@@ -64,7 +69,7 @@ export function PlayerCollectibleCard({
         flex: "0 0 auto",
         filter: `drop-shadow(0 10px 18px ${style.glow})`,
       }}
-      aria-label={`${player.name} card, overall ${overall}`}
+      aria-label={`${player.name} card, average rating ${average}`}
     >
       <div
         style={{
@@ -106,15 +111,27 @@ export function PlayerCollectibleCard({
               zIndex: 3,
             }}
           >
-            <strong
+            <span
+              title="AVG is the average match rating from recent games."
               style={{
-                fontSize: compact ? 18 : 34,
+                fontSize: compact ? 7 : 10,
+                fontWeight: 800,
+                letterSpacing: "0.08em",
+                opacity: 0.85,
+              }}
+            >
+              AVG
+            </span>
+            <strong
+              title="AVG is the average match rating from recent games."
+              style={{
+                fontSize: compact ? 16 : 32,
                 letterSpacing: "-0.06em",
                 color: "#fff",
                 textShadow: "0 1px 8px rgba(0,0,0,0.65)",
               }}
             >
-              {overall}
+              {average}
             </strong>
             <span style={{ fontSize: compact ? 8 : 12, fontWeight: 800, marginTop: 2 }}>
               {player.position}
@@ -299,7 +316,7 @@ function CardPortrait({
       style={{
         position: "absolute",
         left: "50%",
-        top: compact ? 40 : 52,
+        top: compact ? 48 : 58,
         transform: "translateX(-50%)",
         width: size,
         height: size,
