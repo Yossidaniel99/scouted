@@ -1,14 +1,20 @@
 import {
+  API_FOOTBALL_RESERVE,
+  apiFootballDailyCap,
   apiFootballRequestsToday,
   remainingApiFootballBudget,
 } from "@/lib/api-football-usage";
 import { asNumber, sql } from "@/lib/db";
 import { isMediaEnabled } from "@/lib/media-flag";
+import { careerBackfillProgress, careerBackfillRuntime } from "@/lib/career-backfill";
+import { CAREER_BACKFILL_DAILY_OPS_RESERVE, careerBackfillBudget } from "@/lib/career-backfill-budget";
+import { ensureRefreshLoop } from "@/lib/refresh";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
+  ensureRefreshLoop();
   const url = new URL(request.url);
   if (url.searchParams.get("details") !== "1") {
     return new Response("ok", {
@@ -29,6 +35,7 @@ export async function GET(request: Request) {
       dbSize,
       apiUsed,
       apiRemaining,
+      careerProgress,
     ] = await Promise.all([
       sql<{ league: string; league_id: number | null; cnt: string | number }>(
         "select league, league_id, count(*) as cnt from players where active = true group by league, league_id order by cnt desc",
@@ -63,6 +70,7 @@ export async function GET(request: Request) {
       ).catch(() => [{ bytes: 0, pretty: "unknown" }]),
       apiFootballRequestsToday(),
       remainingApiFootballBudget(),
+      careerBackfillProgress(),
     ]);
 
     const valuationRows = await sql<Record<string, string | number>>(
@@ -131,8 +139,16 @@ export async function GET(request: Request) {
         playerMatchStatsRows: asNumber(matchStatsCount[0]?.cnt ?? 0),
         playerInjuriesRows: asNumber(injuriesCount[0]?.cnt ?? 0),
         apiFootball: {
+          dailyCap: apiFootballDailyCap(),
+          globalReserve: API_FOOTBALL_RESERVE,
           requestsToday: apiUsed,
           remainingBudget: apiRemaining,
+        },
+        careerBackfill: {
+          ...careerProgress,
+          opsReserve: CAREER_BACKFILL_DAILY_OPS_RESERVE,
+          spendableNow: careerBackfillBudget(apiRemaining),
+          ...careerBackfillRuntime(),
         },
         db: {
           sizeBytes: asNumber(dbSize[0]?.bytes ?? 0),

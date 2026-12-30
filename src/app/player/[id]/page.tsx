@@ -5,7 +5,8 @@ import { PlayerCollectibleCard } from "@/components/PlayerCollectibleCard";
 import { PriceChart } from "@/components/Sparkline";
 import { TradePanel } from "@/components/TradePanel";
 import { getSessionUser } from "@/lib/auth";
-import { formatCoins, formatPct } from "@/lib/format";
+import { Money } from "@/components/Money";
+import { formatPlayMoney, formatPct } from "@/lib/format";
 import { getMergedPlayerRedirect, getPlayerDetailById } from "@/lib/market-db";
 import type { DailyValuationResult } from "@/lib/valuation";
 import { isMediaEnabled } from "@/lib/media-flag";
@@ -96,6 +97,9 @@ export default async function PlayerPage({
             seasonMinutes: player.season.minutes,
             seasonGoals: player.season.goals,
             seasonAssists: player.season.assists,
+            recentAvgRating: player.recentAvgRating,
+            recentGamesCount: player.recentGamesCount,
+            recentMinutes: player.recentMinutes,
           }}
         />
         <div style={{ minWidth: 0, flex: "1 1 180px" }}>
@@ -160,9 +164,6 @@ export default async function PlayerPage({
               </>
             )}
           </div>
-          <p className="muted" style={{ margin: "10px 0 0", fontSize: 12, lineHeight: 1.45 }}>
-            Card overall is a 40–99 display score from Exchange XI Value, not an EA Sports FC rating.
-          </p>
         </div>
       </div>
 
@@ -171,10 +172,10 @@ export default async function PlayerPage({
         <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
           <div>
             <div className="muted" style={{ fontSize: 13 }}>
-              Share price
+              Share price · play money
             </div>
             <div style={{ fontSize: 32, fontWeight: 800, letterSpacing: "-0.04em" }}>
-              {player.priceValued ? formatCoins(player.price) : "Valuation coming soon"}
+              {player.priceValued ? <Money coins={player.price} /> : "Valuation coming soon"}
             </div>
           </div>
           {player.priceValued && (
@@ -201,7 +202,7 @@ export default async function PlayerPage({
         ) : (
           <p className="muted" style={{ margin: "10px 0 0", fontSize: 12, lineHeight: 1.45 }}>
             Opening placeholder price while the public valuation model is being finalized.
-            Season stats, ratings, and match log below are live from API-Football.
+            Season stats, ratings, and match log below update as matches finish.
           </p>
         )}
         {priceHistory
@@ -215,7 +216,7 @@ export default async function PlayerPage({
             const reset = (h.factors as DailyValuationResult).reset;
             return reset ? (
               <p key={h.date} className="muted" style={{ margin: "10px 0 0", fontSize: 12, lineHeight: 1.45 }}>
-                {h.date} · {reset.note} Daily and weekly % changes ignore this reset.
+                {h.date} · One-time reset to Exchange XI model target: {formatPlayMoney(reset.previousPrice)} → {formatPlayMoney(reset.resetPrice)}. Daily and weekly % changes ignore this reset.
                 The share-price chart starts at the reset price; earlier prices used a previous model and are not plotted.
               </p>
             ) : null;
@@ -246,7 +247,7 @@ export default async function PlayerPage({
               gap: 8,
             }}
           >
-            <StatTile label="Exchange XI Value (V)" value={formatCoins(breakdown.modelValue)} />
+            <StatTile label="Exchange XI Value (V)" value={formatPlayMoney(breakdown.modelValue)} />
             <StatTile
               label="Form P(form)"
               value={`${breakdown.formFactor.toFixed(3)}× (${formatPct(breakdown.formDetail.deltaPct)})`}
@@ -255,7 +256,7 @@ export default async function PlayerPage({
               label="News N(news)"
               value={`${breakdown.newsFactor.toFixed(3)}× (${formatPct(breakdown.newsDetail.deltaPct)})`}
             />
-            <StatTile label="Model Target (T)" value={formatCoins(breakdown.targetPrice)} />
+            <StatTile label="Model Target (T)" value={formatPlayMoney(breakdown.targetPrice)} />
           </div>
           <div className="muted" style={{ fontSize: 12, lineHeight: 1.5 }}>
             Model {breakdown.modelVersion} · T = V × P(form) × N(news) · daily price moves
@@ -293,7 +294,7 @@ export default async function PlayerPage({
             {player.injuryDate ? ` · reported ${player.injuryDate}` : ""}
           </div>
           <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-            Source: API-Football
+            Availability report
           </div>
         </div>
       )}
@@ -303,7 +304,7 @@ export default async function PlayerPage({
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
           <strong>2026 Season Stats</strong>
           <span className="muted" style={{ fontSize: 12 }}>
-            Source: API-Football
+            Current season
           </span>
         </div>
 
@@ -357,7 +358,7 @@ export default async function PlayerPage({
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
             <strong>Previous Seasons</strong>
             <span className="muted" style={{ fontSize: 12 }}>
-              Domestic league · API-Football
+              Domestic league
             </span>
           </div>
           <div style={{ overflowX: "auto" }}>
@@ -395,8 +396,8 @@ export default async function PlayerPage({
           <strong>Match Log</strong>
           <span className="muted" style={{ fontSize: 12 }}>
             {matchLog.length > 0
-              ? `Last ${matchLog.length} cached fixture${matchLog.length === 1 ? "" : "s"} · API-Football`
-              : "API-Football"}
+              ? `Last ${matchLog.length} fixture${matchLog.length === 1 ? "" : "s"}`
+              : "Match log"}
           </span>
         </div>
 

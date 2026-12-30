@@ -1,12 +1,4 @@
-const API_FOOTBALL_RESERVE = 200;
-const DEFAULT_API_FOOTBALL_DAILY_CAP = 7000;
-
-function apiFootballDailyCap(): number {
-  const raw = process.env.API_FOOTBALL_DAILY_CAP?.trim();
-  const parsed = raw ? Number(raw) : Number.NaN;
-  if (Number.isFinite(parsed) && parsed >= 1) return Math.floor(parsed);
-  return DEFAULT_API_FOOTBALL_DAILY_CAP;
-}
+import { API_FOOTBALL_RESERVE, apiFootballDailyCap } from "./api-football-usage";
 
 /**
  * Requests held back from career backfill so the 08:00/20:00 refresh and
@@ -61,6 +53,15 @@ export function estimateCareerBackfill(input: BackfillEstimateInput): BackfillEs
   );
   const daysNeeded = Math.max(1, Math.ceil(totalRequests / dailyBackfillCapacity));
   return { requestsPerPlayer, totalRequests, dailyBackfillCapacity, daysNeeded };
+}
+
+export function shouldContinueCareerDrain(input: {
+  pending: number;
+  processed: number;
+  spentBudget: number;
+}): boolean {
+  if (input.pending <= 0) return false;
+  return input.processed > 0 || input.spentBudget > 0;
 }
 
 export function compareBackfillPriority(

@@ -22,16 +22,19 @@ export default function MethodologyPage() {
         <strong>1. How pricing &amp; trading work</strong>
         <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
           Every player has a public <strong>Exchange XI Value (V)</strong> computed
-          solely from real football data sourced from API-Football (no invented stats,
+          solely from real football data from a licensed football data provider (no invented stats,
           no simulated random drift, and no peer-to-peer orderbook). Users trade
           play-money shares against the house at the current published price.
           In-app buying and selling do <strong>not</strong> move player prices (no
           demand factor), preventing coordinated price manipulation.
         </p>
         <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
-          <strong>Coin scale:</strong> 1 coin ≈ €1M-equivalent in our calibrated transfer
-          model. Prices are play-money model estimates, never official transfer fees or
-          financial advice.
+          <strong>Play-money euros:</strong> the ledger stores coins, and the app displays
+          them as play-money euros where 1 coin = €1M of Exchange XI value. A share priced
+          at 171.17 coins is shown as €171M. A new wallet starts at 10,000 coins, shown as
+          €10B. Lists use 3 significant figures. Hover a price, or open the trade panel, to
+          see the precise euro amount. These figures are Exchange XI play money, not official
+          transfer fees or financial advice.
         </p>
       </section>
 
@@ -39,7 +42,7 @@ export default function MethodologyPage() {
         <strong>2. Exchange XI Value (V) — Log-Linear Model</strong>
         <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
           Because player transfer values are heavily right-skewed, the model works in
-          natural log space and converts back to coins using Duan&apos;s smearing factor
+          natural log space and converts back to the internal coin scale using Duan&apos;s smearing factor
           ({MODEL_META.duanSmearing}×):
         </p>
         <pre
@@ -71,7 +74,7 @@ V = clamp(exp(ln(V_raw)) * ${MODEL_META.duanSmearing} * teenDamp, leagueFloor, p
           <li><strong>Club strength:</strong> 50% normalized league rank + 50% points-per-game from live 2026 standings.</li>
           <li><strong>Shrinkage for low minutes:</strong> ratings shrink toward 6.75 (prior weight 360 min) and goals/assists per 90 shrink toward 0 (prior weight 450 min) so short cameos cannot produce extreme values.</li>
           <li><strong>Progression trend:</strong> compares last-5-match rating and minutes share against the player&apos;s season baseline (applied only with ≥ 3 recent played matches).</li>
-          <li><strong>Sanity layer:</strong> teenagers (≤ 19) with under 35% minutes share are damped; values are bounded by league floors (0.8–1.5 coins) and position ceilings (GK 95, DF 130, MF 185, FW 210; ×0.85 in Ligue 1).</li>
+          <li><strong>Sanity layer:</strong> teenagers (≤ 19) with under 35% minutes share are damped; values are bounded by league floors (€800K–€1.5M) and position ceilings (GK €95M, DF €130M, MF €185M, FW €210M; ×0.85 in Ligue 1).</li>
         </ul>
       </section>
 
@@ -80,8 +83,7 @@ V = clamp(exp(ln(V_raw)) * ${MODEL_META.duanSmearing} * teenDamp, leagueFloor, p
         <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
           Coefficients were calibrated via Ridge regression on{" "}
           <strong>{MODEL_META.calibrationSample} real fee-paying transfers</strong>{" "}
-          (latest fee ≥ €0.2M per player, 2022–2026, loans/free/unknown fees excluded) parsed from API-Football{" "}
-          <code>/transfers</code>. Each fee is matched to the player&apos;s domestic top-5 stats from the
+          (latest fee ≥ €0.2M per player, 2022–2026, loans/free/unknown fees excluded) parsed from the licensed football data provider. Each fee is matched to the player&apos;s domestic top-5 stats from the
           last fully completed season before the transfer, plus the two seasons before that, blended 50/30/20.
           Using the last completed season avoids counting matches played after the transfer.
           Version 1.1 instead matched fees to 2026 stats.
@@ -115,7 +117,7 @@ V = clamp(exp(ln(V_raw)) * ${MODEL_META.duanSmearing} * teenDamp, leagueFloor, p
         <p className="muted" style={{ margin: 0, fontSize: 13, lineHeight: 1.55 }}>
           <strong>Why error is higher than academic papers:</strong> published studies
           achieve 80–90% R² by using <em>remaining contract length</em> (unavailable in
-          API-Football), <em>national-team caps</em> (not fetched in v1), multi-year
+          the licensed feed), <em>national-team caps</em> (not fetched in v1), multi-year
           minute histories, and/or fitting against Transfermarkt estimates. Historical
           transfer fees from 1–4 years ago also reflect a player&apos;s past club and role.
           We publish these numbers openly rather than overstating precision.
@@ -153,13 +155,22 @@ Daily price: P_t = clamp(T, P_{t-1} × 0.94, P_{t-1} × 1.06)`}</pre>
       </section>
 
       <section className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
-        <strong>5. Collectible card overall</strong>
+        <strong>5. Collectible card</strong>
         <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
-          Player cards use an original Exchange XI frame. The big overall number is a 40–99 display score
-          from the published model value V: <code>clamp(round(48 + 20 × log10(V)), 40, 99)</code>.
-          If V is missing, the season rating × 10 is used instead. Tiers are bronze (&lt;70), silver (70–79),
-          gold (80–89) and icon (90+). Stat tiles are minutes, goals, assists, and season rating from
-          API-Football. This is not an EA Sports FC or FIFA rating, and the card does not use those assets.
+          Player cards use an original Exchange XI frame. The corner number labelled AVG is the player&apos;s
+          recent average match rating. It shows a dash unless the player has at least 3 played matches
+          among the last 5 and at least 180 minutes in those matches. Frame tiers follow Exchange XI Value:
+          bronze under €15M, silver from €15M, gold from €40M, and icon from €100M.
+          Stat tiles are minutes, goals, assists, and season rating.
+        </p>
+      </section>
+
+      <section className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
+        <strong>Form rankings</strong>
+        <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
+          Top rated and the Recent Rating sort only include players with at least 3 played matches
+          among their last 5, and at least 180 minutes across those matches. A high average from one
+          or two cameos is not treated as recent form.
         </p>
       </section>
 
@@ -167,7 +178,7 @@ Daily price: P_t = clamp(T, P_{t-1} × 0.94, P_{t-1} × 1.06)`}</pre>
         <strong>6. Career value chart — model estimate, back-calculated</strong>
         <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
           Each player page stores a career series in Postgres. For every senior season with stored
-          API-Football minutes, Exchange XI recomputes V with the current v1.2 formula using that
+          senior-season minutes, Exchange XI recomputes V with the current v1.2 formula using that
           season&apos;s stats, the same 50/30/20 multi-season baseline when earlier seasons exist, age on
           the season-end date, and historical standings when they have been fetched. Last-5 form and news
           are omitted for historical seasons because those match logs are not stored. Seasons with no
@@ -175,12 +186,12 @@ Daily price: P_t = clamp(T, P_{t-1} × 0.94, P_{t-1} × 1.06)`}</pre>
         </p>
         <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
           Points dated before live trading are labelled <strong>model estimate, back-calculated</strong> and
-          drawn as a dashed grey series. Live daily trading prices are a separate solid series. API-Football
+          drawn as a dashed grey series. Live daily trading prices are a separate solid series. Published
           transfer fees, when the fee is a published number, appear as gold markers. Range buttons switch
           between 1M, 1Y, and Career.
         </p>
         <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
-          Historical stats are backfilled from API-Football under the same daily cap as the rest of the app.
+          Historical stats are backfilled from the licensed football data provider under the same daily cap as the rest of the app.
           The job keeps 800 requests in reserve for the regular 08:00 / 20:00 refresh and post-match pulls,
           prioritises higher-priced and more-traded players, and resumes from stored progress. Pages read
           the stored series; they do not recompute career values on request.

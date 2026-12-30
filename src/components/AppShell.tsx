@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { SessionUser } from "@/lib/auth";
-import { formatCoins } from "@/lib/format";
+import { formatPlayMoney, playMoneyTitle } from "@/lib/format";
 
 const NAV = [
   { href: "/market", label: "Market" },
@@ -76,7 +76,7 @@ export function AppShell({
                 className="chip"
                 style={{ color: "var(--gold)", borderColor: "#3a3320" }}
               >
-                Cash {formatCoins(user.cash, 0)} · {user.nickname}
+                <span title={playMoneyTitle(user.cash)}>Cash {formatPlayMoney(user.cash)}</span> · {user.nickname}
               </Link>
             ) : (
               <Link href="/#play" className="chip" data-active="true">

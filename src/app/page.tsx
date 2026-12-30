@@ -3,7 +3,7 @@ import { JoinCard } from "@/components/JoinCard";
 import { LiveDataNote } from "@/components/LiveDataNote";
 import { QuoteRow } from "@/components/QuoteRow";
 import { getSessionUser } from "@/lib/auth";
-import { formatCoins } from "@/lib/format";
+import { Money } from "@/components/Money";
 import { formatDataUpdatedAt } from "@/lib/market";
 import { getHomeHighlights } from "@/lib/market-db";
 import { isMediaEnabled } from "@/lib/media-flag";
@@ -43,15 +43,15 @@ export default async function HomePage() {
         </h1>
         <p className="muted" style={{ margin: 0, fontSize: 17, lineHeight: 1.45 }}>
           Track every squad player across Europe&apos;s top 5 leagues with live
-          API-Football match ratings, stats, and injury reports. Trade play-money
-          shares against the house.
+          match ratings, stats, and injury reports. Trade play-money
+          shares against the house. Prices are Exchange XI value in play-money euros.
         </p>
         {user ? (
           <div className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
             <div>
               Welcome back, <strong>{user.nickname}</strong>
             </div>
-            <div className="muted">Cash {formatCoins(user.cash)} coins</div>
+            <div className="muted">Cash <Money coins={user.cash} /></div>
             <Link href="/market" className="lime-btn">
               Open the market
             </Link>
@@ -103,9 +103,8 @@ export default async function HomePage() {
 
       <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, margin: "8px 0 0" }}>
         Exchange XI is a free play-money simulation. No real money, payments, or
-        ownership of any player. Football stats, ratings, squads, and injury reports
-        are sourced from API-Football (last updated{" "}
-        {formatDataUpdatedAt(refreshState.lastSuccessAt)}).
+        ownership of any player. Displayed prices are Exchange XI value, not official
+        transfer fees. Last updated {formatDataUpdatedAt(refreshState.lastSuccessAt)}.
       </p>
     </div>
   );

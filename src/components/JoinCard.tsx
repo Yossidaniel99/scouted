@@ -60,7 +60,7 @@ export function JoinCard({
         onChange={(event) => setNickname(event.target.value)}
       />
       <button className="lime-btn" type="submit" disabled={pending}>
-        {pending ? "Opening the market…" : "Play with 10,000 coins"}
+        {pending ? "Opening the market…" : "Play with €10B play money"}
       </button>
       {error ? (
         <p className="down" style={{ margin: 0, fontSize: 13 }}>

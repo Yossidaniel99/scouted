@@ -3,6 +3,7 @@ import {
   noteApiFootballHeaders,
   recordApiFootballRequest,
   remainingApiFootballBudget,
+  waitForApiFootballSlot,
 } from "./api-football-usage";
 import {
   LEGACY_API_IDS,
@@ -142,6 +143,7 @@ async function apiGet<T>(path: string): Promise<ApiEnvelope<T> | null> {
   const key = apiFootballKey();
   if (!key) return null;
   if (!(await canSpendApiFootball(1))) return null;
+  await waitForApiFootballSlot();
   await recordApiFootballRequest();
   const response = await fetchWithTimeout(
     `${apiBaseUrl()}${path}`,

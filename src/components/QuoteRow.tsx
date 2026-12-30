@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { formatCoins, formatPct } from "@/lib/format";
+import { formatPct } from "@/lib/format";
+import { Money } from "./Money";
 import type { PlayerCardItem } from "@/lib/market-db";
 import { PlayerCollectibleCard } from "./PlayerCollectibleCard";
 import { Sparkline } from "./Sparkline";
@@ -42,6 +43,9 @@ export function QuoteRow({
           shirtNumber: quote.shirtNumber,
           modelValue: quote.modelValue,
           seasonRating: quote.seasonRating,
+          recentAvgRating: quote.recentAvgRating,
+          recentGamesCount: quote.recentGamesCount,
+          recentMinutes: quote.recentMinutes,
         }}
       />
       <div style={{ minWidth: 0 }}>
@@ -58,20 +62,6 @@ export function QuoteRow({
             {quote.flag ? `${quote.flag} ` : ""}
             {quote.position}
           </span>
-          {quote.recentAvgRating != null && (
-            <span
-              style={{
-                fontSize: 11,
-                fontWeight: 700,
-                padding: "1px 6px",
-                borderRadius: 999,
-                background: "rgba(182, 243, 62, 0.12)",
-                color: "var(--lime)",
-              }}
-            >
-              {quote.recentAvgRating.toFixed(1)} avg
-            </span>
-          )}
           {quote.injured && (
             <span
               style={{
@@ -137,7 +127,9 @@ export function QuoteRow({
       <div style={{ textAlign: "right" }}>
         {quote.priceValued ? (
           <>
-            <div style={{ fontWeight: 700 }}>{formatCoins(quote.price)}</div>
+            <div style={{ fontWeight: 800, fontSize: 18, letterSpacing: "-0.03em" }}>
+              <Money coins={quote.price} />
+            </div>
             <div className={up ? "up" : "down"} style={{ fontSize: 12, fontWeight: 700 }}>
               {formatPct(quote.changePct)}
             </div>

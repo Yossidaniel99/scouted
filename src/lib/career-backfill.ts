@@ -3,15 +3,17 @@ import {
   noteApiFootballHeaders,
   recordApiFootballRequest,
   remainingApiFootballBudget,
+  waitForApiFootballSlot,
 } from "./api-football-usage";
 import {
   careerBackfillBudget,
   compareBackfillPriority,
+  shouldContinueCareerDrain,
 } from "./career-backfill-budget";
 import { rebuildCareerValuesForPlayer } from "./career-store";
 import { parseTransferFeeMillions } from "./career-value";
 import { TOP_5_LEAGUE_BY_ID } from "./club-meta";
-import { asNumber, sql } from "./db";
+import { asNumber, sql, withAdvisoryLock } from "./db";
 import { envUrl, fetchWithTimeout } from "./external-fetch";
 import { apiFootballKey } from "./football";
 import { sleep } from "./pool";
@@ -62,22 +64,41 @@ function apiBaseUrl(): string {
 }
 
 async function backfillGet<T>(path: string, budgetLeft: { n: number }): Promise<ApiEnvelope<T> | null> {
-  if (budgetLeft.n < 1) return null;
   const key = apiFootballKey();
   if (!key) return null;
-  if (!(await canSpendApiFootball(1))) return null;
-  await recordApiFootballRequest();
-  budgetLeft.n -= 1;
-  const response = await fetchWithTimeout(
-    `${apiBaseUrl()}${path}`,
-    { headers: { "x-apisports-key": key } },
-    18_000,
-  );
-  noteApiFootballHeaders(response.headers);
-  if (!response.ok) {
-    throw new Error(`API-Football ${path} HTTP ${response.status}`);
+  let lastError: Error | null = null;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    if (budgetLeft.n < 1) return null;
+    if (!(await canSpendApiFootball(1))) return null;
+    await waitForApiFootballSlot();
+    await recordApiFootballRequest();
+    budgetLeft.n -= 1;
+    try {
+      const response = await fetchWithTimeout(
+        `${apiBaseUrl()}${path}`,
+        { headers: { "x-apisports-key": key } },
+        18_000,
+      );
+      noteApiFootballHeaders(response.headers);
+      if (response.status === 429) {
+        lastError = new Error(`API-Football ${path} HTTP 429`);
+        await sleep(15_000 * (attempt + 1));
+        continue;
+      }
+      if (!response.ok) {
+        throw new Error(`API-Football ${path} HTTP ${response.status}`);
+      }
+      return (await response.json()) as ApiEnvelope<T>;
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error("fetch failed");
+      if (attempt < 3 && /timeout|fetch failed|HTTP 5/i.test(lastError.message)) {
+        await sleep(800 * (attempt + 1));
+        continue;
+      }
+      throw lastError;
+    }
   }
-  return (await response.json()) as ApiEnvelope<T>;
+  throw lastError ?? new Error(`API-Football ${path} failed`);
 }
 
 async function ensureQueue(): Promise<void> {
@@ -117,7 +138,8 @@ async function nextPlayers(limit: number): Promise<Array<{
      from career_backfill_state s
      join players p on p.id = s.player_id
      where s.status in ('pending', 'in_progress', 'error')
-     order by p.current_price desc, p.traded_volume_7d desc, p.id asc
+     order by case when s.status = 'error' then 1 else 0 end,
+              p.current_price desc, p.traded_volume_7d desc, p.id asc
      limit $1`,
     [Math.max(limit * 3, limit)],
   );
@@ -311,6 +333,15 @@ async function processPlayer(
       "update career_backfill_state set seasons = $2::int[], updated_at = now() where player_id = $1",
       [row.player_id, seasons],
     );
+    if (seasons.length === 0) {
+      await sql(
+        `update career_backfill_state
+         set status = 'skipped', transfers_fetched = true, updated_at = now(), last_error = null
+         where player_id = $1`,
+        [row.player_id],
+      );
+      return;
+    }
   }
 
   const fetched = new Set(asIntArray(row.seasons_fetched));
@@ -337,7 +368,6 @@ async function processPlayer(
       "update career_backfill_state set seasons_fetched = $2::int[], updated_at = now() where player_id = $1",
       [row.player_id, [...fetched]],
     );
-    await sleep(60);
   }
 
   let transfersFetched = row.transfers_fetched;
@@ -416,10 +446,110 @@ export async function runCareerBackfillSlice(
   };
 }
 
+type DrainResult = {
+  spentBudget: number;
+  processed: number;
+  remainingBudget: number;
+  pending: number;
+};
+
+type DrainRuntime = {
+  running: boolean;
+  lastReason: string | null;
+  lastStartedAt: string | null;
+  lastFinishedAt: string | null;
+  lastSpentBudget: number;
+  lastProcessed: number;
+};
+
+let drainRunning: Promise<DrainResult> | null = null;
+const drainRuntime: DrainRuntime = {
+  running: false,
+  lastReason: null,
+  lastStartedAt: null,
+  lastFinishedAt: null,
+  lastSpentBudget: 0,
+  lastProcessed: 0,
+};
+
+const CAREER_BACKFILL_LOCK = 7272743;
+
+/**
+ * Keep taking backfill slices until the queue is done or the daily budget
+ * falls to the refresh reserve. Safe to call on boot: a second caller waits
+ * for the in-flight drain instead of starting a parallel one.
+ */
+export function drainCareerBackfill(reason = "drain"): Promise<DrainResult> {
+  if (drainRunning) return drainRunning;
+  drainRuntime.running = true;
+  drainRuntime.lastReason = reason;
+  drainRuntime.lastStartedAt = new Date().toISOString();
+  drainRunning = (async () => {
+    let spentBudget = 0;
+    let processed = 0;
+    let remainingBudget = 0;
+    const acquired = await withAdvisoryLock(CAREER_BACKFILL_LOCK, async () => {
+      for (let step = 0; step < 500; step += 1) {
+        const slice = await runCareerBackfillSlice(400);
+        spentBudget += slice.spentBudget;
+        processed += slice.processed;
+        remainingBudget = slice.remainingBudget;
+        const progress = await careerBackfillProgress();
+        if (
+          !shouldContinueCareerDrain({
+            pending: progress.pending,
+            processed: slice.processed,
+            spentBudget: slice.spentBudget,
+          })
+        ) {
+          console.log(
+            `[career] drain stop (${reason}): pending=${progress.pending}, spent=${spentBudget}`,
+          );
+          return;
+        }
+      }
+      const progress = await careerBackfillProgress();
+      console.log(
+        `[career] drain paused (${reason}): step cap reached, pending=${progress.pending}, spent=${spentBudget}`,
+      );
+    });
+    if (!acquired) {
+      console.log(`[career] drain skipped (${reason}): another process holds the backfill lock`);
+    }
+    const progress = await careerBackfillProgress();
+    drainRuntime.lastSpentBudget = spentBudget;
+    drainRuntime.lastProcessed = processed;
+    return { spentBudget, processed, remainingBudget, pending: progress.pending };
+  })().finally(() => {
+    drainRunning = null;
+    drainRuntime.running = false;
+    drainRuntime.lastFinishedAt = new Date().toISOString();
+  });
+  return drainRunning;
+}
+
+/** Start the drain without blocking refresh scheduling or HTTP requests. */
+export function startCareerBackfillDrain(reason = "drain"): void {
+  void drainCareerBackfill(reason).catch((error: unknown) => {
+    console.warn(
+      `[career] drain failed (${reason}): ${
+        error instanceof Error ? error.message : "unknown error"
+      }`,
+    );
+  });
+}
+
+export function careerBackfillRuntime(): DrainRuntime {
+  return { ...drainRuntime, running: drainRunning != null };
+}
+
 export async function careerBackfillProgress(): Promise<{
   total: number;
   complete: number;
   pending: number;
+  inProgress: number;
+  error: number;
+  skipped: number;
 }> {
   const rows = await sql<{ status: string; cnt: string | number }>(
     "select status, count(*) as cnt from career_backfill_state group by status",
@@ -427,11 +557,17 @@ export async function careerBackfillProgress(): Promise<{
   let total = 0;
   let complete = 0;
   let pending = 0;
+  let inProgress = 0;
+  let error = 0;
+  let skipped = 0;
   for (const row of rows) {
     const n = asNumber(row.cnt);
     total += n;
-    if (row.status === "complete") complete += n;
+    if (row.status === "complete" || row.status === "skipped") complete += n;
     else pending += n;
+    if (row.status === "in_progress") inProgress += n;
+    if (row.status === "error") error += n;
+    if (row.status === "skipped") skipped += n;
   }
-  return { total, complete, pending };
+  return { total, complete, pending, inProgress, error, skipped };
 }

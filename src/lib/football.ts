@@ -4,6 +4,7 @@ import {
   noteApiFootballHeaders,
   recordApiFootballRequest,
   remainingApiFootballBudget,
+  waitForApiFootballSlot,
 } from "./api-football-usage";
 import { foldName, readCache, writeCache } from "./cache";
 import { envUrl, fetchWithTimeout } from "./external-fetch";
@@ -1392,23 +1393,6 @@ async function throttleSportsDb(): Promise<void> {
   release();
 }
 
-let lastApiFootballCall = 0;
-let apiFootballGate: Promise<void> = Promise.resolve();
-const API_FOOTBALL_GAP_MS = 220;
-
-async function throttleApiFootball(): Promise<void> {
-  const previous = apiFootballGate;
-  let release: () => void = () => undefined;
-  apiFootballGate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await previous;
-  const wait = API_FOOTBALL_GAP_MS - (Date.now() - lastApiFootballCall);
-  if (wait > 0) await sleep(wait);
-  lastApiFootballCall = Date.now();
-  release();
-}
-
 function apiFootballErrorText(errors: unknown): string {
   if (!errors || typeof errors !== "object") return "";
   return Object.values(errors as Record<string, unknown>).map(String).join(" ");
@@ -1422,7 +1406,7 @@ async function apiGet<T>(path: string): Promise<T> {
     if (!(await canSpendApiFootball(1))) {
       throw new Error("API-Football daily request cap reached");
     }
-    await throttleApiFootball();
+    await waitForApiFootballSlot();
     await recordApiFootballRequest();
     try {
       const response = await fetchWithTimeout(apiFootballBase() + path, {

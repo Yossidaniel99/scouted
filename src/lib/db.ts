@@ -149,7 +149,10 @@ async function startLocal(): Promise<PGlite> {
   }
 }
 
-export async function withRefreshLock(fn: () => Promise<void>): Promise<boolean> {
+export async function withAdvisoryLock(
+  lockId: number,
+  fn: () => Promise<void>,
+): Promise<boolean> {
   assertDatabaseReady();
   if (databaseUrl === "") {
     await fn();
@@ -165,7 +168,8 @@ export async function withRefreshLock(fn: () => Promise<void>): Promise<boolean>
   client.on("error", onError);
   try {
     const result = await client.query<{ locked: boolean }>(
-      "select pg_try_advisory_lock(7272742) as locked",
+      "select pg_try_advisory_lock($1) as locked",
+      [lockId],
     );
     locked = result.rows[0]?.locked === true;
     if (!locked) return false;
@@ -174,7 +178,7 @@ export async function withRefreshLock(fn: () => Promise<void>): Promise<boolean>
   } finally {
     if (locked && !broken) {
       try {
-        await client.query("select pg_advisory_unlock(7272742)");
+        await client.query("select pg_advisory_unlock($1)", [lockId]);
       } catch {
         broken = true;
       }
@@ -182,6 +186,10 @@ export async function withRefreshLock(fn: () => Promise<void>): Promise<boolean>
     client.removeListener("error", onError);
     client.release(broken);
   }
+}
+
+export async function withRefreshLock(fn: () => Promise<void>): Promise<boolean> {
+  return withAdvisoryLock(7272742, fn);
 }
 
 export function asNumber(value: unknown): number {
