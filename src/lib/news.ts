@@ -271,7 +271,7 @@ function decodeXml(value: string): string {
 
 async function fetchText(url: string): Promise<string> {
   const response = await fetchWithTimeout(url, {
-    headers: { "User-Agent": "Scouted/1.0 (play-money simulation)" },
+    headers: { "User-Agent": "ExchangeXI/1.0 (play-money simulation)" },
   });
   if (!response.ok) {
     throw new Error(`HTTP ${response.status}`);

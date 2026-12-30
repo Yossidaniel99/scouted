@@ -141,7 +141,7 @@ export default async function PlayerPage({
         <strong>Injury and suspension</strong>
         {!market.football.apiFootballKeyPresent ? (
           <p className="muted" style={{ margin: 0, lineHeight: 1.45 }}>
-            Waiting on an API-Football key. Scouted does not invent fitness claims.
+            Waiting on an API-Football key. Exchange XI does not invent fitness claims.
           </p>
         ) : injury ? (
           <>
@@ -156,7 +156,7 @@ export default async function PlayerPage({
           </>
         ) : !market.football.fetchedAt ? (
           <p className="muted" style={{ margin: 0, lineHeight: 1.45 }}>
-            Live injury data is loading. Scouted does not invent fitness claims.
+            Live injury data is loading. Exchange XI does not invent fitness claims.
           </p>
         ) : (
           <p className="muted" style={{ margin: 0, lineHeight: 1.45 }}>
@@ -171,7 +171,7 @@ export default async function PlayerPage({
         {!market.football.apiFootballKeyPresent ? (
           <div className="card" style={{ padding: 16 }}>
             <p className="muted" style={{ margin: 0, lineHeight: 1.45 }}>
-              Per-game ratings need an API-Football key. Until then, Scouted only
+              Per-game ratings need an API-Football key. Until then, Exchange XI only
               lists match facts TheSportsDB actually returned.
             </p>
           </div>
