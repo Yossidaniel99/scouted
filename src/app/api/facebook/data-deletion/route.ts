@@ -2,6 +2,7 @@ import {
   handleFacebookDeletion,
   parseFacebookSignedRequest,
 } from "@/lib/facebook-deletion";
+import { siteUrl } from "@/lib/legal";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,9 +24,8 @@ export async function POST(request: Request) {
     return Response.json({ error: "Invalid signed_request" }, { status: 400 });
   }
   const result = await handleFacebookDeletion(parsed.user_id);
-  const origin = new URL(request.url).origin;
   return Response.json({
-    url: `${origin}/data-deletion?code=${result.confirmation_code}`,
+    url: `${siteUrl()}/data-deletion?code=${result.confirmation_code}`,
     confirmation_code: result.confirmation_code,
   });
 }

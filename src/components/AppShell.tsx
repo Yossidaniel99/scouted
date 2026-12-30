@@ -99,6 +99,8 @@ export function AppShell({
           <Link href="/terms">Terms</Link>
           {" · "}
           <Link href="/data-deletion">Data deletion</Link>
+          {" · "}
+          <a href="mailto:support@exchangexi.com">Contact</a>
         </p>
       </footer>
       <nav className="bottom-nav" aria-label="Primary">

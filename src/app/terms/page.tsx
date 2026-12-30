@@ -1,4 +1,4 @@
-import { OPERATOR_PLACEHOLDER } from "@/lib/legal";
+import { OPERATOR_CONTACT } from "@/lib/legal";
 
 export default function TermsPage() {
   return (
@@ -10,9 +10,7 @@ export default function TermsPage() {
       <section className="card" style={{ padding: 16, display: "grid", gap: 8 }}>
         <strong>Operator</strong>
         <p className="muted" style={{ margin: 0 }}>
-          {OPERATOR_PLACEHOLDER.name}, {OPERATOR_PLACEHOLDER.email},{" "}
-          {OPERATOR_PLACEHOLDER.address}. Placeholder details must be replaced
-          with the real operator before public OAuth review.
+          {OPERATOR_CONTACT}.
         </p>
       </section>
       <section className="card" style={{ padding: 16, display: "grid", gap: 8 }}>

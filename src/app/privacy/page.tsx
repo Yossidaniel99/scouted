@@ -1,4 +1,4 @@
-import { OPERATOR_PLACEHOLDER, PUBLIC_SITE } from "@/lib/legal";
+import { OPERATOR_CONTACT, siteUrl } from "@/lib/legal";
 
 export default function PrivacyPage() {
   return (
@@ -6,15 +6,12 @@ export default function PrivacyPage() {
       <h1 style={{ margin: 0, letterSpacing: "-0.04em" }}>Privacy Policy</h1>
       <p className="muted" style={{ margin: 0 }}>
         Last updated: 30 December 2026. This page describes Exchange XI at{" "}
-        {PUBLIC_SITE}.
+        {siteUrl()}.
       </p>
       <section className="card" style={{ padding: 16, display: "grid", gap: 8 }}>
         <strong>Who we are</strong>
         <p className="muted" style={{ margin: 0 }}>
-          Operator: {OPERATOR_PLACEHOLDER.name}. Contact:{" "}
-          {OPERATOR_PLACEHOLDER.email}. Address: {OPERATOR_PLACEHOLDER.address}.
-          These operator details are placeholders and must be filled in before
-          Google or Meta app review.
+          {OPERATOR_CONTACT}.
         </p>
       </section>
       <section className="card" style={{ padding: 16, display: "grid", gap: 8 }}>
