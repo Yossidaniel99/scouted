@@ -205,7 +205,7 @@ Daily price: P_t = clamp(T, P_{t-1} × 0.94, P_{t-1} × 1.06)`}</pre>
       <section className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
         <strong>7. Exchange XI Index</strong>
         <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
-          The Exchange XI Index is a transparent equal-weight benchmark over the tradeable valued universe.
+          The Exchange XI Index is a transparent equal-weight benchmark over the visible tradeable valued universe. Extra leagues stay out of the index until EXTRA_LEAGUES_ENABLED is turned on.
           It is not a trader and it is not investable. The first stored day is rebased to 100. Each later day
           multiplies the previous level by the average price relative of every valued player that has a stored
           price on both days:
@@ -240,7 +240,7 @@ Method: ${INDEX_METHOD}`}</pre>
           cannot sign in. Each bot starts with 10,000 coins on launch day and trades only after that, at the
           same published prices and share limits as humans. Strategies differ (wonderkid hunter, blue-chip,
           momentum, contrarian, value, league specialist, form chaser) with randomized parameters. Bot trades
-          do not move prices and do not count toward traded volume. Set BOTS_ENABLED=false to disable them.
+          do not move prices and do not count toward traded volume. While EXTRA_LEAGUES_ENABLED is false, bots trade only the visible top 5 leagues. Set BOTS_ENABLED=false to disable them.
         </p>
       </section>
     </div>

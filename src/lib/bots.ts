@@ -12,6 +12,8 @@ import {
 import { chooseBotTrade, type BotHolding, type MarketCandidate } from "./bot-strategy";
 import { executeTrade, TradeError } from "./trade";
 import { seedLegacyPlayersIfNeeded } from "./universe-sync";
+import { visibleLeagues } from "./club-meta";
+import { extraLeaguesEnabled } from "./extra-leagues-flag";
 
 const LAUNCH_KEY = "bots_launched_at";
 
@@ -147,7 +149,9 @@ async function loadMarket(): Promise<MarketCandidate[]> {
     `select id, current_price, age, league_id, change_pct, week_change_pct,
             recent_avg_rating, model_value, active, price_valued
      from players
-     where merged_into is null and price_valued = true and current_price > 0`,
+     where merged_into is null and price_valued = true and current_price > 0
+       and league_id = any($1::int[])`,
+    [visibleLeagues(extraLeaguesEnabled()).map((league) => league.id)],
   );
   return rows.map((row) => ({
     id: row.id,
@@ -215,7 +219,9 @@ export async function runBotTradingRound(reason: string): Promise<{
      from holdings h
      join users u on u.id = h.user_id
      join players p on p.id = h.player_id
-     where u.is_bot = true`,
+     where u.is_bot = true
+       and p.league_id = any($1::int[])`,
+    [visibleLeagues(extraLeaguesEnabled()).map((league) => league.id)],
   );
   const holdingsByUser = new Map<number, BotHolding[]>();
   for (const row of holdingRows) {

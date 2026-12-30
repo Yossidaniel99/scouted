@@ -1,4 +1,10 @@
 import { asNumber, sql, withTransaction, type Queryable } from "./db";
+import { visibleLeagues } from "./club-meta";
+import { extraLeaguesEnabled } from "./extra-leagues-flag";
+
+function visibleLeagueIds(): number[] {
+  return visibleLeagues(extraLeaguesEnabled()).map((league) => league.id);
+}
 import { round2 } from "./format";
 
 export const INDEX_METHOD = "equal_weight_chain";
@@ -73,8 +79,9 @@ async function queryPricesForDate(db: Queryable, date: string): Promise<PriceMap
        where h.price_date = $1::date
          and p.merged_into is null
          and p.price_valued = true
+         and p.league_id = any($2::int[])
          and h.price > 0`,
-      [date],
+      [date, visibleLeagueIds()],
     )
   ).rows;
   return new Map(rows.map((row) => [row.player_id, asNumber(row.price)]));
@@ -87,7 +94,9 @@ async function loadLivePrices(): Promise<PriceMap> {
      where merged_into is null
        and price_valued = true
        and active = true
-       and current_price > 0`,
+       and current_price > 0
+       and league_id = any($1::int[])`,
+    [visibleLeagueIds()],
   );
   return new Map(rows.map((row) => [row.id, asNumber(row.current_price)]));
 }
@@ -214,8 +223,9 @@ async function loadPricesForDate(date: string): Promise<PriceMap> {
      where h.price_date = $1::date
        and p.merged_into is null
        and p.price_valued = true
+       and p.league_id = any($2::int[])
        and h.price > 0`,
-    [date],
+    [date, visibleLeagueIds()],
   );
   return new Map(rows.map((row) => [row.player_id, asNumber(row.price)]));
 }

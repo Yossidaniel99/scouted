@@ -130,6 +130,13 @@ export async function executeTrade(input: {
       );
     }
 
+    if (user.is_bot && !isVisibleLeague(player.league_id, extraLeaguesEnabled())) {
+      throw new TradeError(
+        "Bots do not trade players outside the visible universe.",
+        400,
+      );
+    }
+
     if (input.side === "buy" && (!player.price_valued || player.rebase_pending)) {
       throw new TradeError(
         "Valuation coming soon — buying is paused until this player is model-valued.",

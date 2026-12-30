@@ -1447,7 +1447,7 @@ async function publishDailyValuationsNow(
     );
     for (const row of seasonRows) leagueSeasonCache.set(row.league_id, row.season);
   } catch {
-    // Table exists after migration 014.
+    // Table exists after migration 015.
   }
   try {
     await loadPriorSeasonStatsIfNeeded();
