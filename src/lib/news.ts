@@ -1,5 +1,7 @@
-import { cacheAgeMs, foldName, readCache, writeCache } from "./cache";
+import { foldName, readCache, writeCache } from "./cache";
+import { envUrl, fetchWithTimeout } from "./external-fetch";
 import { PLAYERS, type Player } from "./players";
+import { readSnapshot, writeSnapshot } from "./snapshots";
 
 export type NewsItem = {
   id: string;
@@ -19,14 +21,8 @@ export type NewsFeed = {
   error: string | null;
 };
 
-const FEEDS = [
-  { source: "BBC Sport", url: "https://feeds.bbci.co.uk/sport/football/rss.xml" },
-  { source: "The Guardian", url: "https://www.theguardian.com/football/rss" },
-  { source: "ESPN", url: "https://www.espn.com/espn/rss/soccer/news" },
-] as const;
-
-const NEWS_TTL_MS = 30 * 60 * 1000;
-const CACHE_KEY = "news:rss";
+const SNAPSHOT_KEY = "news";
+const LEGACY_CACHE_KEY = "news:rss";
 
 const CLUB_NEEDLES: Record<string, string[]> = {
   "Manchester City": ["manchester city", "man city"],
@@ -53,49 +49,81 @@ const CLUB_NEEDLES: Record<string, string[]> = {
   Köln: ["koln", "köln", "cologne"],
 };
 
-let inflight: Promise<NewsFeed> | null = null;
+function newsFeeds() {
+  return [
+    {
+      source: "BBC Sport",
+      url: envUrl(
+        "NEWS_BBC_RSS_URL",
+        "https://feeds.bbci.co.uk/sport/football/rss.xml",
+      ),
+    },
+    {
+      source: "The Guardian",
+      url: envUrl("NEWS_GUARDIAN_RSS_URL", "https://www.theguardian.com/football/rss"),
+    },
+    {
+      source: "ESPN",
+      url: envUrl("NEWS_ESPN_RSS_URL", "https://www.espn.com/espn/rss/soccer/news"),
+    },
+  ] as const;
+}
+
+export function emptyNewsFeed(): NewsFeed {
+  return {
+    items: [],
+    fetchedAt: null,
+    sources: newsFeeds().map((feed) => feed.source),
+    error: null,
+  };
+}
 
 export async function getNewsFeed(): Promise<NewsFeed> {
-  const cached = await readCache<NewsFeed>(CACHE_KEY);
-  if (cached && cacheAgeMs(cached.fetchedAt) < NEWS_TTL_MS) {
-    return { ...cached.payload, fetchedAt: cached.fetchedAt };
+  const snapshot = await readSnapshot<NewsFeed>(SNAPSHOT_KEY);
+  if (snapshot) {
+    return { ...snapshot.payload, fetchedAt: snapshot.fetchedAt };
   }
-  inflight ??= refreshNews(cached?.payload ?? null).finally(() => {
-    inflight = null;
-  });
-  return inflight;
+  const legacy = await readCache<NewsFeed>(LEGACY_CACHE_KEY);
+  if (legacy) {
+    return { ...legacy.payload, fetchedAt: legacy.fetchedAt };
+  }
+  return emptyNewsFeed();
 }
 
 export function newsForPlayer(feed: NewsFeed, playerId: string): NewsItem[] {
   return feed.items.filter((item) => item.playerIds.includes(playerId));
 }
 
-async function refreshNews(previous: NewsFeed | null): Promise<NewsFeed> {
+export async function refreshNewsFeed(): Promise<NewsFeed> {
+  const previous = await getNewsFeed();
+  const baseline = previous.fetchedAt ? previous : null;
+  const feeds = newsFeeds();
   const collected: NewsItem[] = [];
   const errors: string[] = [];
   await Promise.all(
-    FEEDS.map(async (feed) => {
+    feeds.map(async (feed) => {
       try {
         const xml = await fetchText(feed.url);
         collected.push(...parseFeed(xml, feed.source));
       } catch (error) {
-        errors.push(
-          `${feed.source}: ${error instanceof Error ? error.message : "fetch failed"}`,
-        );
+        const message = error instanceof Error ? error.message : "fetch failed";
+        errors.push(`${feed.source}: ${message}`);
+        console.error(`[refresh] news ${feed.source}: ${message}`);
       }
     }),
   );
 
   if (collected.length === 0) {
-    if (previous) return previous;
+    if (baseline) return baseline;
     const empty: NewsFeed = {
       items: [],
       fetchedAt: new Date().toISOString(),
-      sources: FEEDS.map((feed) => feed.source),
+      sources: feeds.map((feed) => feed.source),
       error: errors.join("; ") || "No headlines returned",
     };
-    await writeCache(CACHE_KEY, empty);
-    return empty;
+    const fetchedAt = await writeSnapshot(SNAPSHOT_KEY, empty);
+    await writeCache(LEGACY_CACHE_KEY, empty);
+    return { ...empty, fetchedAt };
   }
 
   const byUrl = new Map<string, NewsItem>();
@@ -108,10 +136,11 @@ async function refreshNews(previous: NewsFeed | null): Promise<NewsFeed> {
   const payload: NewsFeed = {
     items,
     fetchedAt: new Date().toISOString(),
-    sources: FEEDS.map((feed) => feed.source),
+    sources: feeds.map((feed) => feed.source),
     error: errors.length ? errors.join("; ") : null,
   };
-  const fetchedAt = await writeCache(CACHE_KEY, payload);
+  const fetchedAt = await writeSnapshot(SNAPSHOT_KEY, payload);
+  await writeCache(LEGACY_CACHE_KEY, payload);
   return { ...payload, fetchedAt };
 }
 
@@ -210,7 +239,7 @@ export function classifyHeadline(headline: string): {
 
 function tagText(block: string, tag: string): string {
   const match = block.match(
-    new RegExp(`<${tag}[^>]*>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?<\\/${tag}>`, "i"),
+    new RegExp(`<${tag}[^>]*>(?:<\\!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?<\\/${tag}>`, "i"),
   );
   return match?.[1]?.trim() ?? "";
 }
@@ -234,9 +263,8 @@ function toIso(value: string): string {
 }
 
 async function fetchText(url: string): Promise<string> {
-  const response = await fetch(url, {
+  const response = await fetchWithTimeout(url, {
     headers: { "User-Agent": "Scouted/1.0 (play-money simulation)" },
-    cache: "no-store",
   });
   if (!response.ok) {
     throw new Error(`HTTP ${response.status}`);
