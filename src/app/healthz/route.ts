@@ -1,8 +1,121 @@
+import {
+  apiFootballRequestsToday,
+  remainingApiFootballBudget,
+} from "@/lib/api-football-usage";
+import { asNumber, sql } from "@/lib/db";
+import { isMediaEnabled } from "@/lib/media-flag";
+
+export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export function GET() {
-  return new Response("ok", {
-    status: 200,
-    headers: { "cache-control": "no-store" },
-  });
+export async function GET(request: Request) {
+  const url = new URL(request.url);
+  if (url.searchParams.get("details") !== "1") {
+    return new Response("ok", {
+      status: 200,
+      headers: { "cache-control": "no-store" },
+    });
+  }
+
+  try {
+    const [
+      leagueCounts,
+      statusCounts,
+      teamCount,
+      fixtureCounts,
+      matchStatsCount,
+      injuriesCount,
+      syncState,
+      dbSize,
+      apiUsed,
+      apiRemaining,
+    ] = await Promise.all([
+      sql<{ league: string; league_id: number | null; cnt: string | number }>(
+        "select league, league_id, count(*) as cnt from players where active = true group by league, league_id order by cnt desc",
+      ),
+      sql<{ active: boolean; cnt: string | number }>(
+        "select active, count(*) as cnt from players group by active",
+      ),
+      sql<{ cnt: string | number }>("select count(*) as cnt from teams"),
+      sql<{
+        total: string | number;
+        finished: string | number;
+        fetched: string | number;
+        pending: string | number;
+      }>(`
+        select
+          count(*) as total,
+          count(*) filter (where status in ('FT', 'AET', 'PEN')) as finished,
+          count(*) filter (where players_fetched = true) as fetched,
+          count(*) filter (where status in ('FT', 'AET', 'PEN') and players_fetched = false) as pending
+        from fixtures
+      `),
+      sql<{ cnt: string | number }>("select count(*) as cnt from player_match_stats"),
+      sql<{ cnt: string | number }>("select count(*) as cnt from player_injuries"),
+      sql<{
+        last_squad_sync_at: string | Date | null;
+        last_standings_sync_at: string | Date | null;
+        last_fixtures_sync_at: string | Date | null;
+        last_injuries_sync_at: string | Date | null;
+      }>("select * from universe_sync_state where singleton = true"),
+      sql<{ bytes: string | number; pretty: string }>(
+        "select pg_database_size(current_database()) as bytes, pg_size_pretty(pg_database_size(current_database())) as pretty",
+      ).catch(() => [{ bytes: 0, pretty: "unknown" }]),
+      apiFootballRequestsToday(),
+      remainingApiFootballBudget(),
+    ]);
+
+    const mem = process.memoryUsage();
+    const activePlayers = asNumber(
+      statusCounts.find((r) => r.active)?.cnt ?? 0,
+    );
+    const inactivePlayers = asNumber(
+      statusCounts.find((r) => !r.active)?.cnt ?? 0,
+    );
+
+    return Response.json(
+      {
+        status: "ok",
+        showMedia: isMediaEnabled(),
+        players: {
+          total: activePlayers + inactivePlayers,
+          active: activePlayers,
+          inactive: inactivePlayers,
+          byLeague: leagueCounts.map((r) => ({
+            leagueId: r.league_id,
+            league: r.league,
+            count: asNumber(r.cnt),
+          })),
+        },
+        teams: asNumber(teamCount[0]?.cnt ?? 0),
+        fixtures: {
+          total: asNumber(fixtureCounts[0]?.total ?? 0),
+          finished: asNumber(fixtureCounts[0]?.finished ?? 0),
+          playersFetched: asNumber(fixtureCounts[0]?.fetched ?? 0),
+          playersPending: asNumber(fixtureCounts[0]?.pending ?? 0),
+        },
+        playerMatchStatsRows: asNumber(matchStatsCount[0]?.cnt ?? 0),
+        playerInjuriesRows: asNumber(injuriesCount[0]?.cnt ?? 0),
+        apiFootball: {
+          requestsToday: apiUsed,
+          remainingBudget: apiRemaining,
+        },
+        db: {
+          sizeBytes: asNumber(dbSize[0]?.bytes ?? 0),
+          sizePretty: dbSize[0]?.pretty ?? "unknown",
+        },
+        memory: {
+          rssMb: Math.round(mem.rss / 1024 / 1024),
+          heapUsedMb: Math.round(mem.heapUsed / 1024 / 1024),
+        },
+        syncState: syncState[0] ?? null,
+      },
+      { headers: { "cache-control": "no-store" } },
+    );
+  } catch (error) {
+    return Response.json(
+      { status: "error", message: error instanceof Error ? error.message : "unknown" },
+      { status: 500, headers: { "cache-control": "no-store" } },
+    );
+  }
 }

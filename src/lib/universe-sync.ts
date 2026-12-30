@@ -1,0 +1,1089 @@
+import {
+  canSpendApiFootball,
+  noteApiFootballHeaders,
+  recordApiFootballRequest,
+  remainingApiFootballBudget,
+} from "./api-football-usage";
+import { foldName } from "./cache";
+import {
+  buildSearchText,
+  clubVisual,
+  computeAgeFromBirthDate,
+  computeInitials,
+  computeShortName,
+  nationFlag,
+  normalizePosition,
+  TOP_5_LEAGUE_BY_ID,
+  TOP_5_LEAGUES,
+  type PositionGroup,
+} from "./club-meta";
+import { asNumber, sql } from "./db";
+import { envUrl, fetchWithTimeout } from "./external-fetch";
+import { apiFootballKey } from "./football";
+import { PLAYERS, type Player as LegacyPlayer } from "./players";
+import { mapPool, sleep } from "./pool";
+import { replaceTrackedFixtures, type TrackedFixtureRow } from "./refresh-state";
+import { estimatedMatchEnd, isFinishedStatus, parseKickoff } from "./schedule";
+
+const SEASON = 2026;
+const API_RESERVE = 250;
+const SQUAD_REFRESH_MS = 7 * 24 * 60 * 60 * 1000;
+const DEFAULT_MAX_FIXTURE_CALLS = 220;
+
+type ApiEnvelope<T> = {
+  response?: T;
+  paging?: { current?: number; total?: number };
+  errors?: Record<string, string> | string[];
+};
+
+type StandingEntry = {
+  rank?: number;
+  team?: { id?: number; name?: string; logo?: string };
+  points?: number;
+  goalsDiff?: number;
+  form?: string;
+  all?: { played?: number };
+};
+
+type StandingsLeague = {
+  league?: {
+    id?: number;
+    name?: string;
+    standings?: StandingEntry[][];
+  };
+};
+
+type ApiPlayersItem = {
+  player?: {
+    id?: number;
+    name?: string;
+    firstname?: string;
+    lastname?: string;
+    age?: number;
+    birth?: { date?: string };
+    nationality?: string;
+    photo?: string;
+  };
+  statistics?: Array<{
+    team?: { id?: number; name?: string; logo?: string };
+    league?: { id?: number; name?: string; season?: number };
+    games?: {
+      appearences?: number | null;
+      lineups?: number | null;
+      minutes?: number | null;
+      number?: number | null;
+      position?: string | null;
+      rating?: string | number | null;
+    };
+    goals?: { total?: number | null; assists?: number | null };
+    cards?: { yellow?: number | null; yellowred?: number | null; red?: number | null };
+  }>;
+};
+
+type ApiSquadResponse = {
+  team?: { id?: number; name?: string; logo?: string };
+  players?: Array<{
+    id?: number;
+    name?: string;
+    age?: number | null;
+    number?: number | null;
+    position?: string | null;
+    photo?: string | null;
+  }>;
+};
+
+type ApiFixtureItem = {
+  fixture?: {
+    id?: number;
+    date?: string;
+    status?: { short?: string };
+  };
+  league?: { id?: number; name?: string; season?: number };
+  teams?: {
+    home?: { id?: number; name?: string };
+    away?: { id?: number; name?: string };
+  };
+  goals?: { home?: number | null; away?: number | null };
+};
+
+type ApiFixturePlayersTeam = {
+  team?: { id?: number; name?: string };
+  players?: Array<{
+    player?: { id?: number; name?: string; photo?: string };
+    statistics?: Array<{
+      games?: { minutes?: number | null; rating?: string | number | null };
+      goals?: { total?: number | null; assists?: number | null };
+      cards?: { yellow?: number | null; red?: number | null };
+    }>;
+  }>;
+};
+
+type ApiInjuryItem = {
+  player?: { id?: number; name?: string; type?: string; reason?: string };
+  fixture?: { date?: string };
+  league?: { id?: number; name?: string };
+  team?: { id?: number; name?: string };
+};
+
+function apiBaseUrl(): string {
+  return envUrl("API_FOOTBALL_BASE_URL", "https://v3.football.api-sports.io").replace(/\/+$/, "");
+}
+
+async function apiGet<T>(path: string): Promise<ApiEnvelope<T> | null> {
+  const key = apiFootballKey();
+  if (!key) return null;
+  if (!(await canSpendApiFootball(1))) return null;
+  await recordApiFootballRequest();
+  const response = await fetchWithTimeout(
+    `${apiBaseUrl()}${path}`,
+    { headers: { "x-apisports-key": key } },
+    18_000,
+  );
+  noteApiFootballHeaders(response.headers);
+  if (!response.ok) {
+    throw new Error(`API-Football ${path} HTTP ${response.status}`);
+  }
+  const data = (await response.json()) as ApiEnvelope<T>;
+  const hasErrors = Array.isArray(data.errors)
+    ? data.errors.length > 0
+    : Boolean(data.errors && Object.keys(data.errors).length > 0);
+  if (hasErrors) {
+    console.warn(`[universe] API-Football errors for ${path}:`, JSON.stringify(data.errors));
+  }
+  return data;
+}
+
+const LEGACY_LEAGUE_ID: Record<string, number | null> = {
+  "Premier League": 39,
+  "La Liga": 140,
+  "Serie A": 135,
+  Bundesliga: 78,
+  "Ligue 1": 61,
+};
+
+/**
+ * Ensures all 48 legacy players exist in the players table with their exact
+ * legacy IDs so no existing holdings, trades, or URLs ever break.
+ */
+export async function seedLegacyPlayersIfNeeded(): Promise<void> {
+  const asOf = new Date().toISOString().slice(0, 10);
+  const existing = await sql<{ id: string }>("select id from players where is_legacy_48 = true");
+  const existingIds = new Set(existing.map((r) => r.id));
+  const missing = PLAYERS.filter((p) => !existingIds.has(p.id));
+
+  for (const p of missing) {
+    const { position, positionGroup } = normalizePosition(p.position);
+    const leagueId = LEGACY_LEAGUE_ID[p.league] ?? null;
+    const age = computeAgeFromBirthDate(p.birthDate, asOf);
+    const active = leagueId != null;
+    await sql(
+      `insert into players (
+        id, name, short_name, initials, birth_date, age, nationality, flag,
+        position, position_group, club, club_short, club_color, league_id, league,
+        active, is_legacy_48, current_price, prev_price, search_text
+      ) values (
+        $1, $2, $3, $4, $5::date, $6, $7, $8,
+        $9, $10, $11, $12, $13, $14, $15,
+        $16, true, $17, $17, $18
+      )
+      on conflict (id) do nothing`,
+      [
+        p.id,
+        p.name,
+        p.shortName,
+        p.initials,
+        p.birthDate,
+        age,
+        p.nation,
+        p.flag,
+        position,
+        positionGroup,
+        p.club,
+        p.clubShort,
+        p.clubColor,
+        leagueId,
+        p.league,
+        active,
+        p.marketValueM,
+        buildSearchText(p.name, p.club, p.nation),
+      ],
+    );
+  }
+
+  await syncPricesFromPriceHistory();
+}
+
+export async function syncStandings(): Promise<number> {
+  let updated = 0;
+  for (const league of TOP_5_LEAGUES) {
+    if ((await remainingApiFootballBudget()) <= API_RESERVE) break;
+    const data = await apiGet<StandingsLeague[]>(
+      `/standings?league=${league.id}&season=${SEASON}`,
+    );
+    const groups = data?.response?.[0]?.league?.standings ?? [];
+    const entries = groups[0] ?? [];
+    for (const entry of entries) {
+      const teamId = entry.team?.id;
+      const teamName = entry.team?.name?.trim();
+      if (!teamId || !teamName) continue;
+      const vis = clubVisual(teamName);
+      await sql(
+        `insert into teams (
+          api_team_id, name, short_name, color, logo_url,
+          league_id, league_name, standing_rank, points, played, goals_diff, form, updated_at
+        ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now())
+        on conflict (api_team_id) do update set
+          name = excluded.name,
+          short_name = excluded.short_name,
+          color = excluded.color,
+          logo_url = coalesce(excluded.logo_url, teams.logo_url),
+          league_id = excluded.league_id,
+          league_name = excluded.league_name,
+          standing_rank = excluded.standing_rank,
+          points = excluded.points,
+          played = excluded.played,
+          goals_diff = excluded.goals_diff,
+          form = excluded.form,
+          updated_at = now()`,
+        [
+          teamId,
+          teamName,
+          vis.short,
+          vis.color,
+          entry.team?.logo ?? null,
+          league.id,
+          league.name,
+          entry.rank ?? null,
+          entry.points ?? null,
+          entry.all?.played ?? null,
+          entry.goalsDiff ?? null,
+          entry.form ?? null,
+        ],
+      );
+      updated += 1;
+    }
+    await sleep(120);
+  }
+  if (updated > 0) {
+    await sql(
+      "update universe_sync_state set last_standings_sync_at = now(), updated_at = now() where singleton = true",
+    );
+  }
+  return updated;
+}
+
+type DraftPlayer = {
+  apiPlayerId: number;
+  name: string;
+  birthDate: string | null;
+  age: number | null;
+  nationality: string | null;
+  photoUrl: string | null;
+  position: string;
+  positionGroup: PositionGroup;
+  club: string;
+  clubShort: string;
+  clubColor: string;
+  clubLogoUrl: string | null;
+  apiTeamId: number;
+  leagueId: number;
+  league: string;
+  shirtNumber: number | null;
+  seasonAppearances: number;
+  seasonLineups: number;
+  seasonMinutes: number;
+  seasonRating: number | null;
+  seasonGoals: number;
+  seasonAssists: number;
+  seasonYellowCards: number;
+  seasonRedCards: number;
+};
+
+function findLegacyMatch(
+  candidate: DraftPlayer,
+  unlinkedLegacy: Map<string, LegacyPlayer>,
+): LegacyPlayer | null {
+  const candFold = foldName(candidate.name);
+  const candBirthYear = candidate.birthDate ? Number(candidate.birthDate.slice(0, 4)) : null;
+  const candClubFold = foldName(candidate.club);
+
+  for (const legacy of unlinkedLegacy.values()) {
+    const names = [legacy.name, ...legacy.aliases].map(foldName);
+    const exactFull = names.includes(candFold);
+    // API-Football squad names are often abbreviated like "L. Yamal" or "E. Haaland"
+    const legacyTokens = foldName(legacy.name).split(" ").filter(Boolean);
+    const candTokens = candFold.split(" ").filter(Boolean);
+    const lastTokenMatch =
+      legacyTokens.length >= 2 &&
+      candTokens.length >= 2 &&
+      legacyTokens[legacyTokens.length - 1] === candTokens[candTokens.length - 1] &&
+      legacyTokens[0]![0] === candTokens[0]![0];
+
+    if (!exactFull && !lastTokenMatch) continue;
+
+    if (candBirthYear != null && Math.abs(candBirthYear - legacy.birthYear) > 1) {
+      continue;
+    }
+    if (exactFull) return legacy;
+    // For abbreviated match, require birthYear match or club match
+    if (
+      (candBirthYear != null && candBirthYear === legacy.birthYear) ||
+      candClubFold.includes(foldName(legacy.club)) ||
+      foldName(legacy.club).includes(candClubFold)
+    ) {
+      return legacy;
+    }
+  }
+  return null;
+}
+
+export async function syncSquadsAndSeasonStats(force = false): Promise<{
+  skipped: boolean;
+  upserted: number;
+  completedAllLeagues: boolean;
+}> {
+  const stateRows = await sql<{ last_squad_sync_at: string | Date | null }>(
+    "select last_squad_sync_at from universe_sync_state where singleton = true",
+  );
+  const countRows = await sql<{ cnt: string | number }>(
+    "select count(*) as cnt from players where active = true and api_player_id is not null",
+  );
+  const lastSync = stateRows[0]?.last_squad_sync_at
+    ? new Date(stateRows[0].last_squad_sync_at).getTime()
+    : 0;
+  const activeCount = asNumber(countRows[0]?.cnt ?? 0);
+
+  if (!force && activeCount >= 1500 && Date.now() - lastSync < SQUAD_REFRESH_MS) {
+    return { skipped: true, upserted: 0, completedAllLeagues: true };
+  }
+
+  // Load teams from DB
+  const teamRows = await sql<{
+    api_team_id: number;
+    name: string;
+    short_name: string;
+    color: string;
+    logo_url: string | null;
+    league_id: number;
+    league_name: string;
+  }>("select api_team_id, name, short_name, color, logo_url, league_id, league_name from teams");
+  const teamById = new Map(teamRows.map((t) => [t.api_team_id, t]));
+
+  // Load already-linked players & unlinked legacy players
+  const existingPlayers = await sql<{
+    id: string;
+    api_player_id: number | null;
+    is_legacy_48: boolean;
+  }>("select id, api_player_id, is_legacy_48 from players");
+  const idByApiPlayerId = new Map<number, string>();
+  const linkedLegacyIds = new Set<string>();
+  for (const row of existingPlayers) {
+    if (row.api_player_id != null) {
+      idByApiPlayerId.set(row.api_player_id, row.id);
+      if (row.is_legacy_48) linkedLegacyIds.add(row.id);
+    }
+  }
+  const unlinkedLegacy = new Map<string, LegacyPlayer>(
+    PLAYERS.filter((p) => !linkedLegacyIds.has(p.id)).map((p) => [p.id, p]),
+  );
+
+  const asOf = new Date().toISOString().slice(0, 10);
+  const seenApiIds = new Set<number>();
+  let totalUpserted = 0;
+  let completedAllLeagues = true;
+
+  for (const league of TOP_5_LEAGUES) {
+    if ((await remainingApiFootballBudget()) <= API_RESERVE) {
+      completedAllLeagues = false;
+      break;
+    }
+
+    const byApiId = new Map<number, DraftPlayer>();
+
+    // 1) Page through /players?league=...&season=2026 for full bio + season stats
+    let page = 1;
+    let totalPages = 1;
+    while (page <= totalPages) {
+      if ((await remainingApiFootballBudget()) <= API_RESERVE) {
+        completedAllLeagues = false;
+        break;
+      }
+      const data = await apiGet<ApiPlayersItem[]>(
+        `/players?league=${league.id}&season=${SEASON}&page=${page}`,
+      );
+      if (!data) {
+        completedAllLeagues = false;
+        break;
+      }
+      totalPages = Math.min(data.paging?.total ?? 1, 60);
+      for (const item of data.response ?? []) {
+        const p = item.player;
+        if (!p?.id || !p.name) continue;
+        const stat =
+          item.statistics?.find((s) => s.league?.id === league.id) ??
+          item.statistics?.[0];
+        const teamId = stat?.team?.id;
+        if (!teamId) continue;
+        const teamMeta = teamById.get(teamId);
+        const clubName = teamMeta?.name ?? stat?.team?.name ?? "Unknown";
+        const vis = teamMeta
+          ? { short: teamMeta.short_name, color: teamMeta.color }
+          : clubVisual(clubName);
+        const { position, positionGroup } = normalizePosition(stat?.games?.position);
+        const birthDate =
+          p.birth?.date && /^\d{4}-\d{2}-\d{2}$/.test(p.birth.date)
+            ? p.birth.date
+            : null;
+        const age = computeAgeFromBirthDate(birthDate, asOf) ?? (typeof p.age === "number" ? p.age : null);
+        const ratingNum =
+          stat?.games?.rating != null && stat.games.rating !== ""
+            ? Number(stat.games.rating)
+            : null;
+
+        byApiId.set(p.id, {
+          apiPlayerId: p.id,
+          name: p.name.trim(),
+          birthDate,
+          age,
+          nationality: p.nationality?.trim() || null,
+          photoUrl: p.photo?.trim() || null,
+          position,
+          positionGroup,
+          club: clubName,
+          clubShort: vis.short,
+          clubColor: vis.color,
+          clubLogoUrl: teamMeta?.logo_url ?? stat?.team?.logo ?? null,
+          apiTeamId: teamId,
+          leagueId: league.id,
+          league: league.name,
+          shirtNumber: stat?.games?.number ?? null,
+          seasonAppearances: Number(stat?.games?.appearences ?? 0) || 0,
+          seasonLineups: Number(stat?.games?.lineups ?? 0) || 0,
+          seasonMinutes: Number(stat?.games?.minutes ?? 0) || 0,
+          seasonRating:
+            ratingNum != null && Number.isFinite(ratingNum) && ratingNum > 0
+              ? Math.round(ratingNum * 100) / 100
+              : null,
+          seasonGoals: Number(stat?.goals?.total ?? 0) || 0,
+          seasonAssists: Number(stat?.goals?.assists ?? 0) || 0,
+          seasonYellowCards: Number(stat?.cards?.yellow ?? 0) || 0,
+          seasonRedCards:
+            (Number(stat?.cards?.red ?? 0) || 0) +
+            (Number(stat?.cards?.yellowred ?? 0) || 0),
+        });
+      }
+      page += 1;
+      await sleep(80);
+    }
+
+    // 2) Fetch /players/squads?team={id} for every team in this league to catch
+    //    every squad player (including 0-minute players) and current club/shirt number
+    const leagueTeams = teamRows.filter((t) => t.league_id === league.id);
+    await mapPool(leagueTeams, 3, async (team) => {
+      if ((await remainingApiFootballBudget()) <= API_RESERVE) {
+        completedAllLeagues = false;
+        return;
+      }
+      const data = await apiGet<ApiSquadResponse[]>(
+        `/players/squads?team=${team.api_team_id}`,
+      );
+      const squad = data?.response?.[0]?.players ?? [];
+      for (const sp of squad) {
+        if (!sp.id || !sp.name) continue;
+        const existing = byApiId.get(sp.id);
+        const { position, positionGroup } = normalizePosition(sp.position);
+        if (existing) {
+          // Squad endpoint reflects current club & shirt number (handles mid-season transfers)
+          existing.apiTeamId = team.api_team_id;
+          existing.club = team.name;
+          existing.clubShort = team.short_name;
+          existing.clubColor = team.color;
+          existing.clubLogoUrl = team.logo_url ?? existing.clubLogoUrl;
+          existing.leagueId = league.id;
+          existing.league = league.name;
+          if (sp.number != null) existing.shirtNumber = sp.number;
+          if (!existing.photoUrl && sp.photo) existing.photoUrl = sp.photo;
+          if (existing.age == null && typeof sp.age === "number") existing.age = sp.age;
+        } else {
+          byApiId.set(sp.id, {
+            apiPlayerId: sp.id,
+            name: sp.name.trim(),
+            birthDate: null,
+            age: typeof sp.age === "number" ? sp.age : null,
+            nationality: null,
+            photoUrl: sp.photo?.trim() || null,
+            position,
+            positionGroup,
+            club: team.name,
+            clubShort: team.short_name,
+            clubColor: team.color,
+            clubLogoUrl: team.logo_url,
+            apiTeamId: team.api_team_id,
+            leagueId: league.id,
+            league: league.name,
+            shirtNumber: sp.number ?? null,
+            seasonAppearances: 0,
+            seasonLineups: 0,
+            seasonMinutes: 0,
+            seasonRating: null,
+            seasonGoals: 0,
+            seasonAssists: 0,
+            seasonYellowCards: 0,
+            seasonRedCards: 0,
+          });
+        }
+      }
+      await sleep(80);
+    });
+
+    // 3) Upsert all players for this league in chunks
+    const drafts = [...byApiId.values()];
+    for (const draft of drafts) {
+      seenApiIds.add(draft.apiPlayerId);
+      let playerId = idByApiPlayerId.get(draft.apiPlayerId);
+      let matchedLegacy: LegacyPlayer | null = null;
+      if (!playerId) {
+        matchedLegacy = findLegacyMatch(draft, unlinkedLegacy);
+        if (matchedLegacy) {
+          playerId = matchedLegacy.id;
+          unlinkedLegacy.delete(matchedLegacy.id);
+          idByApiPlayerId.set(draft.apiPlayerId, playerId);
+        } else {
+          playerId = `p-${draft.apiPlayerId}`;
+          idByApiPlayerId.set(draft.apiPlayerId, playerId);
+        }
+      }
+
+      const displayName = matchedLegacy ? matchedLegacy.name : draft.name;
+      const shortName = matchedLegacy ? matchedLegacy.shortName : computeShortName(draft.name);
+      const initials = matchedLegacy ? matchedLegacy.initials : computeInitials(displayName);
+      const flag = nationFlag(draft.nationality) || matchedLegacy?.flag || "";
+      const pos = matchedLegacy ? matchedLegacy.position : draft.position;
+      const posGroup = matchedLegacy
+        ? normalizePosition(matchedLegacy.position).positionGroup
+        : draft.positionGroup;
+
+      await sql(
+        `insert into players (
+          id, api_player_id, name, short_name, initials, birth_date, age,
+          nationality, flag, position, position_group, club, club_short, club_color,
+          club_logo_url, photo_url, api_team_id, league_id, league, shirt_number,
+          active, season_appearances, season_lineups, season_minutes, season_rating,
+          season_goals, season_assists, season_yellow_cards, season_red_cards,
+          search_text, squad_updated_at, stats_updated_at
+        ) values (
+          $1, $2, $3, $4, $5, $6::date, $7,
+          $8, $9, $10, $11, $12, $13, $14,
+          $15, $16, $17, $18, $19, $20,
+          true, $21, $22, $23, $24,
+          $25, $26, $27, $28,
+          $29, now(), now()
+        )
+        on conflict (id) do update set
+          api_player_id = excluded.api_player_id,
+          name = case when players.is_legacy_48 then players.name else excluded.name end,
+          short_name = case when players.is_legacy_48 then players.short_name else excluded.short_name end,
+          birth_date = coalesce(excluded.birth_date, players.birth_date),
+          age = coalesce(excluded.age, players.age),
+          nationality = coalesce(excluded.nationality, players.nationality),
+          flag = case when excluded.flag <> '' then excluded.flag else players.flag end,
+          position = case when players.is_legacy_48 then players.position else excluded.position end,
+          position_group = excluded.position_group,
+          club = excluded.club,
+          club_short = excluded.club_short,
+          club_color = excluded.club_color,
+          club_logo_url = coalesce(excluded.club_logo_url, players.club_logo_url),
+          photo_url = coalesce(excluded.photo_url, players.photo_url),
+          api_team_id = excluded.api_team_id,
+          league_id = excluded.league_id,
+          league = excluded.league,
+          shirt_number = coalesce(excluded.shirt_number, players.shirt_number),
+          active = true,
+          season_appearances = greatest(excluded.season_appearances, 0),
+          season_lineups = greatest(excluded.season_lineups, 0),
+          season_minutes = greatest(excluded.season_minutes, 0),
+          season_rating = coalesce(excluded.season_rating, players.season_rating),
+          season_goals = greatest(excluded.season_goals, 0),
+          season_assists = greatest(excluded.season_assists, 0),
+          season_yellow_cards = greatest(excluded.season_yellow_cards, 0),
+          season_red_cards = greatest(excluded.season_red_cards, 0),
+          search_text = excluded.search_text,
+          squad_updated_at = now(),
+          stats_updated_at = now()`,
+        [
+          playerId,
+          draft.apiPlayerId,
+          displayName,
+          shortName,
+          initials,
+          draft.birthDate ?? matchedLegacy?.birthDate ?? null,
+          draft.age,
+          draft.nationality ?? matchedLegacy?.nation ?? null,
+          flag,
+          pos,
+          posGroup,
+          draft.club,
+          draft.clubShort,
+          draft.clubColor,
+          draft.clubLogoUrl,
+          draft.photoUrl,
+          draft.apiTeamId,
+          draft.leagueId,
+          draft.league,
+          draft.shirtNumber,
+          draft.seasonAppearances,
+          draft.seasonLineups,
+          draft.seasonMinutes,
+          draft.seasonRating,
+          draft.seasonGoals,
+          draft.seasonAssists,
+          draft.seasonYellowCards,
+          draft.seasonRedCards,
+          buildSearchText(displayName, draft.club, draft.nationality ?? matchedLegacy?.nation ?? null),
+        ],
+      );
+      totalUpserted += 1;
+    }
+    console.log(`[universe] ${league.name}: upserted ${drafts.length} squad players`);
+  }
+
+  // Only deactivate departed players if ALL 5 leagues finished cleanly
+  if (completedAllLeagues && seenApiIds.size >= 1500) {
+    const seenList = [...seenApiIds];
+    await sql(
+      `update players
+       set active = false
+       where active = true
+         and (api_player_id is null or not (api_player_id = any($1::int[])))`,
+      [seenList],
+    );
+    await sql(
+      "update universe_sync_state set last_squad_sync_at = now(), updated_at = now() where singleton = true",
+    );
+  }
+
+  return { skipped: false, upserted: totalUpserted, completedAllLeagues };
+}
+
+export async function syncFixturesAndMatchStats(
+  maxFixtureCalls = DEFAULT_MAX_FIXTURE_CALLS,
+): Promise<{ fixturesSynced: number; playerStatsFetched: number; pendingRemaining: number }> {
+  let fixturesSynced = 0;
+  const tracked: TrackedFixtureRow[] = [];
+  const nowMs = Date.now();
+  const upcomingCutoffMs = nowMs + 7 * 24 * 60 * 60 * 1000;
+  const recentCutoffMs = nowMs - 24 * 60 * 60 * 1000;
+
+  for (const league of TOP_5_LEAGUES) {
+    if ((await remainingApiFootballBudget()) <= API_RESERVE) break;
+    const data = await apiGet<ApiFixtureItem[]>(
+      `/fixtures?league=${league.id}&season=${SEASON}`,
+    );
+    const items = data?.response ?? [];
+    for (const item of items) {
+      const fId = item.fixture?.id;
+      const homeId = item.teams?.home?.id;
+      const awayId = item.teams?.away?.id;
+      const homeName = item.teams?.home?.name?.trim();
+      const awayName = item.teams?.away?.name?.trim();
+      const status = item.fixture?.status?.short?.trim() || "NS";
+      if (!fId || !homeId || !awayId || !homeName || !awayName) continue;
+      const kickoffIso = item.fixture?.date ?? null;
+      const matchDate = kickoffIso ? kickoffIso.slice(0, 10) : null;
+
+      await sql(
+        `insert into fixtures (
+          api_fixture_id, league_id, league_name, season, kickoff_at, match_date,
+          status, home_team_id, home_team_name, away_team_id, away_team_name,
+          home_goals, away_goals, updated_at
+        ) values ($1, $2, $3, $4, $5::timestamptz, $6::date, $7, $8, $9, $10, $11, $12, $13, now())
+        on conflict (api_fixture_id) do update set
+          kickoff_at = excluded.kickoff_at,
+          match_date = excluded.match_date,
+          status = excluded.status,
+          home_goals = excluded.home_goals,
+          away_goals = excluded.away_goals,
+          updated_at = now()`,
+        [
+          fId,
+          league.id,
+          league.name,
+          SEASON,
+          kickoffIso,
+          matchDate,
+          status,
+          homeId,
+          homeName,
+          awayId,
+          awayName,
+          item.goals?.home ?? null,
+          item.goals?.away ?? null,
+        ],
+      );
+      fixturesSynced += 1;
+
+      if (kickoffIso && !isFinishedStatus(status)) {
+        const kickoff = parseKickoff(kickoffIso);
+        if (kickoff) {
+          const koMs = kickoff.getTime();
+          if (koMs >= recentCutoffMs && koMs <= upcomingCutoffMs) {
+            tracked.push({
+              fixtureKey: `api:${fId}`,
+              source: "api-football",
+              kickoffAt: kickoff.toISOString(),
+              estimatedEndAt: estimatedMatchEnd(kickoff).toISOString(),
+              homeTeam: homeName,
+              awayTeam: awayName,
+              status,
+            });
+          }
+        }
+      }
+    }
+    await sleep(100);
+  }
+
+  if (tracked.length > 0) {
+    await replaceTrackedFixtures(tracked).catch(() => undefined);
+  }
+
+  // Fetch /fixtures/players for newest finished fixtures that haven't been cached yet
+  const remaining = await remainingApiFootballBudget();
+  const budgetForFixtures = Math.max(0, Math.min(maxFixtureCalls, remaining - API_RESERVE));
+  let playerStatsFetched = 0;
+
+  if (budgetForFixtures > 0) {
+    const pending = await sql<{
+      api_fixture_id: number;
+      league_id: number;
+      match_date: string | Date;
+      home_team_id: number;
+      home_team_name: string;
+      away_team_id: number;
+      away_team_name: string;
+      home_goals: number | null;
+      away_goals: number | null;
+    }>(
+      `select api_fixture_id, league_id, match_date, home_team_id, home_team_name,
+              away_team_id, away_team_name, home_goals, away_goals
+       from fixtures
+       where status in ('FT', 'AET', 'PEN') and players_fetched = false and match_date is not null
+       order by match_date desc, api_fixture_id desc
+       limit $1`,
+      [budgetForFixtures],
+    );
+
+    await mapPool(pending, 3, async (fx) => {
+      if ((await remainingApiFootballBudget()) <= API_RESERVE) return;
+      const data = await apiGet<ApiFixturePlayersTeam[]>(
+        `/fixtures/players?fixture=${fx.api_fixture_id}`,
+      );
+      if (!data) return;
+      const matchDate =
+        fx.match_date instanceof Date
+          ? fx.match_date.toISOString().slice(0, 10)
+          : String(fx.match_date).slice(0, 10);
+      const score =
+        fx.home_goals != null && fx.away_goals != null
+          ? ` (${fx.home_goals}-${fx.away_goals})`
+          : "";
+      const fixtureLabel = `${fx.home_team_name} vs ${fx.away_team_name}${score}`;
+
+      for (const teamBlock of data.response ?? []) {
+        const teamId = teamBlock.team?.id ?? 0;
+        const opponentName =
+          teamId === fx.home_team_id ? fx.away_team_name : fx.home_team_name;
+        for (const entry of teamBlock.players ?? []) {
+          const apiPid = entry.player?.id;
+          if (!apiPid) continue;
+          const st = entry.statistics?.[0];
+          const minsRaw = st?.games?.minutes;
+          const minutes = typeof minsRaw === "number" && Number.isFinite(minsRaw) ? minsRaw : null;
+          const played = minutes != null && minutes > 0;
+          const ratingRaw = st?.games?.rating;
+          const ratingNum =
+            ratingRaw != null && ratingRaw !== "" && ratingRaw !== "–"
+              ? Number(ratingRaw)
+              : null;
+          const rating =
+            played && ratingNum != null && Number.isFinite(ratingNum) && ratingNum > 0
+              ? Math.round(ratingNum * 100) / 100
+              : null;
+
+          await sql(
+            `insert into player_match_stats (
+              api_fixture_id, api_player_id, api_team_id, match_date, league_id,
+              opponent_name, fixture_label, minutes, rating, goals, assists,
+              yellow_cards, red_cards, played, source
+            ) values ($1, $2, $3, $4::date, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'API-Football')
+            on conflict (api_fixture_id, api_player_id) do nothing`,
+            [
+              fx.api_fixture_id,
+              apiPid,
+              teamId,
+              matchDate,
+              fx.league_id,
+              opponentName,
+              fixtureLabel,
+              minutes,
+              rating,
+              Number(st?.goals?.total ?? 0) || 0,
+              Number(st?.goals?.assists ?? 0) || 0,
+              Number(st?.cards?.yellow ?? 0) || 0,
+              Number(st?.cards?.red ?? 0) || 0,
+              played,
+            ],
+          );
+        }
+      }
+
+      await sql(
+        "update fixtures set players_fetched = true, players_fetched_at = now() where api_fixture_id = $1",
+        [fx.api_fixture_id],
+      );
+      playerStatsFetched += 1;
+      await sleep(70);
+    });
+  }
+
+  // Link player_match_stats.player_id -> players.id and refresh recent-5 form
+  await sql(`
+    update player_match_stats s
+    set player_id = p.id
+    from players p
+    where s.player_id is null and p.api_player_id = s.api_player_id
+  `);
+
+  await sql(`
+    with recent as (
+      select
+        api_player_id,
+        rating,
+        row_number() over (partition by api_player_id order by match_date desc, api_fixture_id desc) as rn
+      from player_match_stats
+      where played = true
+    ),
+    agg as (
+      select
+        api_player_id,
+        count(*)::int as games_cnt,
+        round(avg(rating)::numeric, 2) as avg_rating
+      from recent
+      where rn <= 5
+      group by api_player_id
+    )
+    update players p
+    set recent_avg_rating = a.avg_rating,
+        recent_games_count = a.games_cnt,
+        stats_updated_at = now()
+    from agg a
+    where p.api_player_id = a.api_player_id
+  `);
+
+  const pendingCountRows = await sql<{ cnt: string | number }>(
+    "select count(*) as cnt from fixtures where status in ('FT', 'AET', 'PEN') and players_fetched = false",
+  );
+  await sql(
+    "update universe_sync_state set last_fixtures_sync_at = now(), updated_at = now() where singleton = true",
+  );
+
+  return {
+    fixturesSynced,
+    playerStatsFetched,
+    pendingRemaining: asNumber(pendingCountRows[0]?.cnt ?? 0),
+  };
+}
+
+export async function syncInjuries(): Promise<number> {
+  let count = 0;
+  for (const league of TOP_5_LEAGUES) {
+    if ((await remainingApiFootballBudget()) <= API_RESERVE) break;
+    const data = await apiGet<ApiInjuryItem[]>(
+      `/injuries?league=${league.id}&season=${SEASON}`,
+    );
+    const items = data?.response ?? [];
+    // Keep most recent entry per player in this league (last 30 days only so old resolved injuries don't linger)
+    const cutoffMs = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    const latestByPlayer = new Map<
+      number,
+      { type: string; reason: string; date: string | null; fixtureLabel: string | null }
+    >();
+    for (const item of items) {
+      const apiPid = item.player?.id;
+      if (!apiPid) continue;
+      const dateIso = item.fixture?.date ?? null;
+      const dateMs = dateIso ? Date.parse(dateIso) : NaN;
+      if (Number.isFinite(dateMs) && dateMs < cutoffMs) continue;
+      const dateStr = dateIso ? dateIso.slice(0, 10) : null;
+      const prev = latestByPlayer.get(apiPid);
+      if (!prev || (dateStr ?? "") > (prev.date ?? "")) {
+        latestByPlayer.set(apiPid, {
+          type: item.player?.type?.trim() || "Injury",
+          reason: item.player?.reason?.trim() || "Unavailable",
+          date: dateStr,
+          fixtureLabel: item.team?.name ? `${item.team.name} (${league.name})` : league.name,
+        });
+      }
+    }
+
+    await sql("delete from player_injuries where league_id = $1", [league.id]);
+    for (const [apiPid, inj] of latestByPlayer) {
+      await sql(
+        `insert into player_injuries (
+          api_player_id, league_id, injury_type, reason, fixture_label, injury_date, source, updated_at
+        ) values ($1, $2, $3, $4, $5, $6::date, 'API-Football', now())
+        on conflict (api_player_id, league_id) do update set
+          injury_type = excluded.injury_type,
+          reason = excluded.reason,
+          fixture_label = excluded.fixture_label,
+          injury_date = excluded.injury_date,
+          updated_at = now()`,
+        [apiPid, league.id, inj.type, inj.reason, inj.fixtureLabel, inj.date],
+      );
+      count += 1;
+    }
+    await sleep(100);
+  }
+
+  await sql(`
+    update player_injuries i
+    set player_id = p.id
+    from players p
+    where p.api_player_id = i.api_player_id
+  `);
+
+  await sql(`
+    update players p
+    set injured = coalesce(i.has_inj, false),
+        injury_reason = i.reason,
+        injury_date = i.injury_date
+    from (
+      select p2.id,
+             (i2.api_player_id is not null) as has_inj,
+             i2.reason,
+             i2.injury_date
+      from players p2
+      left join lateral (
+        select api_player_id, reason, injury_date
+        from player_injuries
+        where api_player_id = p2.api_player_id
+        order by injury_date desc nulls last
+        limit 1
+      ) i2 on true
+    ) i
+    where p.id = i.id
+  `);
+
+  await sql(
+    "update universe_sync_state set last_injuries_sync_at = now(), updated_at = now() where singleton = true",
+  );
+  return count;
+}
+
+/**
+ * Syncs players.current_price / prev_price / change_pct / week_change_pct / spark
+ * from stored price_history rows, plus 7-day traded volume from trades.
+ */
+export async function syncPricesFromPriceHistory(): Promise<void> {
+  await sql(`
+    with ranked as (
+      select
+        player_id,
+        price,
+        change_pct,
+        price_date,
+        row_number() over (partition by player_id order by price_date desc) as rn
+      from price_history
+    ),
+    latest as (
+      select
+        player_id,
+        max(case when rn = 1 then price end) as cur_price,
+        max(case when rn = 2 then price end) as prev_price,
+        max(case when rn = 1 then change_pct end) as cur_change,
+        max(case when rn = 8 then price end) as week_price,
+        jsonb_agg(price::float8 order by price_date asc) filter (where rn <= 14) as spark
+      from ranked
+      where rn <= 14
+      group by player_id
+    )
+    update players p
+    set current_price = l.cur_price,
+        prev_price = coalesce(l.prev_price, l.cur_price),
+        change_pct = coalesce(l.cur_change, 0),
+        week_change_pct = case
+          when l.week_price is not null and l.week_price > 0
+            then round(((l.cur_price - l.week_price) / l.week_price * 100)::numeric, 2)
+          else 0
+        end,
+        spark = coalesce(l.spark, '[]'::jsonb)
+    from latest l
+    where p.id = l.player_id and l.cur_price is not null
+  `);
+
+  await sql(`
+    with vol as (
+      select player_id, coalesce(sum(total), 0)::numeric(14, 2) as vol_7d
+      from trades
+      where created_at >= now() - interval '7 days'
+      group by player_id
+    )
+    update players p
+    set traded_volume_7d = coalesce(v.vol_7d, 0)
+    from (
+      select p2.id, v2.vol_7d
+      from players p2
+      left join vol v2 on v2.player_id = p2.id
+    ) v
+    where p.id = v.id
+  `);
+}
+
+export async function runUniverseSync(options?: {
+  forceSquads?: boolean;
+  maxFixtureCalls?: number;
+}): Promise<{
+  standingsTeams: number;
+  squadsUpserted: number;
+  fixturesSynced: number;
+  matchStatsFetched: number;
+  pendingFixtures: number;
+  injuriesSynced: number;
+}> {
+  await seedLegacyPlayersIfNeeded();
+  if (!apiFootballKey()) {
+    return {
+      standingsTeams: 0,
+      squadsUpserted: 0,
+      fixturesSynced: 0,
+      matchStatsFetched: 0,
+      pendingFixtures: 0,
+      injuriesSynced: 0,
+    };
+  }
+
+  const standingsTeams = await syncStandings();
+  const squads = await syncSquadsAndSeasonStats(options?.forceSquads ?? false);
+  const fixtures = await syncFixturesAndMatchStats(
+    options?.maxFixtureCalls ?? DEFAULT_MAX_FIXTURE_CALLS,
+  );
+  const injuriesSynced = await syncInjuries();
+  await syncPricesFromPriceHistory();
+
+  console.log(
+    `[universe] sync complete: teams=${standingsTeams}, squads=${squads.upserted} (skipped=${squads.skipped}), fixtures=${fixtures.fixturesSynced}, matchStats=${fixtures.playerStatsFetched} (pending=${fixtures.pendingRemaining}), injuries=${injuriesSynced}`,
+  );
+
+  return {
+    standingsTeams,
+    squadsUpserted: squads.upserted,
+    fixturesSynced: fixtures.fixturesSynced,
+    matchStatsFetched: fixtures.playerStatsFetched,
+    pendingFixtures: fixtures.pendingRemaining,
+    injuriesSynced,
+  };
+}
+
+export function isTop5League(leagueId: number | null | undefined): boolean {
+  return leagueId != null && TOP_5_LEAGUE_BY_ID.has(leagueId);
+}

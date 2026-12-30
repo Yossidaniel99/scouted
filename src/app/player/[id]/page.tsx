@@ -4,59 +4,122 @@ import { PlayerAvatar } from "@/components/PlayerAvatar";
 import { PriceChart } from "@/components/Sparkline";
 import { TradePanel } from "@/components/TradePanel";
 import { getSessionUser } from "@/lib/auth";
-import {
-  eventsForPlayer,
-  gamesForPlayer,
-  injuryForPlayer,
-} from "@/lib/football";
-import {
-  formatCoins,
-  formatPct,
-  formatUpdated,
-  getMarket,
-} from "@/lib/market";
-import { clubLabel, PLAYER_BY_ID } from "@/lib/players";
+import { formatCoins, formatPct } from "@/lib/format";
+import { getPlayerDetailById } from "@/lib/market-db";
+import { isMediaEnabled } from "@/lib/media-flag";
+import { getNewsFeed, newsForPlayer } from "@/lib/news";
 import { getHolding } from "@/lib/portfolio";
+import { ensureRefreshLoop } from "@/lib/refresh";
+
+export const dynamic = "force-dynamic";
 
 export default async function PlayerPage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
+  ensureRefreshLoop();
   const { id } = await params;
-  const player = PLAYER_BY_ID.get(id);
-  if (!player) notFound();
+  const detail = await getPlayerDetailById(id);
+  if (!detail) notFound();
 
-  const market = await getMarket();
-  const quote = market.byId[player.id];
-  const user = await getSessionUser();
+  const { player, matchLog, priceHistory } = detail;
+  const [user, newsFeed] = await Promise.all([getSessionUser(), getNewsFeed()]);
   const holding = user ? await getHolding(user.id, player.id) : null;
-  const history = quote.history.slice(-90);
-  const recent = [...quote.history].reverse().slice(0, 6);
-  const games = gamesForPlayer(market.football, player.id);
-  const injury = injuryForPlayer(market.football, player.id);
-  const events = eventsForPlayer(market.football, player.id);
-  const clubMatch = market.football.clubMatches[player.id];
-  const latestRating = games.find((game) => game.rating != null)?.rating ?? null;
+  const newsItems = newsForPlayer(newsFeed, player.id);
+  const showMedia = isMediaEnabled();
+
+  const season = player.season;
+  const hasHistory = priceHistory.length >= 2;
+  const playedMatches = matchLog.filter((m) => m.played);
+  const last5 = playedMatches.slice(0, 5);
+  const last5Goals = last5.reduce((s, m) => s + m.goals, 0);
+  const last5Assists = last5.reduce((s, m) => s + m.assists, 0);
+  const last5Mins = last5.reduce((s, m) => s + (m.minutes ?? 0), 0);
 
   return (
     <div style={{ display: "grid", gap: 16, paddingTop: 8 }}>
       <Link href="/market" className="muted" style={{ fontSize: 13 }}>
         ← Market
       </Link>
+
+      {/* Header */}
       <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
-        <PlayerAvatar player={player} size={64} />
-        <div>
-          <h1 style={{ margin: 0, letterSpacing: "-0.04em", fontSize: 28 }}>
-            {player.name}
-          </h1>
-          <div className="muted" style={{ marginTop: 4 }}>
-            {player.flag} {player.nation} · {clubLabel(player)} · {player.position} ·{" "}
-            {quote.age}y
+        <PlayerAvatar
+          initials={player.initials}
+          clubColor={player.clubColor}
+          name={player.name}
+          shirtNumber={player.shirtNumber}
+          photoUrl={player.photoUrl}
+          showMedia={showMedia}
+          size={64}
+        />
+        <div style={{ minWidth: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <h1 style={{ margin: 0, letterSpacing: "-0.04em", fontSize: 28 }}>
+              {player.name}
+            </h1>
+            {!player.active && (
+              <span
+                className="chip"
+                style={{ fontSize: 11, color: "var(--gold)", borderColor: "#4a3e1f" }}
+              >
+                Inactive · sell only
+              </span>
+            )}
+          </div>
+          <div
+            className="muted"
+            style={{
+              marginTop: 4,
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+              flexWrap: "wrap",
+              fontSize: 14,
+            }}
+          >
+            {showMedia && player.clubLogoUrl && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={player.clubLogoUrl}
+                alt=""
+                width={18}
+                height={18}
+                style={{ width: 18, height: 18, objectFit: "contain" }}
+              />
+            )}
+            <span>{player.club}</span>
+            <span>·</span>
+            <span>{player.league}</span>
+            <span>·</span>
+            <span>{player.position}</span>
+            {player.shirtNumber != null && (
+              <>
+                <span>·</span>
+                <span>#{player.shirtNumber}</span>
+              </>
+            )}
+            {player.age != null && (
+              <>
+                <span>·</span>
+                <span>{player.age}y</span>
+              </>
+            )}
+            {(player.flag || player.nationality) && (
+              <>
+                <span>·</span>
+                <span>
+                  {player.flag ? `${player.flag} ` : ""}
+                  {player.nationality ?? ""}
+                </span>
+              </>
+            )}
           </div>
         </div>
       </div>
 
+      {/* Price card */}
       <div className="card" style={{ padding: 16 }}>
         <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
           <div>
@@ -64,287 +127,248 @@ export default async function PlayerPage({
               Share price
             </div>
             <div style={{ fontSize: 32, fontWeight: 800, letterSpacing: "-0.04em" }}>
-              {formatCoins(quote.price)}
+              {formatCoins(player.price)}
             </div>
           </div>
           <div style={{ textAlign: "right" }}>
-            <div className={quote.changePct >= 0 ? "up" : "down"} style={{ fontWeight: 800 }}>
-              {formatPct(quote.changePct)} today
+            <div
+              className={player.changePct >= 0 ? "up" : "down"}
+              style={{ fontWeight: 800 }}
+            >
+              {formatPct(player.changePct)} today
             </div>
             <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
-              {formatPct(quote.weekChangePct)} this week
+              {formatPct(player.weekChangePct)} this week
             </div>
           </div>
         </div>
-        <div style={{ marginTop: 12 }}>
-          <PriceChart
-            values={history.map((point) => point.price)}
-            labels={[history[0]?.date ?? "", history[history.length - 1]?.date ?? ""]}
+        {hasHistory ? (
+          <div style={{ marginTop: 12 }}>
+            <PriceChart
+              values={priceHistory.map((p) => p.price)}
+              labels={[
+                priceHistory[0]?.date ?? "",
+                priceHistory[priceHistory.length - 1]?.date ?? "",
+              ]}
+            />
+          </div>
+        ) : (
+          <p className="muted" style={{ margin: "10px 0 0", fontSize: 12, lineHeight: 1.45 }}>
+            Opening placeholder price while the public valuation model is being finalized.
+            Season stats, ratings, and match log below are live from API-Football.
+          </p>
+        )}
+      </div>
+
+      {/* Trade panel */}
+      <TradePanel
+        playerId={player.id}
+        playerName={player.shortName}
+        price={player.price}
+        signedIn={Boolean(user)}
+        cash={user?.cash ?? 0}
+        sharesOwned={holding?.shares ?? 0}
+        active={player.active}
+      />
+
+      {/* Injury banner (if any) */}
+      {player.injured && (
+        <div
+          className="card"
+          style={{
+            padding: 14,
+            borderColor: "rgba(255, 92, 92, 0.35)",
+            background: "rgba(255, 92, 92, 0.06)",
+          }}
+        >
+          <strong style={{ color: "#ff7b7b" }}>Injury / availability report</strong>
+          <div style={{ marginTop: 4, fontSize: 14 }}>
+            {player.injuryReason ?? "Listed as unavailable"}
+            {player.injuryDate ? ` · reported ${player.injuryDate}` : ""}
+          </div>
+          <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+            Source: API-Football
+          </div>
+        </div>
+      )}
+
+      {/* Rich Season Stats */}
+      <div className="card" style={{ padding: 16, display: "grid", gap: 12 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+          <strong>2026 Season Stats</strong>
+          <span className="muted" style={{ fontSize: 12 }}>
+            Source: API-Football
+          </span>
+        </div>
+
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(96px, 1fr))",
+            gap: 10,
+          }}
+        >
+          <StatTile label="Appearances" value={String(season.appearances)} />
+          <StatTile label="Lineups" value={String(season.lineups)} />
+          <StatTile label="Minutes" value={season.minutes.toLocaleString()} />
+          <StatTile
+            label="Season Rating"
+            value={season.rating != null ? season.rating.toFixed(2) : "—"}
           />
+          <StatTile label="Goals" value={String(season.goals)} />
+          <StatTile label="Assists" value={String(season.assists)} />
+          <StatTile label="Yellow Cards" value={String(season.yellowCards)} />
+          <StatTile label="Red Cards" value={String(season.redCards)} />
         </div>
-        <p className="muted" style={{ margin: "10px 0 0", fontSize: 12, lineHeight: 1.45 }}>
-          Chart days before today use simulated market drift unless a sourced match or
-          news item is cached for that date.
-        </p>
+
+        {last5.length > 0 && (
+          <div
+            style={{
+              paddingTop: 10,
+              borderTop: "1px solid rgba(255,255,255,0.08)",
+              display: "flex",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: 8,
+              fontSize: 13,
+            }}
+          >
+            <span>
+              <strong>Recent form ({last5.length} match{last5.length === 1 ? "" : "es"}):</strong>{" "}
+              {player.recentAvgRating != null
+                ? `${player.recentAvgRating.toFixed(2)} avg rating`
+                : "No rating yet"}
+            </span>
+            <span className="muted">
+              {last5Mins}&apos; · {last5Goals}G · {last5Assists}A
+            </span>
+          </div>
+        )}
       </div>
 
+      {/* Per-Match Log */}
       <div className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
-        <strong>Why the price moved</strong>
-        {quote.factors.map((factor) => (
-          <div key={`${factor.kind}:${factor.label}:${factor.source}`}>
-            <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
-              <div style={{ fontWeight: 600 }}>{factor.label}</div>
-              <div className={factor.impactPct >= 0 ? "up" : "down"}>
-                {formatPct(factor.impactPct)}
-              </div>
-            </div>
-            <div className="muted" style={{ fontSize: 12, marginTop: 2, lineHeight: 1.45 }}>
-              {factor.detail} · {factor.source}
-              {factor.date ? ` · ${factor.date}` : ""}
-              {factor.sourceUrl ? (
-                <>
-                  {" · "}
-                  <a href={factor.sourceUrl} target="_blank" rel="noreferrer">
-                    source
-                  </a>
-                </>
-              ) : null}
-            </div>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+          <strong>Match Log</strong>
+          <span className="muted" style={{ fontSize: 12 }}>
+            {matchLog.length > 0
+              ? `Last ${matchLog.length} cached fixture${matchLog.length === 1 ? "" : "s"} · API-Football`
+              : "API-Football"}
+          </span>
+        </div>
+
+        {matchLog.length === 0 ? (
+          <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+            No finished fixture stats cached for this player yet.
+          </p>
+        ) : (
+          <div style={{ overflowX: "auto" }}>
+            <table
+              style={{
+                width: "100%",
+                borderCollapse: "collapse",
+                fontSize: 13,
+                minWidth: 520,
+              }}
+            >
+              <thead>
+                <tr className="muted" style={{ textAlign: "left", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
+                  <th style={{ padding: "6px 6px 8px 0" }}>Date</th>
+                  <th style={{ padding: "6px 6px 8px" }}>Fixture</th>
+                  <th style={{ padding: "6px 6px 8px", textAlign: "right" }}>Min</th>
+                  <th style={{ padding: "6px 6px 8px", textAlign: "right" }}>G</th>
+                  <th style={{ padding: "6px 6px 8px", textAlign: "right" }}>A</th>
+                  <th style={{ padding: "6px 6px 8px", textAlign: "right" }}>Cards</th>
+                  <th style={{ padding: "6px 0 8px 6px", textAlign: "right" }}>Rating</th>
+                </tr>
+              </thead>
+              <tbody>
+                {matchLog.map((m) => (
+                  <tr
+                    key={m.apiFixtureId}
+                    style={{ borderBottom: "1px solid rgba(255,255,255,0.05)" }}
+                  >
+                    <td className="muted" style={{ padding: "8px 6px 8px 0", whiteSpace: "nowrap" }}>
+                      {m.matchDate}
+                    </td>
+                    <td style={{ padding: "8px 6px" }}>{m.fixtureLabel}</td>
+                    <td style={{ padding: "8px 6px", textAlign: "right", whiteSpace: "nowrap" }}>
+                      {m.played && m.minutes != null ? (
+                        `${m.minutes}'`
+                      ) : (
+                        <span className="muted">Did not play</span>
+                      )}
+                    </td>
+                    <td style={{ padding: "8px 6px", textAlign: "right" }}>
+                      {m.played ? m.goals : "—"}
+                    </td>
+                    <td style={{ padding: "8px 6px", textAlign: "right" }}>
+                      {m.played ? m.assists : "—"}
+                    </td>
+                    <td style={{ padding: "8px 6px", textAlign: "right", whiteSpace: "nowrap" }}>
+                      {m.played && (m.yellowCards > 0 || m.redCards > 0)
+                        ? `${m.yellowCards > 0 ? `🟨${m.yellowCards}` : ""}${m.redCards > 0 ? `🟥${m.redCards}` : ""}`
+                        : "—"}
+                    </td>
+                    <td
+                      style={{
+                        padding: "8px 0 8px 6px",
+                        textAlign: "right",
+                        fontWeight: m.rating != null ? 700 : 400,
+                        color:
+                          m.rating != null && m.rating >= 7.5
+                            ? "var(--lime)"
+                            : undefined,
+                      }}
+                    >
+                      {m.rating != null ? m.rating.toFixed(1) : "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-        ))}
+        )}
       </div>
 
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(2, 1fr)",
-          gap: 8,
-        }}
-      >
-        <Stat label="Estimated value" value={`€${player.marketValueM}m`} />
-        <Stat label="Potential (model)" value={`${player.potential}`} />
-        <Stat
-          label="Latest rating"
-          value={latestRating == null ? "—" : latestRating.toFixed(1)}
-        />
-        <Stat label="Born" value={player.birthDate} />
-        <Stat label="League" value={player.league} />
-        <Stat label="Role" value={player.prospect ? "Prospect" : "Established"} />
-      </div>
-
-      <p className="muted" style={{ margin: 0, lineHeight: 1.5 }}>
-        {player.blurb} Identity checked as of 30 Dec 2026. Market value and potential
-        are model estimates, not official figures.
-      </p>
-
-      <section className="card" style={{ padding: 16, display: "grid", gap: 8 }}>
-        <strong>Injury and suspension</strong>
-        {!market.football.apiFootballKeyPresent ? (
-          <p className="muted" style={{ margin: 0, lineHeight: 1.45 }}>
-            Waiting on an API-Football key. Exchange XI does not invent fitness claims.
-          </p>
-        ) : injury ? (
-          <>
-            <div>
-              {injury.type}: {injury.reason}
-            </div>
-            <div className="muted" style={{ fontSize: 12 }}>
-              {injury.source}
-              {injury.date ? ` · ${injury.date}` : ""}
-              {injury.fixture ? ` · fixture ${injury.fixture}` : ""}
-            </div>
-          </>
-        ) : !market.football.fetchedAt ? (
-          <p className="muted" style={{ margin: 0, lineHeight: 1.45 }}>
-            Live injury data is loading. Exchange XI does not invent fitness claims.
-          </p>
-        ) : (
-          <p className="muted" style={{ margin: 0, lineHeight: 1.45 }}>
-            {market.football.apiFootballStatus}. No current injury or suspension was
-            returned for this player.
-          </p>
-        )}
-      </section>
-
-      <section style={{ display: "grid", gap: 8 }}>
-        <h2 style={{ margin: 0, fontSize: 18 }}>Recent games</h2>
-        {!market.football.apiFootballKeyPresent ? (
-          <div className="card" style={{ padding: 16 }}>
-            <p className="muted" style={{ margin: 0, lineHeight: 1.45 }}>
-              Per-game ratings need an API-Football key. Until then, Exchange XI only
-              lists match facts TheSportsDB actually returned.
-            </p>
-          </div>
-        ) : !market.football.fetchedAt ? (
-          <div className="card" style={{ padding: 16 }}>
-            <p className="muted" style={{ margin: 0 }}>
-              Live match ratings are loading.
-            </p>
-          </div>
-        ) : games.length === 0 ? (
-          <div className="card" style={{ padding: 16 }}>
-            <p className="muted" style={{ margin: 0 }}>
-              API-Football returned no recent rated games for this player.
-            </p>
-          </div>
-        ) : (
-          games.map((game) => {
-            const didNotPlay =
-              game.played === false ||
-              game.minutes === 0 ||
-              (game.minutes == null && game.rating == null);
-            return (
-              <div key={game.fixtureId} className="card" style={{ padding: "12px 14px" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
-                  <strong>{game.fixture ?? `vs ${game.opponent}`}</strong>
-                  <span>
-                    {didNotPlay
-                      ? "Did not play"
-                      : game.rating == null
-                        ? "No rating"
-                        : game.rating.toFixed(1)}
-                  </span>
-                </div>
-                <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-                  {game.date} · {game.competition} · vs {game.opponent}
-                  {didNotPlay
-                    ? game.listed === false
-                      ? " · not in the API-Football match squad"
-                      : " · no minutes recorded"
-                    : ` · ${game.minutes ?? "—"} min · ${game.goals ?? 0} G · ${game.assists ?? 0} A`}{" "}
-                  · {game.source}
-                </div>
-              </div>
-            );
-          })
-        )}
-        {clubMatch ? (
-          <div className="card" style={{ padding: "12px 14px" }}>
-            <div style={{ fontWeight: 600 }}>Club match listed by TheSportsDB</div>
-            <div className="muted" style={{ fontSize: 12, marginTop: 4, lineHeight: 1.45 }}>
-              {clubMatch.date} · {clubMatch.name}
-              {clubMatch.homeScore != null && clubMatch.awayScore != null
-                ? ` · ${clubMatch.homeScore}-${clubMatch.awayScore}`
-                : ""}
-              . This is the club result, not a claim that {player.shortName} played.
-              {" "}
-              <a href={clubMatch.sourceUrl} target="_blank" rel="noreferrer">
-                TheSportsDB
-              </a>
-            </div>
-          </div>
-        ) : null}
-        {events.length > 0
-          ? events.slice(0, 4).map((event) => (
-              <div
-                key={`${event.eventId}:${event.kind}:${event.detail}`}
-                className="card"
-                style={{ padding: "12px 14px" }}
-              >
-                <div style={{ fontWeight: 600 }}>{event.detail}</div>
-                <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-                  {event.date} · {event.source} ·{" "}
-                  <a href={event.sourceUrl} target="_blank" rel="noreferrer">
-                    timeline
-                  </a>
-                </div>
-              </div>
-            ))
-          : null}
-      </section>
-
-      <section style={{ display: "grid", gap: 8 }}>
-        <h2 style={{ margin: 0, fontSize: 18 }}>Published news</h2>
-        {quote.news.length === 0 ? (
-          <div className="card" style={{ padding: 16 }}>
-            <p className="muted" style={{ margin: 0, lineHeight: 1.45 }}>
-              No matching headlines from BBC Sport, The Guardian, or ESPN in the
-              current feeds.
-            </p>
-          </div>
-        ) : (
-          quote.news.slice(0, 6).map((item) => (
+      {/* Sourced news (if any) */}
+      {newsItems.length > 0 && (
+        <div className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
+          <strong>Sourced News</strong>
+          {newsItems.slice(0, 6).map((item) => (
             <a
               key={item.id}
               href={item.url}
               target="_blank"
               rel="noreferrer"
-              className="card"
-              style={{ padding: "12px 14px", display: "grid", gap: 4 }}
+              style={{ display: "grid", gap: 2 }}
             >
-              <strong>{item.headline}</strong>
+              <span style={{ fontWeight: 600 }}>{item.headline}</span>
               <span className="muted" style={{ fontSize: 12 }}>
                 {item.source} · {item.publishedAt.slice(0, 10)}
-                {item.impactPct !== 0
-                  ? ` · price ${formatPct(item.impactPct)} from headline wording`
-                  : " · no price adjustment"}
               </span>
             </a>
-          ))
-        )}
-      </section>
-
-      <TradePanel
-        playerId={player.id}
-        price={quote.price}
-        cash={user?.cash ?? 0}
-        owned={holding?.shares ?? 0}
-        signedIn={Boolean(user)}
-      />
-
-      <section style={{ display: "grid", gap: 8 }}>
-        <h2 style={{ margin: 0, fontSize: 18 }}>Recent tape</h2>
-        {recent.map((point) => {
-          const lead =
-            point.factors.find((factor) => factor.kind !== "simulated") ??
-            point.factors[0];
-          return (
-            <div
-              key={point.date}
-              className="card"
-              style={{
-                padding: "12px 14px",
-                display: "flex",
-                justifyContent: "space-between",
-                gap: 12,
-              }}
-            >
-              <div>
-                <div style={{ fontWeight: 600 }}>{lead.label}</div>
-                <div className="muted" style={{ fontSize: 12 }}>
-                  {point.date} · {lead.source}
-                </div>
-              </div>
-              <div style={{ textAlign: "right" }}>
-                <div>{formatCoins(point.price)}</div>
-                <div className={point.changePct >= 0 ? "up" : "down"} style={{ fontSize: 12 }}>
-                  {formatPct(point.changePct)}
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </section>
-
-      <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, margin: 0 }}>
-        Data: TheSportsDB last updated {formatUpdated(market.sources.sportsDbUpdatedAt)}.
-        News from {market.sources.newsSources.join(", ")} last updated{" "}
-        {formatUpdated(market.sources.newsUpdatedAt)}.         {market.sources.apiFootballStatus}
-        {market.football.notes.some((note) => note.includes("429"))
-          ? " Some match lookups were temporarily unavailable, so those facts were left blank."
-          : ""}
-      </p>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function StatTile({ label, value }: { label: string; value: string }) {
   return (
-    <div className="card" style={{ padding: 12 }}>
-      <div className="muted" style={{ fontSize: 12 }}>
+    <div
+      style={{
+        padding: "10px 12px",
+        borderRadius: 10,
+        background: "rgba(255,255,255,0.03)",
+        border: "1px solid rgba(255,255,255,0.06)",
+      }}
+    >
+      <div className="muted" style={{ fontSize: 11 }}>
         {label}
       </div>
-      <div style={{ fontWeight: 700, marginTop: 4 }}>{value}</div>
+      <div style={{ fontSize: 20, fontWeight: 800, marginTop: 2 }}>{value}</div>
     </div>
   );
 }

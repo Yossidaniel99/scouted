@@ -2,163 +2,184 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { formatCoins } from "@/lib/format";
 
 export function TradePanel({
   playerId,
+  playerName,
   price,
-  cash,
-  owned,
   signedIn,
+  cash,
+  sharesOwned,
+  active = true,
 }: {
   playerId: string;
+  playerName: string;
   price: number;
-  cash: number;
-  owned: number;
   signedIn: boolean;
+  cash: number;
+  sharesOwned: number;
+  active?: boolean;
 }) {
   const router = useRouter();
-  const [side, setSide] = useState<"buy" | "sell">("buy");
-  const [shares, setShares] = useState(1);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [pending, setPending] = useState(false);
-  const total = useMemo(() => Math.round(price * shares * 100) / 100, [price, shares]);
-  const maxBuy = Math.max(0, Math.floor(cash / price));
-
-  async function submit() {
-    setPending(true);
-    setError("");
-    setNotice("");
-    try {
-      const response = await fetch("/api/trade", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ playerId, side, shares }),
-      });
-      const data = (await response.json()) as {
-        error?: string;
-        sharesOwned?: number;
-        total?: number;
-      };
-      if (!response.ok) {
-        setError(data.error ?? "Trade failed");
-        return;
-      }
-      setNotice(
-        side === "buy"
-          ? `Bought ${shares} ${shares === 1 ? "share" : "shares"} for ${formatCoins(data.total ?? total)} coins.`
-          : `Sold ${shares} ${shares === 1 ? "share" : "shares"} for ${formatCoins(data.total ?? total)} coins.`,
-      );
-      setSide("buy");
-      router.refresh();
-    } catch {
-      setError("Network error. Try again.");
-    } finally {
-      setPending(false);
-    }
-  }
+  const [side, setSide] = useState<"buy" | "sell">(active ? "buy" : "sell");
+  const [shares, setShares] = useState("1");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   if (!signedIn) {
     return (
-      <div className="card" style={{ padding: 16 }}>
-        <p style={{ marginTop: 0 }}>Join with a nickname to buy or sell.</p>
-        <Link className="lime-btn" href="/#play" style={{ width: "100%" }}>
-          Play with 10,000 coins
+      <div className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
+        <strong>Trade {playerName}</strong>
+        <p className="muted" style={{ margin: 0, fontSize: 14 }}>
+          Pick a nickname to get 10,000 free play coins and trade against the house
+          at the current price.
+        </p>
+        <Link href="/#play" className="lime-btn">
+          Start with 10,000 coins
         </Link>
       </div>
     );
   }
 
+  const parsedShares = Number.parseInt(shares, 10);
+  const validShares = Number.isInteger(parsedShares) && parsedShares > 0;
+  const total = validShares ? parsedShares * price : 0;
+
+  async function submit() {
+    if (!validShares || busy) return;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    const idempotencyKey =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    try {
+      const response = await fetch("/api/trade", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "idempotency-key": idempotencyKey,
+        },
+        body: JSON.stringify({
+          playerId,
+          side,
+          shares: parsedShares,
+          idempotencyKey,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setError(data.error ?? "Trade failed");
+        return;
+      }
+      setMessage(
+        `${side === "buy" ? "Bought" : "Sold"} ${parsedShares} share${parsedShares === 1 ? "" : "s"} for ${formatCoins(data.total)} coins`,
+      );
+      router.refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="card" style={{ padding: 16, display: "grid", gap: 12 }}>
+      {!active && (
+        <div
+          style={{
+            padding: "8px 10px",
+            borderRadius: 10,
+            background: "rgba(255, 196, 61, 0.1)",
+            border: "1px solid rgba(255, 196, 61, 0.3)",
+            fontSize: 13,
+          }}
+        >
+          This player is currently outside the top 5 European leagues. Buying is
+          paused; existing holders can still sell at the current price.
+        </div>
+      )}
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
         <button
           type="button"
-          className="ghost-btn"
+          className="chip"
+          data-active={side === "buy"}
+          disabled={!active}
           onClick={() => setSide("buy")}
-          style={{
-            background: side === "buy" ? "var(--lime)" : "transparent",
-            color: side === "buy" ? "var(--lime-ink)" : "var(--text)",
-            fontWeight: 700,
-          }}
+          style={{ justifyContent: "center", opacity: active ? 1 : 0.45 }}
         >
           Buy
         </button>
         <button
           type="button"
-          className="ghost-btn"
+          className="chip"
+          data-active={side === "sell"}
           onClick={() => setSide("sell")}
-          style={{
-            background: side === "sell" ? "#ff6b7a" : "transparent",
-            color: side === "sell" ? "#2a0b10" : "var(--text)",
-            fontWeight: 700,
-          }}
+          style={{ justifyContent: "center" }}
         >
-          Sell
+          Sell ({sharesOwned})
         </button>
       </div>
-      <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-        <span className="muted">Shares</span>
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          <button
-            type="button"
-            className="ghost-btn"
-            onClick={() => setShares((value) => Math.max(1, value - 1))}
-          >
-            −
-          </button>
+
+      <div style={{ display: "grid", gap: 6 }}>
+        <label htmlFor="shares" className="muted" style={{ fontSize: 13 }}>
+          Shares
+        </label>
+        <div style={{ display: "flex", gap: 8 }}>
           <input
-            className="field"
-            style={{ width: 88, textAlign: "center" }}
-            inputMode="numeric"
+            id="shares"
+            className="input"
+            type="number"
+            min={1}
+            max={10000}
+            step={1}
             value={shares}
-            onChange={(event) => {
-              const next = Number(event.target.value);
-              if (Number.isInteger(next) && next >= 1) setShares(Math.min(next, 5000));
-            }}
+            onChange={(event) => setShares(event.target.value)}
           />
-          <button
-            type="button"
-            className="ghost-btn"
-            onClick={() => setShares((value) => Math.min(5000, value + 1))}
-          >
-            +
-          </button>
+          {[1, 5, 10].map((preset) => (
+            <button
+              key={preset}
+              type="button"
+              className="chip"
+              onClick={() => setShares(String(preset))}
+            >
+              {preset}
+            </button>
+          ))}
         </div>
       </div>
-      <div style={{ display: "flex", justifyContent: "space-between" }}>
-        <span className="muted">Total</span>
-        <strong>{formatCoins(total)} coins</strong>
+
+      <div
+        className="muted"
+        style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}
+      >
+        <span>Cash {formatCoins(cash)} coins</span>
+        <span>Total {formatCoins(total)} coins</span>
       </div>
-      <div className="muted" style={{ fontSize: 13 }}>
-        Cash {formatCoins(cash)} · Owned {owned}
-        {side === "buy" ? ` · Max ${maxBuy}` : ""}
-      </div>
+
       <button
         type="button"
         className="lime-btn"
-        disabled={pending || (side === "buy" ? shares > maxBuy : shares > owned)}
+        disabled={busy || !validShares || (side === "buy" && !active)}
         onClick={submit}
-        style={
-          side === "sell"
-            ? { background: "#ff6b7a", color: "#2a0b10" }
-            : undefined
-        }
       >
-        {pending ? "Working…" : side === "buy" ? "Buy shares" : "Sell shares"}
+        {busy
+          ? "Executing..."
+          : `${side === "buy" ? "Buy" : "Sell"} ${validShares ? parsedShares : 0} share${parsedShares === 1 ? "" : "s"}`}
       </button>
-      {error ? (
-        <p className="down" style={{ margin: 0, fontSize: 13 }}>
+
+      {message && (
+        <p className="up" style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>
+          {message}
+        </p>
+      )}
+      {error && (
+        <p className="down" style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>
           {error}
         </p>
-      ) : null}
-      {notice ? (
-        <p className="up" style={{ margin: 0, fontSize: 13 }}>
-          {notice}
-        </p>
-      ) : null}
+      )}
     </div>
   );
 }

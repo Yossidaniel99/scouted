@@ -1,6 +1,16 @@
 import { asNumber, withTransaction } from "./db";
-import { getMarket, round2 } from "./market";
-import { PLAYER_BY_ID } from "./players";
+import { round2 } from "./format";
+import { seedLegacyPlayersIfNeeded } from "./universe-sync";
+
+export type TradeSide = "buy" | "sell";
+
+export type TradeResult = {
+  cash: number;
+  sharesOwned: number;
+  price: number;
+  total: number;
+  idempotentReplay?: boolean;
+};
 
 export class TradeError extends Error {
   status: number;
@@ -10,29 +20,95 @@ export class TradeError extends Error {
   }
 }
 
+/**
+ * Executes a play-money trade against the house at the player's current model
+ * price stored in Postgres (no peer-to-peer orderbook).
+ *
+ * Integrity guarantees:
+ * - User row is locked FOR UPDATE; player row is locked FOR SHARE so the
+ *   price and active flag are read consistently inside the transaction.
+ * - Optional idempotencyKey prevents duplicate execution on retries / double-clicks.
+ * - Inactive players (left top-5 leagues) are sell-only so existing holders can exit.
+ */
 export async function executeTrade(input: {
   userId: number;
   playerId: string;
-  side: "buy" | "sell";
+  side: TradeSide;
   shares: number;
-}): Promise<{ cash: number; sharesOwned: number; price: number; total: number }> {
-  const player = PLAYER_BY_ID.get(input.playerId);
-  if (!player) throw new TradeError("Unknown player");
-  if (!Number.isInteger(input.shares) || input.shares < 1 || input.shares > 5000) {
-    throw new TradeError("Shares must be a whole number from 1 to 5,000");
+  idempotencyKey?: string;
+}): Promise<TradeResult> {
+  if (!Number.isInteger(input.shares) || input.shares < 1 || input.shares > 10000) {
+    throw new TradeError("Shares must be a whole number between 1 and 10,000");
   }
 
-  const quote = (await getMarket()).byId[player.id];
-  const price = quote.price;
-  const total = round2(price * input.shares);
+  const idemKey =
+    input.idempotencyKey && input.idempotencyKey.trim().length > 0
+      ? input.idempotencyKey.trim().slice(0, 128)
+      : null;
+
+  await seedLegacyPlayersIfNeeded();
 
   return withTransaction(async (tx) => {
-    const users = await tx.query<{ cash: string | number }>(
-      "select cash from users where id = $1 and is_house = false for update",
+    // 1) Lock user row first (consistent lock ordering)
+    const users = await tx.query<{ id: number; cash: string | number }>(
+      "select id, cash from users where id = $1 and is_house = false for update",
       [input.userId],
     );
     const user = users.rows[0];
-    if (!user) throw new TradeError("Sign in with a nickname first", 401);
+    if (!user) throw new TradeError("Sign in to trade", 401);
+
+    // 2) Idempotency check inside the user lock
+    if (idemKey) {
+      const existing = await tx.query<{
+        player_id: string;
+        price: string | number;
+        total: string | number;
+      }>(
+        `select player_id, price, total
+         from trades
+         where user_id = $1 and idempotency_key = $2
+         limit 1`,
+        [input.userId, idemKey],
+      );
+      if (existing.rows[0]) {
+        const holdingNow = await tx.query<{ shares: number | string }>(
+          "select shares from holdings where user_id = $1 and player_id = $2",
+          [input.userId, existing.rows[0].player_id],
+        );
+        return {
+          cash: asNumber(user.cash),
+          sharesOwned: holdingNow.rows[0] ? asNumber(holdingNow.rows[0].shares) : 0,
+          price: asNumber(existing.rows[0].price),
+          total: asNumber(existing.rows[0].total),
+          idempotentReplay: true,
+        };
+      }
+    }
+
+    // 3) Read current price and active flag INSIDE the transaction lock
+    const players = await tx.query<{
+      id: string;
+      current_price: string | number;
+      active: boolean;
+    }>(
+      "select id, current_price, active from players where id = $1 for share",
+      [input.playerId],
+    );
+    const player = players.rows[0];
+    if (!player) throw new TradeError("Unknown player", 404);
+
+    if (input.side === "buy" && !player.active) {
+      throw new TradeError(
+        "This player is no longer active in the top 5 leagues. Existing holders can still sell.",
+        400,
+      );
+    }
+
+    const price = asNumber(player.current_price);
+    if (!Number.isFinite(price) || price <= 0) {
+      throw new TradeError("Player price unavailable", 400);
+    }
+    const total = round2(price * input.shares);
 
     const holdings = await tx.query<{
       shares: number | string;
@@ -69,7 +145,9 @@ export async function executeTrade(input: {
         );
       }
     } else {
-      if (currentShares < input.shares) throw new TradeError("You do not own that many shares");
+      if (currentShares < input.shares) {
+        throw new TradeError("You do not own that many shares");
+      }
       cash = round2(cash + total);
       nextShares = currentShares - input.shares;
       if (nextShares === 0) {
@@ -87,9 +165,13 @@ export async function executeTrade(input: {
 
     await tx.query("update users set cash = $2 where id = $1", [input.userId, cash]);
     await tx.query(
-      `insert into trades (user_id, player_id, side, shares, price, total)
-       values ($1, $2, $3, $4, $5, $6)`,
-      [input.userId, player.id, input.side, input.shares, price, total],
+      `insert into trades (user_id, player_id, side, shares, price, total, idempotency_key)
+       values ($1, $2, $3, $4, $5, $6, $7)`,
+      [input.userId, player.id, input.side, input.shares, price, total, idemKey],
+    );
+    await tx.query(
+      "update players set traded_volume_7d = traded_volume_7d + $2 where id = $1",
+      [player.id, total],
     );
 
     return { cash, sharesOwned: nextShares, price, total };
