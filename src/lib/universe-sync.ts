@@ -24,7 +24,8 @@ import {
 } from "./club-meta";
 import { asNumber, sql, withTransaction } from "./db";
 import { getNewsFeed } from "./news";
-import { evaluatePlayerDaily, MODEL_META, type PriceReset, type RecentFormInput, type SourcedNewsInput } from "./valuation";
+import { buildSeasonBaseline, evaluatePlayerDaily, MODEL_META, type PriceReset, type RecentFormInput, type SeasonStatSlice, type SourcedNewsInput } from "./valuation";
+import { loadPriorSeasonStatsIfNeeded } from "./prior-seasons";
 import { envUrl, fetchWithTimeout } from "./external-fetch";
 import { apiFootballKey } from "./football";
 import { PLAYERS, type Player as LegacyPlayer } from "./players";
@@ -1262,6 +1263,11 @@ async function publishDailyValuationsNow(
 ): Promise<{ valued: number }> {
   await seedLegacyPlayersIfNeeded();
   try {
+    await loadPriorSeasonStatsIfNeeded();
+  } catch (error) {
+    console.warn("[universe] prior season stats load failed:", error instanceof Error ? error.message : String(error));
+  }
+  try {
     await syncOutsideLegacyPlayers();
   } catch (error) {
     console.warn("[universe] outside legacy sync failed:", error instanceof Error ? error.message : String(error));
@@ -1436,6 +1442,31 @@ async function publishDailyValuationsNow(
     origin: "daily" | "reset";
   };
 
+  const priorSeasonRows = await sql<{
+    api_player_id: number;
+    season: number;
+    minutes: number;
+    rating: string | number | null;
+    goals: number;
+    assists: number;
+    team_played: number | null;
+  }>(
+    'select api_player_id, season, minutes, rating, goals, assists, team_played from player_season_stats where season in (2024, 2025)',
+  ).catch(() => []);
+  const priorSeasons = new Map<number, Map<number, SeasonStatSlice>>();
+  for (const row of priorSeasonRows) {
+    const bySeason = priorSeasons.get(row.api_player_id) ?? new Map<number, SeasonStatSlice>();
+    bySeason.set(row.season, {
+      season: row.season,
+      minutes: row.minutes,
+      rating: row.rating == null ? null : asNumber(row.rating),
+      goals: row.goals,
+      assists: row.assists,
+      teamPlayed: row.team_played,
+    });
+    priorSeasons.set(row.api_player_id, bySeason);
+  }
+
   const computed: ComputedRow[] = [];
   for (const p of playerRows) {
     // Do not consume the one-time reset before real data for an outside-league
@@ -1502,6 +1533,20 @@ async function publishDailyValuationsNow(
         recentAvgRating: recentForm.avgRating,
         recentGamesCount: recentForm.gamesPlayed,
         recentMinutes: recentForm.totalMinutes,
+        baseline: p.api_player_id == null
+          ? null
+          : buildSeasonBaseline([
+              {
+                season: 2026,
+                minutes: p.season_minutes,
+                rating: p.season_rating == null ? null : asNumber(p.season_rating),
+                goals: p.season_goals,
+                assists: p.season_assists,
+                teamPlayed: team?.played ?? null,
+              },
+              priorSeasons.get(p.api_player_id)?.get(2025) ?? null,
+              priorSeasons.get(p.api_player_id)?.get(2024) ?? null,
+            ]),
       },
       recentForm,
       newsItems: newsByPid.get(p.id) ?? [],

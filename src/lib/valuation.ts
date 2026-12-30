@@ -23,37 +23,40 @@ function round2(value: number): number {
  * No demand factor. Contract length and national-team caps are unavailable in API-Football.
  */
 export const MODEL_META = {
-  version: "v1.1",
+  version: "v1.2",
   calibrationDate: "2026-12-30",
-  calibrationSample: 702,
+  calibrationSample: 800,
   calibrationUniverse: 2847,
-  coveragePct: 24.7,
+  coveragePct: 28.1,
   cvFolds: 5,
-  cvR2Log: 0.202,
-  cvRmseLog: 1.132,
-  cvMdapePct: 60.1,
-  publishedR2Log: 0.22,
-  publishedRmseLog: 1.119,
-  publishedMdapePct: 59.4,
-  duanSmearing: 1.6,
+  cvR2Log: 0.495,
+  cvRmseLog: 0.902,
+  cvMdapePct: 52.6,
+  publishedR2Log: 0.513,
+  publishedRmseLog: 0.886,
+  publishedMdapePct: 51.5,
+  duanSmearing: 1.423,
   dailyMoveCapPct: 6.0,
 } as const;
 
 export const MODEL_COEF = {
-  intercept: 0.8151,
-  ageDev: -0.038,
-  ageDev2: -0.1952,
-  ageOver29: -0.3197,
-  pos_GK: -0.3819,
-  pos_DF: -0.0583,
-  pos_FW: 0.1486,
-  leagueStrengthDev: 3.2571,
-  clubStrength: 1.5206,
-  logWeightedMin: 0.2158,
+  intercept: -0.75,
+  ageDev: -0.8278,
+  ageDev2: 0.1393,
+  ageOver29: -0.714,
+  pos_GK: 0.4259,
+  pos_DF: -0.0588,
+  pos_FW: 0.0361,
+  leagueStrengthDev: 4.1024,
+  clubStrength: 1.6578,
+  logWeightedMin: 0.978,
   ratingDev: 0.25,
-  posProd: 0.5108,
+  posProd: 1.6292,
   progression: 0.15,
 } as const;
+
+/** Weights for the multi-season baseline: current season, previous, two seasons ago. */
+export const SEASON_BASELINE_WEIGHTS = [0.5, 0.3, 0.2] as const;
 
 const CEILING_BY_POS: Record<PositionGroup, number> = {
   GK: 95,
@@ -93,6 +96,26 @@ export type ModelValueInput = {
   recentAvgRating: number | null;
   recentGamesCount: number;
   recentMinutes: number;
+  /** Multi-season baseline. When present, replaces current-season minutes, rating and production in V. */
+  baseline?: SeasonBaseline | null;
+};
+
+export type SeasonStatSlice = {
+  season: number;
+  minutes: number;
+  rating: number | null;
+  goals: number;
+  assists: number;
+  teamPlayed: number | null;
+};
+
+export type SeasonBaseline = {
+  minutesShare: number;
+  evidenceMinutes: number;
+  rating: number | null;
+  goalsPer90: number;
+  assistsPer90: number;
+  seasonsUsed: number[];
 };
 
 export type ModelValueBreakdown = {
@@ -184,6 +207,53 @@ export function leagueStrengthFor(leagueId: number | null): number {
   return LEAGUE_STRENGTH[leagueId] ?? 0.85;
 }
 
+
+/**
+ * Weighted multi-season performance baseline.
+ * slices[0] is the current season, then the previous completed season, then the one before.
+ * Missing seasons are dropped and the remaining weights are renormalized.
+ * Minutes share uses each season's own team matches, so a partial current season stays comparable.
+ */
+export function buildSeasonBaseline(slices: Array<SeasonStatSlice | null | undefined>): SeasonBaseline | null {
+  const used: Array<{ slice: SeasonStatSlice; weight: number }> = [];
+  slices.forEach((slice, i) => {
+    if (!slice || slice.minutes <= 0) return;
+    const weight = SEASON_BASELINE_WEIGHTS[i] ?? 0;
+    if (weight <= 0) return;
+    used.push({ slice, weight });
+  });
+  if (used.length === 0) return null;
+  const weightSum = used.reduce((sum, row) => sum + row.weight, 0);
+  let share = 0;
+  let evidence = 0;
+  let ratingNum = 0;
+  let ratingDen = 0;
+  let goals = 0;
+  let assists = 0;
+  let minutes = 0;
+  for (const { slice, weight } of used) {
+    const w = weight / weightSum;
+    const played = slice.teamPlayed && slice.teamPlayed > 0 ? slice.teamPlayed : 34;
+    share += w * clamp(slice.minutes / (played * 90), 0, 1);
+    evidence += w * slice.minutes;
+    minutes += slice.minutes;
+    goals += slice.goals;
+    assists += slice.assists;
+    if (slice.rating != null) {
+      ratingNum += slice.rating * slice.minutes;
+      ratingDen += slice.minutes;
+    }
+  }
+  return {
+    minutesShare: share,
+    evidenceMinutes: evidence,
+    rating: ratingDen > 0 ? ratingNum / ratingDen : null,
+    goalsPer90: minutes > 0 ? (goals * 90) / minutes : 0,
+    assistsPer90: minutes > 0 ? (assists * 90) / minutes : 0,
+    seasonsUsed: used.map((row) => row.slice.season),
+  };
+}
+
 /**
  * Computes the calibrated log-linear Exchange XI Value (V) in coins (1 coin ≈ €1M).
  */
@@ -203,27 +273,35 @@ export function computeExchangeXIValue(input: ModelValueInput): ModelValueBreakd
   const clubStr = 0.5 * rankNorm + 0.5 * ppgNorm;
 
   const possibleMins = teamPlayed * 90;
-  const minutesShare = clamp(input.seasonMinutes / possibleMins, 0, 1);
+  const baseline = input.baseline ?? null;
+  const evidenceMinutes = baseline ? baseline.evidenceMinutes : input.seasonMinutes;
+  const minutesShare = baseline
+    ? clamp(baseline.minutesShare, 0, 1)
+    : clamp(input.seasonMinutes / possibleMins, 0, 1);
   const logWeightedMin = Math.log(1 + minutesShare * lgStrength * 10);
 
   // Empirical-Bayes shrinkage on rating (prior 6.75, k = 360 min)
-  const rawRating = input.seasonRating ?? input.recentAvgRating;
+  const rawRating = baseline?.rating ?? input.seasonRating ?? input.recentAvgRating;
   const shrunkRating =
-    rawRating != null && input.seasonMinutes > 0
-      ? (input.seasonMinutes * rawRating + 360 * 6.75) / (input.seasonMinutes + 360)
+    rawRating != null && evidenceMinutes > 0
+      ? (evidenceMinutes * rawRating + 360 * 6.75) / (evidenceMinutes + 360)
       : 6.75;
   const ratingDev = shrunkRating - 6.8;
 
   // Position-aware shrunk production (prior k = 450 min)
-  const w = input.seasonMinutes / (input.seasonMinutes + 450);
-  const g90 =
-    input.seasonMinutes > 0
-      ? w * Math.min((input.seasonGoals * 90) / input.seasonMinutes, 1.5)
+  const w = evidenceMinutes / (evidenceMinutes + 450);
+  const rawG90 = baseline
+    ? baseline.goalsPer90
+    : input.seasonMinutes > 0
+      ? (input.seasonGoals * 90) / input.seasonMinutes
       : 0;
-  const a90 =
-    input.seasonMinutes > 0
-      ? w * Math.min((input.seasonAssists * 90) / input.seasonMinutes, 1.0)
+  const rawA90 = baseline
+    ? baseline.assistsPer90
+    : input.seasonMinutes > 0
+      ? (input.seasonAssists * 90) / input.seasonMinutes
       : 0;
+  const g90 = evidenceMinutes > 0 ? w * Math.min(rawG90, 1.5) : 0;
+  const a90 = evidenceMinutes > 0 ? w * Math.min(rawA90, 1.0) : 0;
   let posProd = 0;
   if (input.positionGroup === "FW") posProd = 1.0 * g90 + 0.65 * a90;
   else if (input.positionGroup === "MF") posProd = 1.25 * g90 + 0.9 * a90;
@@ -263,7 +341,12 @@ export function computeExchangeXIValue(input: ModelValueInput): ModelValueBreakd
   // Blend the post-peak transfer estimate with a current-performance estimate
   // evaluated at the fitted peak. Demonstrated, minutes-shrunk output determines
   // the weight; at least 25% of the fitted age decline is always retained.
-  const peakAge = 24 - (5 * MODEL_COEF.ageDev) / (2 * MODEL_COEF.ageDev2);
+  // The point-in-time fit has a positive ageDev2, so the quadratic has no peak.
+  // Applying the v1.1 post-peak blend would pull older players toward teenage values.
+  const peakAge =
+    MODEL_COEF.ageDev2 < 0
+      ? 24 - (5 * MODEL_COEF.ageDev) / (2 * MODEL_COEF.ageDev2)
+      : Number.POSITIVE_INFINITY;
   let currentPerformanceWeight = 0;
   let ageAdjustmentLog = 0;
   if (input.age != null && age > peakAge) {
