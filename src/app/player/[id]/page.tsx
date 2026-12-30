@@ -26,7 +26,7 @@ export default async function PlayerPage({
   const detail = await getPlayerDetailById(id);
   if (!detail) notFound();
 
-  const { player, matchLog, priceHistory } = detail;
+  const { player, matchLog, priceHistory, priorSeasons } = detail;
   const [user, newsFeed] = await Promise.all([getSessionUser(), getNewsFeed()]);
   const holding = user ? await getHolding(user.id, player.id) : null;
   const newsItems = newsForPlayer(newsFeed, player.id);
@@ -307,6 +307,43 @@ export default async function PlayerPage({
           </div>
         )}
       </div>
+
+      {priorSeasons.length > 0 && (
+        <div className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+            <strong>Previous Seasons</strong>
+            <span className="muted" style={{ fontSize: 12 }}>
+              Domestic league · API-Football
+            </span>
+          </div>
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 420 }}>
+              <thead>
+                <tr className="muted" style={{ textAlign: "left", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
+                  <th style={{ padding: "6px 6px 8px 0" }}>Season</th>
+                  <th style={{ padding: "6px 6px 8px", textAlign: "right" }}>Apps</th>
+                  <th style={{ padding: "6px 6px 8px", textAlign: "right" }}>Min</th>
+                  <th style={{ padding: "6px 6px 8px", textAlign: "right" }}>Rating</th>
+                  <th style={{ padding: "6px 6px 8px", textAlign: "right" }}>G</th>
+                  <th style={{ padding: "6px 6px 8px 0", textAlign: "right" }}>A</th>
+                </tr>
+              </thead>
+              <tbody>
+                {priorSeasons.map((row) => (
+                  <tr key={row.season} style={{ borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
+                    <td style={{ padding: "7px 6px 7px 0" }}>{row.season}/{String(row.season + 1).slice(2)}</td>
+                    <td style={{ padding: "7px 6px", textAlign: "right" }}>{row.appearances}</td>
+                    <td style={{ padding: "7px 6px", textAlign: "right" }}>{row.minutes.toLocaleString()}</td>
+                    <td style={{ padding: "7px 6px", textAlign: "right" }}>{row.rating != null ? row.rating.toFixed(2) : "—"}</td>
+                    <td style={{ padding: "7px 6px", textAlign: "right" }}>{row.goals}</td>
+                    <td style={{ padding: "7px 6px 7px 0", textAlign: "right" }}>{row.assists}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Per-Match Log */}
       <div className="card" style={{ padding: 16, display: "grid", gap: 10 }}>

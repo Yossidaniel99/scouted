@@ -1,3 +1,4 @@
+import { loadPriorSeasonStatsIfNeeded } from "@/lib/prior-seasons";
 import { isMediaEnabled } from "./media-flag";
 import { TOP_5_LEAGUES, type PositionGroup } from "./club-meta";
 import { asNumber, sql } from "./db";
@@ -129,6 +130,16 @@ export type PlayerDetail = {
     };
   };
   matchLog: PlayerMatchLogRow[];
+  priorSeasons: Array<{
+    season: number;
+    leagueId: number | null;
+    appearances: number;
+    minutes: number;
+    rating: number | null;
+    goals: number;
+    assists: number;
+    source: string;
+  }>;
   priceHistory: Array<{
     date: string;
     price: number;
@@ -329,6 +340,11 @@ export async function getMergedPlayerRedirect(id: string): Promise<string | null
 
 export async function getPlayerDetailById(id: string): Promise<PlayerDetail | null> {
   await seedLegacyPlayersIfNeeded();
+  try {
+    await loadPriorSeasonStatsIfNeeded();
+  } catch (error) {
+    console.warn("[player] prior season stats load failed:", error instanceof Error ? error.message : String(error));
+  }
   const rows = await sql<DbPlayerRow>("select * from players where id = $1 limit 1", [id]);
   const row = rows[0];
   if (!row) return null;
@@ -374,6 +390,23 @@ export async function getPlayerDetailById(id: string): Promise<PlayerDetail | nu
     ),
   ]);
 
+  const priorSeasonRows =
+    row.api_player_id != null
+      ? await sql<{
+          season: number;
+          league_id: number | null;
+          appearances: number;
+          minutes: number;
+          rating: string | number | null;
+          goals: number;
+          assists: number;
+          source: string;
+        }>(
+          "select season, league_id, appearances, minutes, rating, goals, assists, source from player_season_stats where api_player_id = $1 order by season desc",
+          [row.api_player_id],
+        ).catch(() => [])
+      : [];
+
   const card = toCardItem(row);
   const birthDate =
     row.birth_date instanceof Date
@@ -414,6 +447,16 @@ export async function getPlayerDetailById(id: string): Promise<PlayerDetail | nu
         redCards: row.season_red_cards,
       },
     },
+    priorSeasons: priorSeasonRows.map((seasonRow) => ({
+      season: seasonRow.season,
+      leagueId: seasonRow.league_id,
+      appearances: seasonRow.appearances,
+      minutes: seasonRow.minutes,
+      rating: seasonRow.rating == null ? null : asNumber(seasonRow.rating),
+      goals: seasonRow.goals,
+      assists: seasonRow.assists,
+      source: seasonRow.source,
+    })),
     matchLog: matchRows.map((m) => ({
       apiFixtureId: m.api_fixture_id,
       matchDate:

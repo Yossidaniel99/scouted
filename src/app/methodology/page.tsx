@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { CURRENT_PERFORMANCE, MODEL_COEF, MODEL_META } from "@/lib/valuation";
+import { MODEL_COEF, MODEL_META } from "@/lib/valuation";
 
 export const dynamic = "force-dynamic";
 
@@ -65,7 +65,8 @@ export default function MethodologyPage() {
 
 V = clamp(exp(ln(V_raw)) * ${MODEL_META.duanSmearing} * teenDamp, leagueFloor, posCeiling)`}</pre>
         <ul className="muted" style={{ margin: 0, paddingLeft: 18, lineHeight: 1.6, fontSize: 14 }}>
-          <li><strong>Age curve and current performance:</strong> transfer fees include future resale value, so the fitted age curve falls steeply after its peak (about 23.5). For older players, the model blends that estimate in log space with the same model evaluated at peak age. The current-performance weight ranges from {CURRENT_PERFORMANCE.minWeight * 100}% to {CURRENT_PERFORMANCE.maxWeight * 100}% according to demonstrated output: the larger of (shrunk rating − 6.75) / 0.50 and position-adjusted production / 0.70, bounded between 0 and 1. Both inputs are shrunk for low minutes. Players at or below peak age are unchanged.</li>
+          <li><strong>Multi-season baseline:</strong> minutes share, rating, and goals/assists per 90 used in V are a weighted blend of the current 2026 season (50%), 2025 (30%) and 2024 (20%). Missing seasons are dropped and the remaining weights are renormalized. Each season&apos;s minutes share uses that season&apos;s own team matches, so an injury or rotation in the current season does not erase earlier output. Daily movement still comes from current-season form (last 5 matches) and sourced news.</li>
+          <li><strong>Age curve:</strong> version 1.2 is fitted on stats from the season before each transfer, and the fitted age curve declines from age 17 rather than peaking near 23.5. The v1.1 post-peak blend is therefore not applied: with a positive age-squared coefficient it would pull older players toward teenage values.</li>
           <li><strong>League strength:</strong> Premier League 1.15, La Liga 1.08, Serie A 1.02, Bundesliga 1.02, Ligue 1 0.92; other leagues 0.85.</li>
           <li><strong>Club strength:</strong> 50% normalized league rank + 50% points-per-game from live 2026 standings.</li>
           <li><strong>Shrinkage for low minutes:</strong> ratings shrink toward 6.75 (prior weight 360 min) and goals/assists per 90 shrink toward 0 (prior weight 450 min) so short cameos cannot produce extreme values.</li>
@@ -79,9 +80,11 @@ V = clamp(exp(ln(V_raw)) * ${MODEL_META.duanSmearing} * teenDamp, leagueFloor, p
         <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
           Coefficients were calibrated via Ridge regression on{" "}
           <strong>{MODEL_META.calibrationSample} real fee-paying transfers</strong>{" "}
-          (2022–2026, loans/free/unknown fees excluded) parsed from API-Football{" "}
-          <code>/transfers</code> across Europe&apos;s top 5 leagues ({MODEL_META.coveragePct}%
-          coverage of {MODEL_META.calibrationUniverse.toLocaleString()} players with 2026 stats).
+          (latest fee ≥ €0.2M per player, 2022–2026, loans/free/unknown fees excluded) parsed from API-Football{" "}
+          <code>/transfers</code>. Each fee is matched to the player&apos;s domestic top-5 stats from the
+          last fully completed season before the transfer, plus the two seasons before that, blended 50/30/20.
+          Using the last completed season avoids counting matches played after the transfer.
+          Version 1.1 instead matched fees to 2026 stats.
         </p>
         <div
           style={{
@@ -97,11 +100,17 @@ V = clamp(exp(ln(V_raw)) * ${MODEL_META.duanSmearing} * teenDamp, leagueFloor, p
           <MetricTile label={MODEL_META.version + " Constrained MdAPE"} value={`${MODEL_META.publishedMdapePct}%`} />
         </div>
         <p className="muted" style={{ margin: 0, fontSize: 13, lineHeight: 1.55 }}>
-          Version 1.1 validation used 701 reconstructed fee-paying transfers (fees ≥ €0.2M),
-          using age at transfer and excluding recent-match progression. On the same sample,
-          v1.0 had 5-fold CV R² 0.204 and MdAPE 60.4%; its published coefficients had
-          in-sample R² 0.224 and MdAPE 60.0%. The transfer-fee target itself discounts older
-          players, so matching historical fees is not a complete measure of current playing value.
+          Before/after, same reconstruction and 5-fold split (seed 42), rating coefficient fixed at +0.25:
+          matching fees to 2026 stats (n=702) gave CV R² 0.214, RMSE 1.123 and MdAPE 58.7%.
+          Point-in-time stats from the last completed season before the transfer (n=805) gave CV R² 0.483,
+          RMSE 0.930 and MdAPE 50.6%. The 50/30/20 multi-season point-in-time features used by v1.2 (n=800)
+          gave CV R² 0.495, RMSE 0.902 and MdAPE 52.6%. Multi-season improves R² and RMSE versus the single
+          prior season, and is slightly worse on median absolute percentage error (52.6% vs 50.6%).
+          On the 418 players present in both the 2026-stat and point-in-time samples, CV R² rose from 0.222 to 0.426
+          and MdAPE fell from 54.5% to 49.2%. Samples differ because point-in-time matching recovers players
+          who are no longer in the 2026 top-5 stats. The published v1.1 figures were CV R² 0.202 and MdAPE 60.1%
+          on 701 fees. The transfer-fee target itself discounts older players, so matching historical fees is not
+          a complete measure of current playing value.
         </p>
         <p className="muted" style={{ margin: 0, fontSize: 13, lineHeight: 1.55 }}>
           <strong>Why error is higher than academic papers:</strong> published studies
@@ -130,7 +139,7 @@ Daily price: P_t = clamp(T, P_{t-1} × 0.94, P_{t-1} × 1.06)`}</pre>
         <ul className="muted" style={{ margin: 0, paddingLeft: 18, lineHeight: 1.6, fontSize: 14 }}>
           <li><strong>P(form) (±10% cap):</strong> position-aware multiplier from the player&apos;s last 5 played matches (average rating vs 6.8, goals/90, assists/90, minutes share vs 0.70, and cards).</li>
           <li><strong>N(news) (±6% cap):</strong> sourced headlines only (BBC Sport, The Guardian, ESPN RSS with source, date, and link), decaying with a 3-day half-life. If no strict match exists, N = 1.00.</li>
-          <li><strong>Daily price &amp; ±6% cap:</strong> every player moves directly to T. The only exception is the ±6% daily limit. With model v1.1, all previously valued players received a single reset to their model target, recorded in price history with the before and after prices.</li>
+          <li><strong>Daily price &amp; ±6% cap:</strong> every player moves directly to T. The only exception is the ±6% daily limit. Model v1.2 does not reset prices. Existing prices move toward the new target by at most 6% per day. The earlier v1.1 reset remains recorded in price history.</li>
           <li><strong>Atomic updates:</strong> all player prices are computed together and published in a single database transaction at scheduled refreshes (~08:00 and ~20:00 Israel time, plus post-match).</li>
           <li><strong>Inactive players:</strong> players who leave Europe&apos;s top 5 leagues become sell-only so existing holders can always exit.</li>
         </ul>

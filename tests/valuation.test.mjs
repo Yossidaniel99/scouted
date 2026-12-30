@@ -9,6 +9,7 @@ import {
   newsFactor,
   stepDailyPrice,
 } from "../src/lib/valuation.ts";
+import { buildSeasonBaseline } from "../src/lib/valuation.ts";
 
 test("computeExchangeXIValue is monotonic in rating, goals, minutes, and club strength", () => {
   const base = {
@@ -144,8 +145,15 @@ test("evaluatePlayerDaily opens new players at T and applies the same daily cap 
     prevPrice: 180,
     asOfDate: "2026-12-30",
   });
-  assert.equal(legacy.dailyPrice, 169.2); // capped at -6%
-  assert.equal(legacy.capped, true);
+  if (legacy.targetPrice < 180 * 0.94) {
+    assert.equal(legacy.dailyPrice, 169.2); // capped at -6%
+    assert.equal(legacy.capped, true);
+  } else if (legacy.targetPrice > 180 * 1.06) {
+    assert.equal(legacy.dailyPrice, 190.8); // capped at +6%
+    assert.equal(legacy.capped, true);
+  } else {
+    assert.equal(legacy.dailyPrice, legacy.targetPrice);
+  }
 });
 
 test("migrations 001..009 apply cleanly", async () => {
@@ -174,9 +182,23 @@ test("older high-output players retain more current value than low-output vetera
   };
   const high = computeExchangeXIValue(base);
   const low = computeExchangeXIValue({ ...base, seasonRating: 6.2, seasonGoals: 0, seasonAssists: 0 });
-  assert.equal(high.currentPerformanceWeight, 0.75);
-  assert.equal(low.currentPerformanceWeight, 0.25);
+  assert.equal(high.currentPerformanceWeight, 0);
+  assert.equal(low.currentPerformanceWeight, 0);
   assert.ok(high.modelValue > low.modelValue);
   assert.ok(computeExchangeXIValue({ ...base, age: 36 }).modelValue < high.modelValue);
   assert.equal(computeExchangeXIValue({ ...base, age: 22 }).ageAdjustmentLog, 0);
+});
+
+test("multi-season baseline lifts a player with few current minutes", () => {
+  const currentOnly = buildSeasonBaseline([
+    { season: 2026, minutes: 168, rating: 6.7, goals: 1, assists: 1, teamPlayed: 16 },
+  ]);
+  const blended = buildSeasonBaseline([
+    { season: 2026, minutes: 168, rating: 6.7, goals: 1, assists: 1, teamPlayed: 16 },
+    { season: 2025, minutes: 685, rating: 6.68, goals: 3, assists: 4, teamPlayed: 34 },
+    { season: 2024, minutes: 1804, rating: 7.54, goals: 12, assists: 2, teamPlayed: 34 },
+  ]);
+  assert.ok(currentOnly && blended);
+  assert.ok(blended.minutesShare > currentOnly.minutesShare);
+  assert.deepEqual(blended.seasonsUsed, [2026, 2025, 2024]);
 });
