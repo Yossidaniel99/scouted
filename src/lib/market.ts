@@ -309,7 +309,7 @@ function simulatedDrift(player: Player, date: string): PriceFactor {
     detail:
       "Play-money noise from age, estimated potential, and a daily seed. This is not a real match, injury, or news event.",
     impactPct: round2(youth + potentialBias + noise),
-    source: "Scouted simulation",
+    source: "Exchange XI simulation",
     date,
   };
 }

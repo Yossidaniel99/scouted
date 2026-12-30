@@ -1131,7 +1131,7 @@ async function sportsGet<T>(path: string): Promise<T> {
     await throttleSportsDb();
     try {
       const response = await fetchWithTimeout(`${sportsDbBase()}/${path}`, {
-        headers: { "User-Agent": "Scouted/1.0 (play-money simulation)" },
+        headers: { "User-Agent": "ExchangeXI/1.0 (play-money simulation)" },
       });
       if (response.status === 429) {
         lastError = new Error("HTTP 429");

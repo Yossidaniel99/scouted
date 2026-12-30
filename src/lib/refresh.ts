@@ -1,5 +1,5 @@
 import { withRefreshLock } from "./db";
-import { refreshFootballFeed } from "./football";
+import { apiFootballKey, refreshFootballFeed, type FootballFeed } from "./football";
 import { refreshNewsFeed } from "./news";
 import { mostRecentSlot, nextSlot } from "./schedule";
 import { readSnapshot } from "./snapshots";
@@ -57,6 +57,14 @@ export async function refreshDecision(now = new Date()): Promise<RefreshDecision
       : Number.NaN;
   if (!Number.isFinite(lastSuccess)) {
     return { needed: true, reason: "never-succeeded" };
+  }
+  // A key was added after the stored football snapshot was written without one
+  // (or API-Football never produced data). Fetch it now instead of waiting for the next slot.
+  if (apiFootballKey()) {
+    const feed = football.payload as Partial<FootballFeed> | null;
+    if (!feed?.apiFootballKeyPresent || !feed.apiFootballUpdatedAt) {
+      return { needed: true, reason: "api-football-missing" };
+    }
   }
   const slot = mostRecentSlot(now);
   if (lastSuccess < slot.getTime()) {

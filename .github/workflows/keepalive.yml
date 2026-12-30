@@ -1,13 +1,9 @@
 name: keepalive
 
-# Wake Scouted periodically without keeping the free instance running all month.
+# Manual health check for Exchange XI. The scheduled wake-ups were removed after the web service moved to a paid plan.
 # Render free web services share 750 instance-hours per workspace per month.
+# The schedule is disabled: the web service is on a paid plan and no longer sleeps.
 on:
-  schedule:
-    # 08:05 and 20:05 Asia/Jerusalem in winter (UTC+2), and both times in summer (UTC+3).
-    - cron: "5 5,6,17,18 * * *"
-    # Additional daytime and evening wake-ups to catch completed matches.
-    - cron: "5 9,12,15,21,23 * * *"
   workflow_dispatch:
 
 concurrency:

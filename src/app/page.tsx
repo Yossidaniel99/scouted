@@ -113,7 +113,7 @@ export default async function HomePage() {
       </section>
 
       <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, margin: "8px 0 0" }}>
-        Scouted is a free game. Share prices are a play-money simulation. Estimated
+        Exchange XI is a free game. Share prices are a play-money simulation. Estimated
         market values are model inputs, not official transfer figures. TheSportsDB
         last updated {formatUpdated(market.sources.sportsDbUpdatedAt)}. News last
         updated {formatUpdated(market.sources.newsUpdatedAt)} from{" "}

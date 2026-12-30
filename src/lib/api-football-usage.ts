@@ -1,8 +1,21 @@
 import { sql } from "./db";
 
-export const API_FOOTBALL_DAILY_CAP = 100;
-export const API_FOOTBALL_RESERVE = 10;
-const USABLE_LIMIT = API_FOOTBALL_DAILY_CAP - API_FOOTBALL_RESERVE;
+// API-Football Pro allows 7,500 requests/day. Override with API_FOOTBALL_DAILY_CAP.
+export const DEFAULT_API_FOOTBALL_DAILY_CAP = 7000;
+export const API_FOOTBALL_RESERVE = 200;
+
+export function apiFootballDailyCap(): number {
+  const raw = process.env.API_FOOTBALL_DAILY_CAP?.trim();
+  const parsed = raw ? Number(raw) : Number.NaN;
+  if (Number.isFinite(parsed) && parsed >= 1) return Math.floor(parsed);
+  return DEFAULT_API_FOOTBALL_DAILY_CAP;
+}
+
+function usableLimit(): number {
+  const cap = apiFootballDailyCap();
+  const reserve = Math.min(API_FOOTBALL_RESERVE, Math.floor(cap / 2));
+  return Math.max(1, cap - reserve);
+}
 
 let headerRemaining: number | null = null;
 let headerDate = "";
@@ -34,13 +47,13 @@ export async function apiFootballRequestsToday(): Promise<number> {
     return Number(rows[0]?.request_count ?? 0);
   } catch {
     // Fail closed if the quota cannot be read.
-    return API_FOOTBALL_DAILY_CAP;
+    return apiFootballDailyCap();
   }
 }
 
 export async function remainingApiFootballBudget(): Promise<number> {
   const used = await apiFootballRequestsToday();
-  const localRemaining = Math.max(0, USABLE_LIMIT - used);
+  const localRemaining = Math.max(0, usableLimit() - used);
   const provider = providerRemaining();
   if (provider == null) return localRemaining;
   return Math.max(0, Math.min(localRemaining, provider - API_FOOTBALL_RESERVE));
@@ -64,7 +77,7 @@ export async function recordApiFootballRequest(): Promise<number> {
            updated_at = now()
        where api_football_usage.request_count < $2
        returning request_count`,
-    [utcDate(), USABLE_LIMIT],
+    [utcDate(), usableLimit()],
   );
   if (!rows[0]) throw new Error("API-Football daily request cap reached");
   return Number(rows[0].request_count);

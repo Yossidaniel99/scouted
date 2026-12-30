@@ -44,12 +44,12 @@ export function AppShell({
                 display: "grid",
                 placeItems: "center",
                 fontWeight: 800,
-                fontSize: 14,
+                fontSize: 11,
               }}
             >
-              S
+              XI
             </span>
-            <strong style={{ letterSpacing: "-0.03em", fontSize: 18 }}>Scouted</strong>
+            <strong style={{ letterSpacing: "-0.03em", fontSize: 18 }}>Exchange XI</strong>
           </Link>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <nav
