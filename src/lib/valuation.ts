@@ -1,0 +1,486 @@
+export type PositionGroup = "GK" | "DF" | "MF" | "FW";
+
+const LEAGUE_STRENGTH: Record<number, number> = {
+  39: 1.15,
+  140: 1.08,
+  135: 1.02,
+  78: 1.02,
+  61: 0.92,
+};
+
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+/**
+ * Calibrated v1.0 log-linear Exchange XI valuation model.
+ * Fitted via Ridge regression on 702 matched 2022-2026 top-5 European league
+ * fee-paying transfers from API-Football /transfers (24.7% coverage of 2,847
+ * players with 2026 stats), with a monotonic positive rating prior (+0.25)
+ * and Duan's smearing factor (1.60) for log-to-level expectation.
+ *
+ * Coin scale: 1 coin = €1M-equivalent (play money only; users trade against the house).
+ * No demand factor. Contract length and national-team caps are unavailable in API-Football.
+ */
+export const MODEL_META = {
+  version: "v1.0",
+  calibrationDate: "2026-12-30",
+  calibrationSample: 702,
+  calibrationUniverse: 2847,
+  coveragePct: 24.7,
+  cvFolds: 5,
+  cvR2Log: 0.204,
+  cvRmseLog: 1.13,
+  cvMdapePct: 60.8,
+  publishedR2Log: 0.226,
+  publishedRmseLog: 1.115,
+  publishedMdapePct: 59.6,
+  duanSmearing: 1.6,
+  dailyStepAlpha: 0.3,
+  dailyMoveCapPct: 6.0,
+} as const;
+
+export const MODEL_COEF = {
+  intercept: 0.8151,
+  ageDev: -0.038,
+  ageDev2: -0.1952,
+  ageOver29: -0.3197,
+  pos_GK: -0.3819,
+  pos_DF: -0.0583,
+  pos_FW: 0.1486,
+  leagueStrengthDev: 3.2571,
+  clubStrength: 1.5206,
+  logWeightedMin: 0.2158,
+  ratingDev: 0.25,
+  posProd: 0.5108,
+  progression: 0.15,
+} as const;
+
+const CEILING_BY_POS: Record<PositionGroup, number> = {
+  GK: 95,
+  DF: 130,
+  MF: 185,
+  FW: 210,
+};
+
+const FLOOR_BY_LEAGUE: Record<number, number> = {
+  39: 1.5,
+  140: 1.2,
+  135: 1.0,
+  78: 1.0,
+  61: 0.8,
+};
+
+export type ModelValueInput = {
+  age: number | null;
+  positionGroup: PositionGroup;
+  leagueId: number | null;
+  standingRank: number | null;
+  leagueTeamCount: number | null;
+  teamPlayed: number | null;
+  teamPoints: number | null;
+  seasonMinutes: number;
+  seasonRating: number | null;
+  seasonGoals: number;
+  seasonAssists: number;
+  recentAvgRating: number | null;
+  recentGamesCount: number;
+  recentMinutes: number;
+};
+
+export type ModelValueBreakdown = {
+  modelValue: number;
+  logV: number;
+  leagueStrength: number;
+  clubStrength: number;
+  minutesShare: number;
+  shrunkRating: number;
+  posProd: number;
+  progression: number;
+  teenDamped: boolean;
+  clampedBySanity: boolean;
+};
+
+export type RecentFormInput = {
+  gamesPlayed: number;
+  avgRating: number | null;
+  totalMinutes: number;
+  goals: number;
+  assists: number;
+  yellowCards: number;
+  redCards: number;
+};
+
+export type SourcedNewsInput = {
+  headline: string;
+  source: string;
+  url: string;
+  publishedAt: string;
+  impactPct: number;
+};
+
+export type DailyValuationResult = {
+  modelVersion: string;
+  modelValue: number;
+  modelComponents: ModelValueBreakdown;
+  formFactor: number;
+  formDetail: {
+    gamesPlayed: number;
+    avgRating: number | null;
+    goalsPer90: number;
+    assistsPer90: number;
+    minutesShare: number;
+    cards: number;
+    deltaPct: number;
+  };
+  newsFactor: number;
+  newsDetail: {
+    matchedCount: number;
+    deltaPct: number;
+    items: Array<{
+      headline: string;
+      source: string;
+      url: string;
+      date: string;
+      decayedPct: number;
+    }>;
+  };
+  targetPrice: number;
+  prevPrice: number;
+  rawNextPrice: number;
+  dailyPrice: number;
+  changePct: number;
+  capped: boolean;
+};
+
+export function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function round4(value: number): number {
+  return Math.round(value * 10000) / 10000;
+}
+
+export function leagueStrengthFor(leagueId: number | null): number {
+  if (leagueId == null) return 0.85;
+  return LEAGUE_STRENGTH[leagueId] ?? 0.85;
+}
+
+/**
+ * Computes the calibrated log-linear Exchange XI Value (V) in coins (1 coin ≈ €1M).
+ */
+export function computeExchangeXIValue(input: ModelValueInput): ModelValueBreakdown {
+  const age = input.age ?? 24;
+  const ageDev = (age - 24) / 5;
+  const ageDev2 = ageDev * ageDev;
+  const ageOver29 = Math.max(0, age - 29) / 5;
+
+  const lgStrength = leagueStrengthFor(input.leagueId);
+  const teamCount = Math.max(2, input.leagueTeamCount ?? 20);
+  const rank = clamp(input.standingRank ?? Math.ceil(teamCount / 2), 1, teamCount);
+  const rankNorm = 1 - (rank - 1) / (teamCount - 1);
+  const teamPlayed = Math.max(1, input.teamPlayed ?? 16);
+  const ppg = input.teamPoints != null ? input.teamPoints / teamPlayed : 1.3;
+  const ppgNorm = clamp(ppg / 2.5, 0, 1);
+  const clubStr = 0.5 * rankNorm + 0.5 * ppgNorm;
+
+  const possibleMins = teamPlayed * 90;
+  const minutesShare = clamp(input.seasonMinutes / possibleMins, 0, 1);
+  const logWeightedMin = Math.log(1 + minutesShare * lgStrength * 10);
+
+  // Empirical-Bayes shrinkage on rating (prior 6.75, k = 360 min)
+  const rawRating = input.seasonRating ?? input.recentAvgRating;
+  const shrunkRating =
+    rawRating != null && input.seasonMinutes > 0
+      ? (input.seasonMinutes * rawRating + 360 * 6.75) / (input.seasonMinutes + 360)
+      : 6.75;
+  const ratingDev = shrunkRating - 6.8;
+
+  // Position-aware shrunk production (prior k = 450 min)
+  const w = input.seasonMinutes / (input.seasonMinutes + 450);
+  const g90 =
+    input.seasonMinutes > 0
+      ? w * Math.min((input.seasonGoals * 90) / input.seasonMinutes, 1.5)
+      : 0;
+  const a90 =
+    input.seasonMinutes > 0
+      ? w * Math.min((input.seasonAssists * 90) / input.seasonMinutes, 1.0)
+      : 0;
+  let posProd = 0;
+  if (input.positionGroup === "FW") posProd = 1.0 * g90 + 0.65 * a90;
+  else if (input.positionGroup === "MF") posProd = 1.25 * g90 + 0.9 * a90;
+  else if (input.positionGroup === "DF") posProd = 1.5 * g90 + 1.1 * a90;
+
+  // Recent progression trend (only when >= 3 recent played matches exist)
+  let progression = 0;
+  if (input.recentGamesCount >= 3) {
+    const recentMinShare = clamp(
+      input.recentMinutes / (input.recentGamesCount * 90),
+      0,
+      1,
+    );
+    const ratingTrend =
+      input.recentAvgRating != null && input.seasonRating != null
+        ? clamp(input.recentAvgRating - input.seasonRating, -0.8, 0.8)
+        : 0;
+    const minTrend = clamp(recentMinShare - minutesShare, -0.5, 0.5);
+    progression = 0.6 * ratingTrend + 0.4 * minTrend;
+  }
+
+  const posOffset =
+    input.positionGroup === "GK"
+      ? MODEL_COEF.pos_GK
+      : input.positionGroup === "DF"
+        ? MODEL_COEF.pos_DF
+        : input.positionGroup === "FW"
+          ? MODEL_COEF.pos_FW
+          : 0;
+
+  const logV =
+    MODEL_COEF.intercept +
+    MODEL_COEF.ageDev * ageDev +
+    MODEL_COEF.ageDev2 * ageDev2 +
+    MODEL_COEF.ageOver29 * ageOver29 +
+    posOffset +
+    MODEL_COEF.leagueStrengthDev * (lgStrength - 1.0) +
+    MODEL_COEF.clubStrength * clubStr +
+    MODEL_COEF.logWeightedMin * logWeightedMin +
+    MODEL_COEF.ratingDev * ratingDev +
+    MODEL_COEF.posProd * posProd +
+    MODEL_COEF.progression * progression;
+
+  let val = Math.exp(logV) * MODEL_META.duanSmearing;
+
+  // Sanity layer 1: damp extreme teen values when playing time is limited
+  let teenDamped = false;
+  if (input.age != null && input.age <= 19 && minutesShare < 0.35) {
+    val *= 0.45 + 0.55 * (minutesShare / 0.35);
+    teenDamped = true;
+  }
+
+  // Sanity layer 2: floors & ceilings by league and position
+  const floor = input.leagueId != null ? (FLOOR_BY_LEAGUE[input.leagueId] ?? 0.8) : 0.8;
+  const ceiling =
+    (CEILING_BY_POS[input.positionGroup] ?? 180) * (input.leagueId === 61 ? 0.85 : 1.0);
+  const preClamp = val;
+  val = clamp(val, floor, ceiling);
+  const clampedBySanity = Math.abs(val - preClamp) > 0.0001;
+
+  return {
+    modelValue: round2(val),
+    logV: round4(logV),
+    leagueStrength: lgStrength,
+    clubStrength: round4(clubStr),
+    minutesShare: round4(minutesShare),
+    shrunkRating: round2(shrunkRating),
+    posProd: round4(posProd),
+    progression: round4(progression),
+    teenDamped,
+    clampedBySanity,
+  };
+}
+
+/**
+ * Position-aware recent-5-matches form multiplier P(form), capped at ±10%.
+ */
+export function formFactor(
+  stats: RecentFormInput,
+  positionGroup: PositionGroup,
+): {
+  factor: number;
+  detail: DailyValuationResult["formDetail"];
+} {
+  if (stats.gamesPlayed <= 0) {
+    return {
+      factor: 1.0,
+      detail: {
+        gamesPlayed: 0,
+        avgRating: null,
+        goalsPer90: 0,
+        assistsPer90: 0,
+        minutesShare: 0,
+        cards: 0,
+        deltaPct: 0,
+      },
+    };
+  }
+
+  const minutesShare = clamp(stats.totalMinutes / (stats.gamesPlayed * 90), 0, 1);
+  const g90 = stats.totalMinutes >= 45 ? (stats.goals * 90) / stats.totalMinutes : 0;
+  const a90 = stats.totalMinutes >= 45 ? (stats.assists * 90) / stats.totalMinutes : 0;
+  const cards = stats.yellowCards + 2 * stats.redCards;
+
+  const rWeight = positionGroup === "GK" ? 0.035 : 0.03;
+  const gWeight =
+    positionGroup === "GK"
+      ? 0
+      : positionGroup === "DF"
+        ? 0.022
+        : positionGroup === "MF"
+          ? 0.018
+          : 0.015;
+  const aWeight =
+    positionGroup === "GK"
+      ? 0
+      : positionGroup === "DF"
+        ? 0.015
+        : positionGroup === "MF"
+          ? 0.012
+          : 0.01;
+
+  const ratingTerm = stats.avgRating != null ? rWeight * (stats.avgRating - 6.8) : 0;
+  const rawDelta =
+    ratingTerm +
+    gWeight * Math.min(g90, 2.5) +
+    aWeight * Math.min(a90, 2.0) +
+    0.02 * (minutesShare - 0.7) -
+    0.01 * cards;
+  const clamped = clamp(rawDelta, -0.1, 0.1);
+
+  return {
+    factor: round4(1 + clamped),
+    detail: {
+      gamesPlayed: stats.gamesPlayed,
+      avgRating: stats.avgRating == null ? null : round2(stats.avgRating),
+      goalsPer90: round2(g90),
+      assistsPer90: round2(a90),
+      minutesShare: round2(minutesShare),
+      cards,
+      deltaPct: round2(clamped * 100),
+    },
+  };
+}
+
+/**
+ * Sourced news multiplier N(news): only items with source, date, and link,
+ * 3-day half-life, capped at ±6%. Returns 1.0 when no reliable match exists.
+ */
+export function newsFactor(
+  items: readonly SourcedNewsInput[],
+  asOfDate: string,
+): {
+  factor: number;
+  detail: DailyValuationResult["newsDetail"];
+} {
+  const asOfMs = Date.parse(`${asOfDate.slice(0, 10)}T23:59:59Z`);
+  let totalDelta = 0;
+  const used: DailyValuationResult["newsDetail"]["items"] = [];
+
+  for (const item of items) {
+    if (!item.source || !item.url || !item.publishedAt || item.impactPct === 0) continue;
+    const pubMs = Date.parse(item.publishedAt);
+    if (!Number.isFinite(pubMs)) continue;
+    const ageDays = Math.max(0, (asOfMs - pubMs) / 86_400_000);
+    if (ageDays > 14) continue;
+    const decay = Math.pow(0.5, ageDays / 3);
+    const decayed = (item.impactPct / 100) * decay;
+    totalDelta += decayed;
+    used.push({
+      headline: item.headline,
+      source: item.source,
+      url: item.url,
+      date: item.publishedAt.slice(0, 10),
+      decayedPct: round2(decayed * 100),
+    });
+  }
+
+  const clamped = clamp(totalDelta, -0.06, 0.06);
+  return {
+    factor: round4(1 + clamped),
+    detail: {
+      matchedCount: used.length,
+      deltaPct: round2(clamped * 100),
+      items: used.slice(0, 5),
+    },
+  };
+}
+
+/**
+ * Daily price convergence: P_t = P_{t-1} + 0.3 * (T - P_{t-1}),
+ * daily move capped at ±6%, floor 0.50 coins.
+ */
+export function stepDailyPrice(
+  prevPrice: number,
+  targetPrice: number,
+): {
+  rawNextPrice: number;
+  dailyPrice: number;
+  changePct: number;
+  capped: boolean;
+} {
+  const base = Math.max(0.5, prevPrice);
+  const rawNext = base + MODEL_META.dailyStepAlpha * (targetPrice - base);
+  const capFrac = MODEL_META.dailyMoveCapPct / 100;
+  const minAllowed = base * (1 - capFrac);
+  const maxAllowed = base * (1 + capFrac);
+  const clamped = clamp(rawNext, minAllowed, maxAllowed);
+  const dailyPrice = round2(Math.max(0.5, clamped));
+  const capped = rawNext < minAllowed - 0.0001 || rawNext > maxAllowed + 0.0001;
+  const changePct = round2(((dailyPrice - base) / base) * 100);
+  return {
+    rawNextPrice: round2(rawNext),
+    dailyPrice,
+    changePct,
+    capped,
+  };
+}
+
+/**
+ * Full daily valuation for one player:
+ *   T = V * P(form) * N(news)
+ *   If already valued (prevPrice != null): P_t = stepDailyPrice(prevPrice, T)
+ *   If first model valuation (prevPrice == null): P_0 = T (smooth opening at model target)
+ */
+export function evaluatePlayerDaily(input: {
+  modelInput: ModelValueInput;
+  recentForm: RecentFormInput;
+  newsItems: readonly SourcedNewsInput[];
+  prevPrice: number | null;
+  asOfDate: string;
+}): DailyValuationResult {
+  const modelComponents = computeExchangeXIValue(input.modelInput);
+  const { factor: p, detail: formDetail } = formFactor(
+    input.recentForm,
+    input.modelInput.positionGroup,
+  );
+  const { factor: n, detail: newsDetail } = newsFactor(
+    input.newsItems,
+    input.asOfDate,
+  );
+  const targetPrice = round2(Math.max(0.5, modelComponents.modelValue * p * n));
+
+  if (input.prevPrice == null || input.prevPrice <= 0) {
+    return {
+      modelVersion: MODEL_META.version,
+      modelValue: modelComponents.modelValue,
+      modelComponents,
+      formFactor: p,
+      formDetail,
+      newsFactor: n,
+      newsDetail,
+      targetPrice,
+      prevPrice: targetPrice,
+      rawNextPrice: targetPrice,
+      dailyPrice: targetPrice,
+      changePct: 0,
+      capped: false,
+    };
+  }
+
+  const stepped = stepDailyPrice(input.prevPrice, targetPrice);
+  return {
+    modelVersion: MODEL_META.version,
+    modelValue: modelComponents.modelValue,
+    modelComponents,
+    formFactor: p,
+    formDetail,
+    newsFactor: n,
+    newsDetail,
+    targetPrice,
+    prevPrice: round2(input.prevPrice),
+    rawNextPrice: stepped.rawNextPrice,
+    dailyPrice: stepped.dailyPrice,
+    changePct: stepped.changePct,
+    capped: stepped.capped,
+  };
+}

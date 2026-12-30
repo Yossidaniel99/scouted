@@ -6,6 +6,7 @@ import { TradePanel } from "@/components/TradePanel";
 import { getSessionUser } from "@/lib/auth";
 import { formatCoins, formatPct } from "@/lib/format";
 import { getPlayerDetailById } from "@/lib/market-db";
+import type { DailyValuationResult } from "@/lib/valuation";
 import { isMediaEnabled } from "@/lib/media-flag";
 import { getNewsFeed, newsForPlayer } from "@/lib/news";
 import { getHolding } from "@/lib/portfolio";
@@ -31,6 +32,12 @@ export default async function PlayerPage({
 
   const season = player.season;
   const hasHistory = priceHistory.length >= 2;
+  const breakdown =
+    player.priceFactors &&
+    typeof player.priceFactors === "object" &&
+    "modelValue" in (player.priceFactors as Record<string, unknown>)
+      ? (player.priceFactors as DailyValuationResult)
+      : null;
   const playedMatches = matchLog.filter((m) => m.played);
   const last5 = playedMatches.slice(0, 5);
   const last5Goals = last5.reduce((s, m) => s + m.goals, 0);
@@ -161,6 +168,41 @@ export default async function PlayerPage({
           </p>
         )}
       </div>
+
+      {/* Valuation Breakdown */}
+      {breakdown && (
+        <div className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+            <strong>Daily Valuation Breakdown</strong>
+            <Link href="/methodology" className="muted" style={{ fontSize: 12 }}>
+              How it works →
+            </Link>
+          </div>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))",
+              gap: 8,
+            }}
+          >
+            <StatTile label="Exchange XI Value (V)" value={formatCoins(breakdown.modelValue)} />
+            <StatTile
+              label="Form P(form)"
+              value={`${breakdown.formFactor.toFixed(3)}× (${formatPct(breakdown.formDetail.deltaPct)})`}
+            />
+            <StatTile
+              label="News N(news)"
+              value={`${breakdown.newsFactor.toFixed(3)}× (${formatPct(breakdown.newsDetail.deltaPct)})`}
+            />
+            <StatTile label="Model Target (T)" value={formatCoins(breakdown.targetPrice)} />
+          </div>
+          <div className="muted" style={{ fontSize: 12, lineHeight: 1.5 }}>
+            Model {breakdown.modelVersion} · T = V × P(form) × N(news) · daily step 30%
+            toward T (capped ±6%/day{breakdown.capped ? ", cap applied today" : ""}).
+            No demand factor, no simulated drift.
+          </div>
+        </div>
+      )}
 
       {/* Trade panel */}
       <TradePanel

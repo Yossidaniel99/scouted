@@ -10,9 +10,9 @@ import {
 import { mostRecentSlot, nextSlot } from "./schedule";
 import { readSnapshot } from "./snapshots";
 import {
+  publishDailyValuations,
   runUniverseSync,
   seedLegacyPlayersIfNeeded,
-  syncPricesFromPriceHistory,
 } from "./universe-sync";
 
 type RefreshDecision = {
@@ -44,17 +44,23 @@ function state(): RefreshLoopState {
 }
 
 export async function refreshDecision(now = new Date()): Promise<RefreshDecision> {
-  const [football, news, refreshState, universeCountRows] = await Promise.all([
+  const [football, news, refreshState, universeCountRows, unvaluedRows] = await Promise.all([
     readSnapshot("football"),
     readSnapshot("news"),
     readRefreshState(),
     sql<{ cnt: string | number }>(
       "select count(*) as cnt from players where active = true and api_player_id is not null",
     ).catch(() => [{ cnt: 0 }]),
+    sql<{ cnt: string | number }>(
+      "select count(*) as cnt from players where active = true and price_valued = false",
+    ).catch(() => [{ cnt: 0 }]),
   ]);
 
   if (apiFootballKey() && asNumber(universeCountRows[0]?.cnt ?? 0) < 500) {
     return { needed: true, reason: "universe-missing" };
+  }
+  if (asNumber(unvaluedRows[0]?.cnt ?? 0) > 0) {
+    return { needed: true, reason: "valuations-missing" };
   }
   if (!football || !news) {
     return { needed: true, reason: "missing-snapshot" };
@@ -134,9 +140,7 @@ async function bootRefreshLoop(): Promise<void> {
     scheduleRetry();
   }
   try {
-    const { recordDailyPrices } = await import("./market");
-    await recordDailyPrices();
-    await syncPricesFromPriceHistory();
+    await publishDailyValuations();
   } catch (error) {
     console.error(
       "[price-history] recording failed: " +
@@ -240,11 +244,12 @@ export async function runRefresh(reason: string): Promise<void> {
         );
       });
 
+      const valuationsOnly = decision.reason === "valuations-missing";
       const universeOnly = decision.reason === "universe-missing";
       const [newsResult, universeResult, legacyFootballResult] = await Promise.allSettled([
-        news ? refreshNewsFeed() : Promise.resolve(null),
-        football && apiFootballKey() ? runUniverseSync() : Promise.resolve(null),
-        football && !universeOnly ? refreshFootballFeed() : Promise.resolve(null),
+        news && !valuationsOnly ? refreshNewsFeed() : Promise.resolve(null),
+        football && !valuationsOnly && apiFootballKey() ? runUniverseSync() : Promise.resolve(null),
+        football && !valuationsOnly && !universeOnly ? refreshFootballFeed() : Promise.resolve(null),
       ]);
 
       for (const result of [newsResult, universeResult, legacyFootballResult]) {
@@ -273,9 +278,7 @@ export async function runRefresh(reason: string): Promise<void> {
         scheduleRetry();
       }
       try {
-        const { recordDailyPrices } = await import("./market");
-        await recordDailyPrices();
-        await syncPricesFromPriceHistory();
+        await publishDailyValuations();
       } catch (error) {
         console.error(
           "[price-history] recording failed: " +

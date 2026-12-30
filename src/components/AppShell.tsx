@@ -10,6 +10,7 @@ const NAV = [
   { href: "/prospects", label: "Prospects" },
   { href: "/portfolio", label: "Portfolio" },
   { href: "/leaderboard", label: "Ranks" },
+  { href: "/methodology", label: "Model" },
 ];
 
 export function AppShell({
