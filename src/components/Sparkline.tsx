@@ -46,12 +46,13 @@ export function Sparkline({
 export function PriceChart({
   values,
   labels,
+  height = 220,
 }: {
   values: number[];
   labels: string[];
+  height?: number;
 }) {
   const width = 640;
-  const height = 220;
   if (values.length < 2) return null;
   const min = Math.min(...values);
   const max = Math.max(...values);
@@ -70,7 +71,7 @@ export function PriceChart({
       <svg
         viewBox={`0 0 ${width} ${height}`}
         width="100%"
-        height="220"
+        height={height}
         role="img"
         aria-label="Price history"
       >

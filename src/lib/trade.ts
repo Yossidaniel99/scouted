@@ -50,8 +50,16 @@ export async function executeTrade(input: {
 
   return withTransaction(async (tx) => {
     // 1) Lock user row first (consistent lock ordering)
-    const users = await tx.query<{ id: number; cash: string | number }>(
-      "select id, cash from users where id = $1 and is_house = false for update",
+    // Humans trade from a session. Labeled bots use this same function and limits.
+    const users = await tx.query<{
+      id: number;
+      cash: string | number;
+      is_bot: boolean;
+    }>(
+      `select id, cash, is_bot
+       from users
+       where id = $1 and (is_house = false or is_bot = true)
+       for update`,
       [input.userId],
     );
     const user = users.rows[0];
@@ -184,10 +192,14 @@ export async function executeTrade(input: {
        values ($1, $2, $3, $4, $5, $6, $7)`,
       [input.userId, player.id, input.side, input.shares, price, total, idemKey],
     );
-    await tx.query(
-      "update players set traded_volume_7d = traded_volume_7d + $2 where id = $1",
-      [player.id, total],
-    );
+    // Bot volume is excluded so computer traders cannot reshape "hot" lists,
+    // career-backfill priority, or anything a human pays. Prices never move on trades.
+    if (!user.is_bot) {
+      await tx.query(
+        "update players set traded_volume_7d = traded_volume_7d + $2 where id = $1",
+        [player.id, total],
+      );
+    }
 
     return { cash, sharesOwned: nextShares, price, total };
   });

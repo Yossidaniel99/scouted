@@ -18,6 +18,7 @@ import { careerBackfillProgress, startCareerBackfillDrain } from "./career-backf
 import { rebuildCareerValuesFromStoredStats } from "./career-store";
 import { loadPriorSeasonStatsIfNeeded } from "./prior-seasons";
 import { repairDisplayedQuotesFromHistory } from "./quote-repair";
+import { runCompetitionMaintenance } from "./bots";
 
 type RefreshDecision = {
   needed: boolean;
@@ -152,6 +153,7 @@ async function bootRefreshLoop(): Promise<void> {
     );
   }
   await runCareerMaintenance("boot");
+  await runCompetitionMaintenance("boot");
   await armNextWake();
 }
 
@@ -213,6 +215,7 @@ async function onWake(): Promise<void> {
     scheduleRetry();
   }
   await runCareerMaintenance("wake");
+  await runCompetitionMaintenance("wake");
   await armNextWake();
 }
 
@@ -346,6 +349,7 @@ export async function runRefresh(reason: string): Promise<void> {
         );
       }
       await runCareerMaintenance(`refresh:${reason}`);
+      await runCompetitionMaintenance(`refresh:${reason}`);
       console.log(`[refresh] done (${reason})`);
     });
     if (!acquired) {

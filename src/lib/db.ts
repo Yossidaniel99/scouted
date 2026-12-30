@@ -120,7 +120,9 @@ async function startLocalCached(): Promise<PGlite> {
 
 async function startLocal(): Promise<PGlite> {
   const db = new PGlite(
-    process.env.NODE_ENV === "production" ? undefined : ".pglite",
+    process.env.PGLITE_MEMORY === "1" || process.env.NODE_ENV === "production"
+      ? undefined
+      : ".pglite",
   );
   try {
     await db.exec(
