@@ -1,4 +1,5 @@
 import { computeAgeFromBirthDate } from "./club-meta";
+import { europeanSeasonYear, seasonEndDateForLeague } from "./league-season";
 import {
   buildSeasonBaseline,
   computeExchangeXIValue,
@@ -6,8 +7,8 @@ import {
   type SeasonStatSlice,
 } from "./valuation";
 
-export const CAREER_VALUE_METHOD = "season_backcalc_v1.2";
-export const CURRENT_SEASON = 2026;
+export const CAREER_VALUE_METHOD = "season_backcalc_v1.3";
+export const CURRENT_SEASON = europeanSeasonYear();
 
 export type CareerSeasonStat = {
   season: number;
@@ -39,9 +40,13 @@ export type CareerValuePoint = {
   inputs: Record<string, unknown>;
 };
 
-export function seasonEndDate(season: number, currentSeason = CURRENT_SEASON, today?: string): string {
-  if (season >= currentSeason && today) return today.slice(0, 10);
-  return `${season + 1}-05-31`;
+export function seasonEndDate(
+  season: number,
+  currentSeason = CURRENT_SEASON,
+  today?: string,
+  leagueId?: number | null,
+): string {
+  return seasonEndDateForLeague(season, leagueId, currentSeason, today);
 }
 
 function sliceFrom(stat: CareerSeasonStat): SeasonStatSlice {
@@ -93,7 +98,7 @@ export function backcalcCareerValues(input: {
   for (const season of seasons) {
     const primary = primaryStat(bySeason.get(season) ?? []);
     if (!primary) continue;
-    const asOf = seasonEndDate(season, currentSeason, input.today);
+    const asOf = seasonEndDate(season, currentSeason, input.today, primary.leagueId);
     const age = computeAgeFromBirthDate(input.birthDate, asOf);
     if (age != null && age < 16) continue;
 

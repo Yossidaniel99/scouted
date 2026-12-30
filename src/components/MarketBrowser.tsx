@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { TOP_5_LEAGUES, type PositionGroup } from "@/lib/club-meta";
+import { TOP_5_LEAGUES, type PositionGroup, type TopLeague } from "@/lib/club-meta";
 import type {
   AgeFilter,
   ClubOption,
@@ -36,6 +36,7 @@ export function MarketBrowser({
   totalPages,
   clubs,
   showMedia,
+  leagues = TOP_5_LEAGUES,
   basePath = "/market",
   current,
 }: {
@@ -45,6 +46,7 @@ export function MarketBrowser({
   totalPages: number;
   clubs: ClubOption[];
   showMedia: boolean;
+  leagues?: readonly TopLeague[];
   basePath?: string;
   current: {
     tab: MarketTab;
@@ -142,8 +144,8 @@ export function MarketBrowser({
             navigate({ leagueId: val, clubId: null, page: 1 });
           }}
         >
-          <option value="">All top 5 leagues</option>
-          {TOP_5_LEAGUES.map((l) => (
+          <option value="">All leagues</option>
+          {leagues.map((l) => (
             <option key={l.id} value={l.id}>
               {l.flag} {l.name}
             </option>

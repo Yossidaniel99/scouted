@@ -12,7 +12,7 @@ import {
 } from "./career-backfill-budget";
 import { rebuildCareerValuesForPlayer } from "./career-store";
 import { parseTransferFeeMillions } from "./career-value";
-import { TOP_5_LEAGUE_BY_ID } from "./club-meta";
+import { TRADEABLE_LEAGUE_BY_ID } from "./club-meta";
 import { asNumber, sql, withAdvisoryLock } from "./db";
 import { envUrl, fetchWithTimeout } from "./external-fetch";
 import { apiFootballKey } from "./football";
@@ -193,7 +193,7 @@ async function ensureStandings(
   season: number,
   budgetLeft: { n: number },
 ): Promise<void> {
-  if (!TOP_5_LEAGUE_BY_ID.has(leagueId)) return;
+  if (!TRADEABLE_LEAGUE_BY_ID.has(leagueId)) return;
   const existing = await sql<{ n: string | number }>(
     "select count(*) as n from historical_standings where league_id = $1 and season = $2",
     [leagueId, season],
@@ -328,7 +328,7 @@ async function processPlayer(
       );
       return;
     }
-    seasons = (data.response ?? []).map(Number).filter((season) => season >= 2000 && season <= 2026);
+    seasons = (data.response ?? []).map(Number).filter((season) => season >= 2000 && season <= new Date().getUTCFullYear());
     await sql(
       "update career_backfill_state set seasons = $2::int[], updated_at = now() where player_id = $1",
       [row.player_id, seasons],

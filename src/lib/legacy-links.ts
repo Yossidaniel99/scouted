@@ -55,9 +55,8 @@ export const LEGACY_BY_API_ID: ReadonlyMap<number, string> = new Map(
   Object.entries(LEGACY_API_IDS).map(([id, api]) => [api, id]),
 );
 
-// Legacy players currently outside Europe's top 5 domestic leagues.
+// Legacy players currently outside the tradeable universe.
 export const OUTSIDE_LEGACY_LEAGUES: Readonly<Record<string, number>> = {
   salah: 203,
   gilbertomora: 262,
-  chidoobi: 88,
 };

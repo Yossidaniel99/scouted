@@ -15,6 +15,9 @@ import {
   seedLegacyPlayersIfNeeded,
 } from "./universe-sync";
 import { careerBackfillProgress, startCareerBackfillDrain } from "./career-backfill";
+import { SYNC_LEAGUES } from "./club-meta";
+import { extraLeaguesEnabled } from "./extra-leagues-flag";
+import { runLeagueCalibration } from "./league-calibration";
 import { rebuildCareerValuesFromStoredStats } from "./career-store";
 import { loadPriorSeasonStatsIfNeeded } from "./prior-seasons";
 import { repairDisplayedQuotesFromHistory } from "./quote-repair";
@@ -49,7 +52,7 @@ function state(): RefreshLoopState {
 }
 
 export async function refreshDecision(now = new Date()): Promise<RefreshDecision> {
-  const [football, news, refreshState, universeCountRows, unvaluedRows] = await Promise.all([
+  const [football, news, refreshState, universeCountRows, unvaluedRows, universeLeagueRows] = await Promise.all([
     readSnapshot("football"),
     readSnapshot("news"),
     readRefreshState(),
@@ -59,10 +62,19 @@ export async function refreshDecision(now = new Date()): Promise<RefreshDecision
     sql<{ cnt: string | number }>(
       "select count(*) as cnt from players where active = true and price_valued = false",
     ).catch(() => [{ cnt: 0 }]),
+    sql<{ league_id: number }>(
+      "select distinct league_id from players where active = true and league_id is not null",
+    ).catch(() => []),
   ]);
 
   if (apiFootballKey() && asNumber(universeCountRows[0]?.cnt ?? 0) < 500) {
     return { needed: true, reason: "universe-missing" };
+  }
+  if (apiFootballKey()) {
+    const covered = new Set(universeLeagueRows.map((row) => row.league_id));
+    if (SYNC_LEAGUES.some((league) => !covered.has(league.id))) {
+      return { needed: true, reason: "universe-missing" };
+    }
   }
   if (asNumber(unvaluedRows[0]?.cnt ?? 0) > 0) {
     return { needed: true, reason: "valuations-missing" };
@@ -259,6 +271,15 @@ async function runCareerMaintenance(reason: string): Promise<void> {
   } catch (error) {
     console.warn(
       `[career] backfill failed (${reason}): ${
+        error instanceof Error ? error.message : "unknown error"
+      }`,
+    );
+  }
+  try {
+    await runLeagueCalibration(extraLeaguesEnabled());
+  } catch (error) {
+    console.warn(
+      `[calibration] failed (${reason}): ${
         error instanceof Error ? error.message : "unknown error"
       }`,
     );

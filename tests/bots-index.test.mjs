@@ -225,6 +225,29 @@ test("bot trades use the same limits, cannot backdate, and cannot move prices", 
 
   const priceBefore = await sql("select current_price, traded_volume_7d from players where id = 'testkid'");
   const launchedAt = Date.now() - 2000;
+  await sql(
+    `insert into players (
+      id, name, short_name, initials, age, nationality, flag,
+      position, position_group, club, club_short, club_color, league_id, league,
+      active, is_legacy_48, price_valued, rebase_pending, current_price, prev_price, search_text, model_value
+    ) values (
+      'eredivisie-kid', 'Eredivisie Kid', 'Kid', 'EK', 20, 'Netherlands', '',
+      'FW', 'FW', 'Test NL', 'TNL', '#333333', 88, 'Eredivisie',
+      true, false, true, false, 12.0000, 12.0000, 'eredivisie kid', 12.0000
+    )
+    on conflict (id) do nothing`,
+  );
+  await assert.rejects(
+    () =>
+      executeTrade({
+        userId: botId,
+        playerId: "eredivisie-kid",
+        side: "buy",
+        shares: 1,
+      }),
+    (error) => error instanceof TradeError && /visible universe|tradeable universe/.test(error.message),
+  );
+
   const bought = await executeTrade({
     userId: botId,
     playerId: "testkid",

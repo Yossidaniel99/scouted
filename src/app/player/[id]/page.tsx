@@ -8,6 +8,8 @@ import { getSessionUser } from "@/lib/auth";
 import { Money } from "@/components/Money";
 import { formatPlayMoney, formatPct } from "@/lib/format";
 import { getMergedPlayerRedirect, getPlayerDetailById } from "@/lib/market-db";
+import { isVisibleLeague } from "@/lib/club-meta";
+import { extraLeaguesEnabled } from "@/lib/extra-leagues-flag";
 import type { DailyValuationResult } from "@/lib/valuation";
 import { isMediaEnabled } from "@/lib/media-flag";
 import { getNewsFeed, newsForPlayer } from "@/lib/news";
@@ -32,6 +34,7 @@ export default async function PlayerPage({
   const { player, matchLog, priceHistory, priorSeasons, career } = detail;
   const [user, newsFeed] = await Promise.all([getSessionUser(), getNewsFeed()]);
   const holding = user ? await getHolding(user.id, player.id) : null;
+  if (!isVisibleLeague(player.leagueId, extraLeaguesEnabled()) && !holding) notFound();
   const newsItems = newsForPlayer(newsFeed, player.id);
   const showMedia = isMediaEnabled();
 
@@ -302,7 +305,7 @@ export default async function PlayerPage({
       {/* Rich Season Stats */}
       <div className="card" style={{ padding: 16, display: "grid", gap: 12 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
-          <strong>2026 Season Stats</strong>
+          <strong>Current season stats</strong>
           <span className="muted" style={{ fontSize: 12 }}>
             Current season
           </span>

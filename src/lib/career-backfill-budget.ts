@@ -6,7 +6,7 @@ import { API_FOOTBALL_RESERVE, apiFootballDailyCap } from "./api-football-usage"
  * A heavy match day can spend ~220 fixture-player calls plus standings,
  * fixtures, injuries, and a weekly squad sweep.
  */
-export const CAREER_BACKFILL_DAILY_OPS_RESERVE = 800;
+export const CAREER_BACKFILL_DAILY_OPS_RESERVE = 1600;
 
 export const CAREER_BACKFILL_SLICE = 40;
 

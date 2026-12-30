@@ -9,6 +9,8 @@ import { isMediaEnabled } from "@/lib/media-flag";
 import { careerBackfillProgress, careerBackfillRuntime } from "@/lib/career-backfill";
 import { CAREER_BACKFILL_DAILY_OPS_RESERVE, careerBackfillBudget } from "@/lib/career-backfill-budget";
 import { ensureRefreshLoop } from "@/lib/refresh";
+import { extraLeaguesEnabled } from "@/lib/extra-leagues-flag";
+import { calibrationSummary, readCalibrationReport } from "@/lib/league-calibration";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -158,6 +160,8 @@ export async function GET(request: Request) {
           rssMb: Math.round(mem.rss / 1024 / 1024),
           heapUsedMb: Math.round(mem.heapUsed / 1024 / 1024),
         },
+        extraLeaguesEnabled: extraLeaguesEnabled(),
+        leagueCalibration: calibrationSummary(await readCalibrationReport()),
         syncState: syncState[0] ?? null,
       },
       { headers: { "cache-control": "no-store" } },
