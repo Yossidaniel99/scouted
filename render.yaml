@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: scouted
+    runtime: node
+    plan: free
+    region: oregon
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: scouted-db
+          property: connectionString
+      - key: API_FOOTBALL_KEY
+        sync: false
+
+databases:
+  - name: scouted-db
+    databaseName: scouted
+    plan: free
+    region: oregon

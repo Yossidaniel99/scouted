@@ -1,0 +1,38 @@
+import { getSessionUser, hitRateLimit } from "@/lib/auth";
+import { isTrustedBrowserWrite, jsonError, readJsonBody } from "@/lib/http";
+import { executeTrade, TradeError } from "@/lib/trade";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function POST(request: Request) {
+  if (!isTrustedBrowserWrite(request)) return jsonError("Forbidden", 403);
+  const user = await getSessionUser();
+  if (!user) return jsonError("Pick a nickname to trade", 401);
+
+  const limited = await hitRateLimit(`trade:${user.id}`, 40, 60 * 1000);
+  if (limited) return jsonError("Slow down — too many trades this minute", 429);
+
+  const body = await readJsonBody<{
+    playerId?: unknown;
+    side?: unknown;
+    shares?: unknown;
+  }>(request);
+  const playerId = typeof body?.playerId === "string" ? body.playerId : "";
+  const side = body?.side === "buy" || body?.side === "sell" ? body.side : null;
+  const shares = typeof body?.shares === "number" ? body.shares : Number(body?.shares);
+  if (!playerId || !side) return jsonError("Invalid trade", 400);
+
+  try {
+    const result = await executeTrade({
+      userId: user.id,
+      playerId,
+      side,
+      shares,
+    });
+    return Response.json(result, { headers: { "cache-control": "no-store" } });
+  } catch (error) {
+    if (error instanceof TradeError) return jsonError(error.message, error.status);
+    throw error;
+  }
+}

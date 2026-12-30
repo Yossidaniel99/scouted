@@ -1,1 +1,28 @@
-# scouted
+# Scouted
+
+A free soccer-player stock market. Pick a nickname, get 10,000 play coins, and buy or sell shares in stars and young prospects. No account password and no sign-in beyond the nickname.
+
+Share prices are a play-money simulation. Daily movement includes labelled simulated drift. Real adjustments are applied only from sourced match facts and published headlines. Injuries and match ratings appear only when `API_FOOTBALL_KEY` is set.
+
+## Local
+
+```bash
+npm install
+env -u DATABASE_URL npm run dev
+```
+
+Without `DATABASE_URL`, the app uses a local PGlite database. With `DATABASE_URL`, it uses Postgres and creates tables on boot.
+
+## Render
+
+This repo includes `render.yaml` for a free web service and a free Postgres database.
+
+- Runtime: Node
+- Build command: `npm ci && npm run build`
+- Start command: `npm start`
+- Health check path: `/healthz`
+- Required env: `DATABASE_URL`
+- Optional env: `API_FOOTBALL_KEY`
+- Render sets `PORT`. The app listens on `0.0.0.0:$PORT`.
+
+`npm start` applies `migrations/*.sql` before the server starts. `API_FOOTBALL_KEY` can be left empty. Free Render Postgres expires after 30 days, and a free web service spins down after inactivity.
