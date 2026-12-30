@@ -17,10 +17,15 @@ export async function POST(request: Request) {
     playerId?: unknown;
     side?: unknown;
     shares?: unknown;
+    idempotencyKey?: unknown;
   }>(request);
   const playerId = typeof body?.playerId === "string" ? body.playerId : "";
   const side = body?.side === "buy" || body?.side === "sell" ? body.side : null;
   const shares = typeof body?.shares === "number" ? body.shares : Number(body?.shares);
+  const headerIdem = request.headers.get("idempotency-key")?.trim();
+  const bodyIdem =
+    typeof body?.idempotencyKey === "string" ? body.idempotencyKey.trim() : "";
+  const idempotencyKey = bodyIdem || headerIdem || undefined;
   if (!playerId || !side) return jsonError("Invalid trade", 400);
 
   try {
@@ -29,6 +34,7 @@ export async function POST(request: Request) {
       playerId,
       side,
       shares,
+      idempotencyKey,
     });
     return Response.json(result, { headers: { "cache-control": "no-store" } });
   } catch (error) {

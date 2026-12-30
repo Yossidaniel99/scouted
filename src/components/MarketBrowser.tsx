@@ -1,131 +1,291 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import type { QuoteCardData } from "@/lib/market";
-import { LEAGUES, POSITIONS } from "@/lib/players";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { TOP_5_LEAGUES, type PositionGroup } from "@/lib/club-meta";
+import type {
+  AgeFilter,
+  ClubOption,
+  MarketSort,
+  MarketTab,
+  PlayerCardItem,
+} from "@/lib/market-db";
 import { QuoteRow } from "./QuoteRow";
 
-export function MarketBrowser({
-  quotes,
-  initialProspects = false,
-}: {
-  quotes: QuoteCardData[];
-  initialProspects?: boolean;
-}) {
-  const [query, setQuery] = useState("");
-  const [position, setPosition] = useState("ALL");
-  const [league, setLeague] = useState("ALL");
-  const [age, setAge] = useState("ALL");
-  const [prospectsOnly, setProspectsOnly] = useState(initialProspects);
-  const [sort, setSort] = useState<"movers" | "price" | "potential">("movers");
+const TABS: Array<{ id: MarketTab; label: string }> = [
+  { id: "all", label: "All players" },
+  { id: "hot", label: "Hot (7d)" },
+  { id: "u23", label: "U23" },
+  { id: "movers", label: "Top movers" },
+];
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const rows = quotes.filter((quote) => {
-      if (prospectsOnly && !quote.player.prospect) return false;
-      if (position !== "ALL" && quote.player.position !== position) return false;
-      if (league !== "ALL" && quote.player.league !== league) return false;
-      if (age === "U19" && quote.age > 19) return false;
-      if (age === "U21" && quote.age > 21) return false;
-      if (age === "23+" && quote.age < 23) return false;
-      if (!q) return true;
-      return (
-        quote.player.name.toLowerCase().includes(q) ||
-        quote.player.club.toLowerCase().includes(q) ||
-        quote.player.nation.toLowerCase().includes(q)
-      );
-    });
-    rows.sort((a, b) => {
-      if (sort === "price") return b.price - a.price;
-      if (sort === "potential") return b.player.potential - a.player.potential;
-      return Math.abs(b.changePct) - Math.abs(a.changePct);
-    });
-    return rows;
-  }, [quotes, query, position, league, age, prospectsOnly, sort]);
+const POSITIONS: Array<PositionGroup | "ALL"> = ["ALL", "GK", "DF", "MF", "FW"];
+
+const AGES: Array<{ id: AgeFilter; label: string }> = [
+  { id: "all", label: "Any age" },
+  { id: "u21", label: "U21" },
+  { id: "u23", label: "U23" },
+  { id: "24-27", label: "24–27" },
+  { id: "28+", label: "28+" },
+];
+
+export function MarketBrowser({
+  items,
+  total,
+  page,
+  totalPages,
+  clubs,
+  showMedia,
+  basePath = "/market",
+  current,
+}: {
+  items: PlayerCardItem[];
+  total: number;
+  page: number;
+  totalPages: number;
+  clubs: ClubOption[];
+  showMedia: boolean;
+  basePath?: string;
+  current: {
+    tab: MarketTab;
+    q: string;
+    leagueId: number | null;
+    clubId: number | null;
+    position: PositionGroup | "ALL";
+    age: AgeFilter;
+    sort: MarketSort;
+  };
+}) {
+  const router = useRouter();
+  const [searchInput, setSearchInput] = useState(current.q);
+
+  function navigate(next: Partial<typeof current> & { page?: number }) {
+    const merged = {
+      ...current,
+      ...next,
+    };
+    const params = new URLSearchParams();
+    if (merged.tab !== "all") params.set("tab", merged.tab);
+    if (merged.q.trim()) params.set("q", merged.q.trim());
+    if (merged.leagueId) params.set("league", String(merged.leagueId));
+    if (merged.clubId) params.set("club", String(merged.clubId));
+    if (merged.position !== "ALL") params.set("pos", merged.position);
+    if (merged.age !== "all" && merged.tab !== "u23") params.set("age", merged.age);
+    if (merged.sort !== "price_desc" && merged.tab === "all") {
+      params.set("sort", merged.sort);
+    }
+    const targetPage = next.page ?? 1;
+    if (targetPage > 1) params.set("page", String(targetPage));
+    const qs = params.toString();
+    router.push(qs ? `${basePath}?${qs}` : basePath);
+  }
 
   return (
     <div style={{ display: "grid", gap: 12 }}>
-      <input
-        className="field"
-        placeholder="Search players, clubs, nations"
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-      />
-      <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 4 }}>
-        <button
-          type="button"
-          className="chip"
-          data-active={prospectsOnly ? "true" : "false"}
-          onClick={() => setProspectsOnly((value) => !value)}
-        >
-          Prospects
-        </button>
-        {["ALL", "U19", "U21", "23+"].map((value) => (
+      {/* Tabs */}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        {TABS.map((t) => (
           <button
-            key={value}
+            key={t.id}
             type="button"
             className="chip"
-            data-active={age === value ? "true" : "false"}
-            onClick={() => setAge(value)}
+            data-active={current.tab === t.id}
+            onClick={() => navigate({ tab: t.id, page: 1 })}
           >
-            {value === "ALL" ? "Any age" : value}
+            {t.label}
           </button>
         ))}
       </div>
-      <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 4 }}>
-        <button
-          type="button"
-          className="chip"
-          data-active={position === "ALL" ? "true" : "false"}
-          onClick={() => setPosition("ALL")}
-        >
-          All positions
+
+      {/* Search */}
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          navigate({ q: searchInput, page: 1 });
+        }}
+        style={{ display: "flex", gap: 8 }}
+      >
+        <input
+          className="input"
+          type="search"
+          placeholder="Search player, club, or nation"
+          value={searchInput}
+          onChange={(event) => setSearchInput(event.target.value)}
+        />
+        <button type="submit" className="chip" data-active="true">
+          Search
         </button>
-        {POSITIONS.map((value) => (
+        {current.q && (
           <button
-            key={value}
             type="button"
             className="chip"
-            data-active={position === value ? "true" : "false"}
-            onClick={() => setPosition(value)}
+            onClick={() => {
+              setSearchInput("");
+              navigate({ q: "", page: 1 });
+            }}
           >
-            {value}
+            Clear
           </button>
-        ))}
-      </div>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+        )}
+      </form>
+
+      {/* Filters */}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         <select
-          className="field"
-          value={league}
-          onChange={(event) => setLeague(event.target.value)}
+          className="input"
+          aria-label="League"
+          style={{ width: "auto", minWidth: 150 }}
+          value={current.leagueId ?? ""}
+          onChange={(event) => {
+            const val = event.target.value ? Number(event.target.value) : null;
+            navigate({ leagueId: val, clubId: null, page: 1 });
+          }}
         >
-          <option value="ALL">All leagues</option>
-          {LEAGUES.map((value) => (
-            <option key={value} value={value}>
-              {value}
+          <option value="">All top 5 leagues</option>
+          {TOP_5_LEAGUES.map((l) => (
+            <option key={l.id} value={l.id}>
+              {l.flag} {l.name}
             </option>
           ))}
         </select>
-        <select
-          className="field"
-          value={sort}
-          onChange={(event) =>
-            setSort(event.target.value as "movers" | "price" | "potential")
-          }
-        >
-          <option value="movers">Biggest movers</option>
-          <option value="price">Highest price</option>
-          <option value="potential">Highest potential</option>
-        </select>
+
+        {clubs.length > 0 && (
+          <select
+            className="input"
+            aria-label="Club"
+            style={{ width: "auto", minWidth: 150 }}
+            value={current.clubId ?? ""}
+            onChange={(event) => {
+              const val = event.target.value ? Number(event.target.value) : null;
+              navigate({ clubId: val, page: 1 });
+            }}
+          >
+            <option value="">All clubs ({clubs.length})</option>
+            {clubs.map((c) => (
+              <option key={c.apiTeamId} value={c.apiTeamId}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        )}
+
+        <div style={{ display: "flex", gap: 4 }}>
+          {POSITIONS.map((pos) => (
+            <button
+              key={pos}
+              type="button"
+              className="chip"
+              data-active={current.position === pos}
+              onClick={() => navigate({ position: pos, page: 1 })}
+            >
+              {pos}
+            </button>
+          ))}
+        </div>
+
+        {current.tab !== "u23" && (
+          <select
+            className="input"
+            aria-label="Age"
+            style={{ width: "auto" }}
+            value={current.age}
+            onChange={(event) =>
+              navigate({ age: event.target.value as AgeFilter, page: 1 })
+            }
+          >
+            {AGES.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.label}
+              </option>
+            ))}
+          </select>
+        )}
+
+        {current.tab === "all" && (
+          <select
+            className="input"
+            aria-label="Sort"
+            style={{ width: "auto" }}
+            value={current.sort}
+            onChange={(event) =>
+              navigate({ sort: event.target.value as MarketSort, page: 1 })
+            }
+          >
+            <option value="price_desc">Price: High → Low</option>
+            <option value="price_asc">Price: Low → High</option>
+            <option value="rating_desc">Recent Rating: High → Low</option>
+            <option value="change_desc">Top Gainers</option>
+            <option value="change_asc">Top Fallers</option>
+            <option value="hot">Most Traded (7d)</option>
+          </select>
+        )}
       </div>
-      <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-        {filtered.length} players
-      </p>
+
+      {/* Count & Pagination header */}
+      <div
+        className="muted"
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          fontSize: 13,
+        }}
+      >
+        <span>
+          {total.toLocaleString()} player{total === 1 ? "" : "s"} · page {page} of{" "}
+          {totalPages}
+        </span>
+      </div>
+
+      {/* Rows */}
       <div style={{ display: "grid", gap: 8 }}>
-        {filtered.map((quote) => (
-          <QuoteRow key={quote.player.id} quote={quote} />
-        ))}
+        {items.length === 0 ? (
+          <div className="card" style={{ padding: 20, textAlign: "center" }}>
+            <p className="muted" style={{ margin: 0 }}>
+              No players match these filters.
+            </p>
+          </div>
+        ) : (
+          items.map((item) => (
+            <QuoteRow key={item.id} quote={item} showMedia={showMedia} />
+          ))
+        )}
       </div>
+
+      {/* Pagination controls */}
+      {totalPages > 1 && (
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 8,
+            paddingTop: 6,
+          }}
+        >
+          <button
+            type="button"
+            className="chip"
+            disabled={page <= 1}
+            onClick={() => navigate({ page: Math.max(1, page - 1) })}
+            style={{ opacity: page <= 1 ? 0.45 : 1 }}
+          >
+            ← Previous
+          </button>
+          <span className="muted" style={{ fontSize: 13 }}>
+            Page {page} / {totalPages}
+          </span>
+          <button
+            type="button"
+            className="chip"
+            disabled={page >= totalPages}
+            onClick={() => navigate({ page: Math.min(totalPages, page + 1) })}
+            style={{ opacity: page >= totalPages ? 0.45 : 1 }}
+          >
+            Next →
+          </button>
+        </div>
+      )}
     </div>
   );
 }

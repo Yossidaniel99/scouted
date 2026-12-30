@@ -1,14 +1,19 @@
-import { withRefreshLock } from "./db";
+import { asNumber, sql, withRefreshLock } from "./db";
 import { apiFootballKey, refreshFootballFeed, type FootballFeed } from "./football";
 import { refreshNewsFeed } from "./news";
-import { mostRecentSlot, nextSlot } from "./schedule";
-import { readSnapshot } from "./snapshots";
 import {
   markRefreshAttempt,
   markRefreshSuccess,
   nextTrackedPostMatchAt,
   readRefreshState,
 } from "./refresh-state";
+import { mostRecentSlot, nextSlot } from "./schedule";
+import { readSnapshot } from "./snapshots";
+import {
+  runUniverseSync,
+  seedLegacyPlayersIfNeeded,
+  syncPricesFromPriceHistory,
+} from "./universe-sync";
 
 type RefreshDecision = {
   needed: boolean;
@@ -39,11 +44,18 @@ function state(): RefreshLoopState {
 }
 
 export async function refreshDecision(now = new Date()): Promise<RefreshDecision> {
-  const [football, news, refreshState] = await Promise.all([
+  const [football, news, refreshState, universeCountRows] = await Promise.all([
     readSnapshot("football"),
     readSnapshot("news"),
     readRefreshState(),
+    sql<{ cnt: string | number }>(
+      "select count(*) as cnt from players where active = true and api_player_id is not null",
+    ).catch(() => [{ cnt: 0 }]),
   ]);
+
+  if (apiFootballKey() && asNumber(universeCountRows[0]?.cnt ?? 0) < 500) {
+    return { needed: true, reason: "universe-missing" };
+  }
   if (!football || !news) {
     return { needed: true, reason: "missing-snapshot" };
   }
@@ -58,18 +70,10 @@ export async function refreshDecision(now = new Date()): Promise<RefreshDecision
   if (!Number.isFinite(lastSuccess)) {
     return { needed: true, reason: "never-succeeded" };
   }
-  // A key was added after the stored football snapshot was written without one
-  // (or API-Football never produced data). Fetch it now instead of waiting for the next slot.
   if (apiFootballKey()) {
     const feed = football.payload as Partial<FootballFeed> | null;
     if (!feed?.apiFootballKeyPresent || !feed.apiFootballUpdatedAt) {
       return { needed: true, reason: "api-football-missing" };
-    }
-    // Snapshots written before per-player recent ratings have no fixture label.
-    // Refresh once so ratings are not stuck on the old 8-day window until the next slot.
-    const games = feed.games ?? [];
-    if (games.length > 0 && !games.some((game) => Boolean(game.fixture))) {
-      return { needed: true, reason: "recent-ratings-missing" };
     }
   }
   const slot = mostRecentSlot(now);
@@ -84,7 +88,6 @@ export async function refreshDecision(now = new Date()): Promise<RefreshDecision
   }
   return { needed: false, reason: "current" };
 }
-
 
 export function ensureRefreshLoop(): void {
   if (process.env.NEXT_PHASE === "phase-production-build") return;
@@ -111,6 +114,13 @@ function scheduleRetry(delay = RETRY_DELAY_MS): void {
 
 async function bootRefreshLoop(): Promise<void> {
   try {
+    await seedLegacyPlayersIfNeeded();
+  } catch (error) {
+    console.error(
+      `[refresh] legacy seed failed: ${error instanceof Error ? error.message : "unknown error"}`,
+    );
+  }
+  try {
     const decision = await refreshDecision();
     if (decision.needed) {
       await runRefresh(`boot:${decision.reason}`);
@@ -126,9 +136,11 @@ async function bootRefreshLoop(): Promise<void> {
   try {
     const { recordDailyPrices } = await import("./market");
     await recordDailyPrices();
+    await syncPricesFromPriceHistory();
   } catch (error) {
     console.error(
-      "[price-history] recording failed: " + (error instanceof Error ? error.message : "unknown error"),
+      "[price-history] recording failed: " +
+        (error instanceof Error ? error.message : "unknown error"),
     );
   }
   await armNextWake();
@@ -191,7 +203,6 @@ export async function runRefresh(reason: string): Promise<void> {
   if (current.running) return current.running;
   current.running = (async () => {
     const acquired = await withRefreshLock(async () => {
-      // Another process may have completed the refresh while this one waited.
       const decision = await refreshDecision();
       if (!decision.needed) {
         console.log("[refresh] skip; snapshot is current");
@@ -228,11 +239,15 @@ export async function runRefresh(reason: string): Promise<void> {
           }`,
         );
       });
-      const [newsResult, footballResult] = await Promise.allSettled([
+
+      const universeOnly = decision.reason === "universe-missing";
+      const [newsResult, universeResult, legacyFootballResult] = await Promise.allSettled([
         news ? refreshNewsFeed() : Promise.resolve(null),
-        football ? refreshFootballFeed() : Promise.resolve(null),
+        football && apiFootballKey() ? runUniverseSync() : Promise.resolve(null),
+        football && !universeOnly ? refreshFootballFeed() : Promise.resolve(null),
       ]);
-      for (const result of [newsResult, footballResult]) {
+
+      for (const result of [newsResult, universeResult, legacyFootballResult]) {
         if (result.status === "rejected") {
           const message =
             result.reason instanceof Error ? result.reason.message : "unknown error";
@@ -240,7 +255,8 @@ export async function runRefresh(reason: string): Promise<void> {
         }
       }
       const newsFailed = newsResult.status === "rejected";
-      const footballFailed = footballResult.status === "rejected";
+      const footballFailed =
+        universeResult.status === "rejected" || legacyFootballResult.status === "rejected";
       if (!newsFailed && !footballFailed) {
         const nextPostMatchAt = await nextTrackedPostMatchAt();
         await markRefreshSuccess(reason, nextPostMatchAt);
@@ -259,9 +275,11 @@ export async function runRefresh(reason: string): Promise<void> {
       try {
         const { recordDailyPrices } = await import("./market");
         await recordDailyPrices();
+        await syncPricesFromPriceHistory();
       } catch (error) {
         console.error(
-          "[price-history] recording failed: " + (error instanceof Error ? error.message : "unknown error"),
+          "[price-history] recording failed: " +
+            (error instanceof Error ? error.message : "unknown error"),
         );
       }
       console.log(`[refresh] done (${reason})`);

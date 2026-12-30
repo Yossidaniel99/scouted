@@ -1,14 +1,20 @@
 import Link from "next/link";
 import { formatCoins, formatPct } from "@/lib/format";
-import type { QuoteCardData } from "@/lib/market";
+import type { PlayerCardItem } from "@/lib/market-db";
 import { PlayerAvatar } from "./PlayerAvatar";
 import { Sparkline } from "./Sparkline";
 
-export function QuoteRow({ quote }: { quote: QuoteCardData }) {
+export function QuoteRow({
+  quote,
+  showMedia = false,
+}: {
+  quote: PlayerCardItem;
+  showMedia?: boolean;
+}) {
   const up = quote.changePct >= 0;
   return (
     <Link
-      href={`/player/${quote.player.id}`}
+      href={`/player/${quote.id}`}
       className="card"
       style={{
         display: "grid",
@@ -18,17 +24,102 @@ export function QuoteRow({ quote }: { quote: QuoteCardData }) {
         padding: "12px 14px",
       }}
     >
-      <PlayerAvatar player={quote.player} />
+      <PlayerAvatar
+        initials={quote.initials}
+        clubColor={quote.clubColor}
+        name={quote.name}
+        shirtNumber={quote.shirtNumber}
+        photoUrl={quote.photoUrl}
+        showMedia={showMedia}
+      />
       <div style={{ minWidth: 0 }}>
-        <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
-          <strong style={{ letterSpacing: "-0.02em" }}>{quote.player.shortName}</strong>
+        <div
+          style={{
+            display: "flex",
+            gap: 6,
+            alignItems: "baseline",
+            flexWrap: "wrap",
+          }}
+        >
+          <strong style={{ letterSpacing: "-0.02em" }}>{quote.shortName}</strong>
           <span className="muted" style={{ fontSize: 12 }}>
-            {quote.player.flag} {quote.player.position}
+            {quote.flag ? `${quote.flag} ` : ""}
+            {quote.position}
           </span>
+          {quote.recentAvgRating != null && (
+            <span
+              style={{
+                fontSize: 11,
+                fontWeight: 700,
+                padding: "1px 6px",
+                borderRadius: 999,
+                background: "rgba(182, 243, 62, 0.12)",
+                color: "var(--lime)",
+              }}
+            >
+              {quote.recentAvgRating.toFixed(1)} avg
+            </span>
+          )}
+          {quote.injured && (
+            <span
+              style={{
+                fontSize: 11,
+                fontWeight: 700,
+                padding: "1px 6px",
+                borderRadius: 999,
+                background: "rgba(255, 92, 92, 0.14)",
+                color: "#ff7b7b",
+              }}
+            >
+              Injured
+            </span>
+          )}
+          {!quote.active && (
+            <span
+              style={{
+                fontSize: 11,
+                fontWeight: 700,
+                padding: "1px 6px",
+                borderRadius: 999,
+                background: "rgba(255, 255, 255, 0.08)",
+                color: "var(--muted)",
+              }}
+            >
+              Sell only
+            </span>
+          )}
         </div>
-        <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-          {quote.player.clubShort} · {quote.age}y
-          {quote.player.prospect ? " · prospect" : ""}
+        <div
+          className="muted"
+          style={{
+            fontSize: 12,
+            marginTop: 2,
+            display: "flex",
+            alignItems: "center",
+            gap: 5,
+            flexWrap: "wrap",
+          }}
+        >
+          {showMedia && quote.clubLogoUrl && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={quote.clubLogoUrl}
+              alt=""
+              width={14}
+              height={14}
+              loading="lazy"
+              style={{ width: 14, height: 14, objectFit: "contain" }}
+            />
+          )}
+          <span>{quote.clubShort}</span>
+          <span>·</span>
+          <span>{quote.league}</span>
+          {quote.age != null && (
+            <>
+              <span>·</span>
+              <span>{quote.age}y</span>
+            </>
+          )}
         </div>
       </div>
       <div style={{ textAlign: "right" }}>

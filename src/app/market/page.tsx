@@ -1,25 +1,115 @@
 import { LiveDataNote } from "@/components/LiveDataNote";
 import { MarketBrowser } from "@/components/MarketBrowser";
-import { formatDataUpdatedAt, getMarket, toQuoteCard } from "@/lib/market";
+import type { PositionGroup } from "@/lib/club-meta";
+import { formatDataUpdatedAt } from "@/lib/market";
+import {
+  queryMarketPlayers,
+  type AgeFilter,
+  type MarketSort,
+  type MarketTab,
+} from "@/lib/market-db";
+import { isMediaEnabled } from "@/lib/media-flag";
+import { ensureRefreshLoop } from "@/lib/refresh";
+import { readRefreshState } from "@/lib/refresh-state";
 
-export default async function MarketPage() {
-  const market = await getMarket();
+export const dynamic = "force-dynamic";
+
+type RawSearchParams = Record<string, string | string[] | undefined>;
+
+function first(val: string | string[] | undefined): string {
+  return Array.isArray(val) ? (val[0] ?? "") : (val ?? "");
+}
+
+function parseTab(raw: string): MarketTab {
+  return raw === "hot" || raw === "u23" || raw === "movers" ? raw : "all";
+}
+
+function parsePos(raw: string): PositionGroup | "ALL" {
+  return raw === "GK" || raw === "DF" || raw === "MF" || raw === "FW" ? raw : "ALL";
+}
+
+function parseAge(raw: string): AgeFilter {
+  return raw === "u21" || raw === "u23" || raw === "24-27" || raw === "28+"
+    ? raw
+    : "all";
+}
+
+function parseSort(raw: string): MarketSort {
+  return raw === "price_asc" ||
+    raw === "change_desc" ||
+    raw === "change_asc" ||
+    raw === "rating_desc" ||
+    raw === "hot"
+    ? raw
+    : "price_desc";
+}
+
+export default async function MarketPage({
+  searchParams,
+}: {
+  searchParams: Promise<RawSearchParams>;
+}) {
+  ensureRefreshLoop();
+  const sp = await searchParams;
+  const tab = parseTab(first(sp.tab));
+  const q = first(sp.q).slice(0, 80);
+  const leagueRaw = Number(first(sp.league));
+  const leagueId = Number.isInteger(leagueRaw) && leagueRaw > 0 ? leagueRaw : null;
+  const clubRaw = Number(first(sp.club));
+  const clubId = Number.isInteger(clubRaw) && clubRaw > 0 ? clubRaw : null;
+  const position = parsePos(first(sp.pos));
+  const age = parseAge(first(sp.age));
+  const sort = parseSort(first(sp.sort));
+  const pageRaw = Number(first(sp.page));
+  const page = Number.isInteger(pageRaw) && pageRaw > 0 ? pageRaw : 1;
+
+  const [result, refreshState] = await Promise.all([
+    queryMarketPlayers({
+      tab,
+      q,
+      leagueId,
+      clubId,
+      position,
+      age,
+      sort,
+      page,
+      pageSize: 30,
+    }),
+    readRefreshState(),
+  ]);
+
+  const showMedia = isMediaEnabled();
+
   return (
     <div style={{ display: "grid", gap: 14, paddingTop: 8 }}>
       <div>
         <h1 style={{ margin: 0, letterSpacing: "-0.04em" }}>Market</h1>
         <p className="muted" style={{ margin: "6px 0 0" }}>
-          Same prices for every scout · {market.asOf} UTC · simulated drift plus
-          sourced facts only
-        </p>
-        <p className="muted" style={{ margin: "6px 0 0" }}>
-          {`data updated at ${formatDataUpdatedAt(market.dataUpdatedAt)}`}
+          Top 5 European leagues · play money only · data updated at{" "}
+          {formatDataUpdatedAt(refreshState.lastSuccessAt)}
         </p>
         <div style={{ marginTop: 10 }}>
-          <LiveDataNote show={market.liveDataLoading} />
+          <LiveDataNote show={result.total <= 48 && !refreshState.lastSuccessAt} />
         </div>
       </div>
-      <MarketBrowser quotes={market.quotes.map(toQuoteCard)} />
+
+      <MarketBrowser
+        items={result.items}
+        total={result.total}
+        page={result.page}
+        totalPages={result.totalPages}
+        clubs={result.clubs}
+        showMedia={showMedia}
+        current={{
+          tab,
+          q,
+          leagueId,
+          clubId,
+          position,
+          age,
+          sort,
+        }}
+      />
     </div>
   );
 }
