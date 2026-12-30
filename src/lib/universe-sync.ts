@@ -26,6 +26,7 @@ import { asNumber, sql, withTransaction } from "./db";
 import { getNewsFeed } from "./news";
 import { buildSeasonBaseline, evaluatePlayerDaily, MODEL_META, stepDailyPrice, MODEL_ROLLOUT_DAYS, type PriceReset, type RecentFormInput, type SeasonStatSlice, type SourcedNewsInput } from "./valuation";
 import { loadPriorSeasonStatsIfNeeded } from "./prior-seasons";
+import { repairDisplayedQuotesFromHistory } from "./quote-repair";
 import { envUrl, fetchWithTimeout } from "./external-fetch";
 import { apiFootballKey } from "./football";
 import { PLAYERS, type Player as LegacyPlayer } from "./players";
@@ -1642,14 +1643,24 @@ async function publishDailyValuationsNow(
       }
     }
 
+    if (origin === "reset") {
+      // A model reset rebaselines the quote. It is not a market move.
+      evalRes.changePct = 0;
+      evalRes.prevPrice = evalRes.dailyPrice;
+    }
+
     const weekBase = prior?.week_price != null ? asNumber(prior.week_price) : null;
     const weekChangePct =
-      weekBase != null && weekBase > 0
-        ? Math.round(((evalRes.dailyPrice - weekBase) / weekBase) * 10000) / 100
-        : evalRes.changePct;
+      origin === "reset"
+        ? 0
+        : weekBase != null && weekBase > 0
+          ? Math.round(((evalRes.dailyPrice - weekBase) / weekBase) * 10000) / 100
+          : evalRes.changePct;
 
     const priorSpark = sparkByPid.get(p.id) ?? [];
-    const spark = [...priorSpark.slice(-13), evalRes.dailyPrice];
+    const spark = origin === "reset"
+      ? [evalRes.dailyPrice, evalRes.dailyPrice]
+      : [...priorSpark.slice(-13), evalRes.dailyPrice];
     if (spark.length === 1) spark.unshift(evalRes.dailyPrice);
 
     computed.push({
@@ -1751,6 +1762,15 @@ async function publishDailyValuationsNow(
       [asOfDate],
     );
   });
+
+  try {
+    await repairDisplayedQuotesFromHistory();
+  } catch (error) {
+    console.warn(
+      "[valuation] quote rebaseline failed:",
+      error instanceof Error ? error.message : String(error),
+    );
+  }
 
   console.log(`[valuation] atomically published ${computed.length} player valuations for ${asOfDate}`);
   return { valued: computed.length };

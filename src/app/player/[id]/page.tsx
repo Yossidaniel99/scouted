@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound, permanentRedirect } from "next/navigation";
-import { PlayerAvatar } from "@/components/PlayerAvatar";
+import { CareerValueChart } from "@/components/CareerValueChart";
+import { PlayerCollectibleCard } from "@/components/PlayerCollectibleCard";
 import { PriceChart } from "@/components/Sparkline";
 import { TradePanel } from "@/components/TradePanel";
 import { getSessionUser } from "@/lib/auth";
@@ -26,7 +27,7 @@ export default async function PlayerPage({
   const detail = await getPlayerDetailById(id);
   if (!detail) notFound();
 
-  const { player, matchLog, priceHistory, priorSeasons } = detail;
+  const { player, matchLog, priceHistory, priorSeasons, career } = detail;
   const [user, newsFeed] = await Promise.all([getSessionUser(), getNewsFeed()]);
   const holding = user ? await getHolding(user.id, player.id) : null;
   const newsItems = newsForPlayer(newsFeed, player.id);
@@ -53,17 +54,38 @@ export default async function PlayerPage({
       </Link>
 
       {/* Header */}
-      <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
-        <PlayerAvatar
-          initials={player.initials}
-          clubColor={player.clubColor}
-          name={player.name}
-          shirtNumber={player.shirtNumber}
-          photoUrl={player.photoUrl}
+      <div
+        style={{
+          display: "flex",
+          gap: 16,
+          alignItems: "center",
+          flexWrap: "wrap",
+        }}
+      >
+        <PlayerCollectibleCard
+          variant="hero"
           showMedia={showMedia}
-          size={64}
+          player={{
+            name: player.name,
+            shortName: player.shortName,
+            initials: player.initials,
+            position: player.position,
+            flag: player.flag,
+            nationality: player.nationality,
+            club: player.club,
+            clubShort: player.clubShort,
+            clubColor: player.clubColor,
+            clubLogoUrl: player.clubLogoUrl,
+            photoUrl: player.photoUrl,
+            shirtNumber: player.shirtNumber,
+            modelValue: player.modelValue,
+            seasonRating: player.season.rating,
+            seasonMinutes: player.season.minutes,
+            seasonGoals: player.season.goals,
+            seasonAssists: player.season.assists,
+          }}
         />
-        <div style={{ minWidth: 0 }}>
+        <div style={{ minWidth: 0, flex: "1 1 180px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <h1 style={{ margin: 0, letterSpacing: "-0.04em", fontSize: 28 }}>
               {player.name}
@@ -125,6 +147,9 @@ export default async function PlayerPage({
               </>
             )}
           </div>
+          <p className="muted" style={{ margin: "10px 0 0", fontSize: 12, lineHeight: 1.45 }}>
+            Card overall is a 40–99 display score from Exchange XI Value, not an EA Sports FC rating.
+          </p>
         </div>
       </div>
 
@@ -180,11 +205,19 @@ export default async function PlayerPage({
             const reset = (h.factors as DailyValuationResult).reset;
             return reset ? (
               <p key={h.date} className="muted" style={{ margin: "10px 0 0", fontSize: 12, lineHeight: 1.45 }}>
-                {h.date} · {reset.note}
+                {h.date} · {reset.note} Daily and weekly % changes ignore this reset.
               </p>
             ) : null;
           })}
       </div>
+
+      <CareerValueChart
+        estimates={career.estimates}
+        live={career.live}
+        transfers={career.transfers}
+        asOf={priceHistory[priceHistory.length - 1]?.date ?? new Date().toISOString().slice(0, 10)}
+        backfillStatus={career.backfillStatus}
+      />
 
       {/* Valuation Breakdown */}
       {breakdown && (

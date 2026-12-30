@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { formatCoins, formatPct } from "@/lib/format";
 import type { PlayerCardItem } from "@/lib/market-db";
-import { PlayerAvatar } from "./PlayerAvatar";
+import { PlayerCollectibleCard } from "./PlayerCollectibleCard";
 import { Sparkline } from "./Sparkline";
 
 export function QuoteRow({
@@ -21,16 +21,28 @@ export function QuoteRow({
         gridTemplateColumns: "auto 1fr auto",
         gap: 12,
         alignItems: "center",
-        padding: "12px 14px",
+        padding: "8px 12px",
       }}
     >
-      <PlayerAvatar
-        initials={quote.initials}
-        clubColor={quote.clubColor}
-        name={quote.name}
-        shirtNumber={quote.shirtNumber}
-        photoUrl={quote.photoUrl}
+      <PlayerCollectibleCard
+        variant="compact"
         showMedia={showMedia}
+        player={{
+          name: quote.name,
+          shortName: quote.shortName,
+          initials: quote.initials,
+          position: quote.position,
+          flag: quote.flag,
+          nationality: quote.nationality,
+          club: quote.club,
+          clubShort: quote.clubShort,
+          clubColor: quote.clubColor,
+          clubLogoUrl: quote.clubLogoUrl,
+          photoUrl: quote.photoUrl,
+          shirtNumber: quote.shirtNumber,
+          modelValue: quote.modelValue,
+          seasonRating: quote.seasonRating,
+        }}
       />
       <div style={{ minWidth: 0 }}>
         <div
@@ -130,7 +142,7 @@ export function QuoteRow({
               {formatPct(quote.changePct)}
             </div>
             <div style={{ marginTop: 4, display: "flex", justifyContent: "flex-end" }}>
-              <Sparkline values={quote.spark} />
+              <Sparkline values={quote.spark} changePct={quote.changePct} />
             </div>
           </>
         ) : (

@@ -1,6 +1,6 @@
 /**
  * Single feature flag controlling whether real player photos and team logos
- * from API-Football are rendered in the UI. Default OFF until licensing is confirmed.
+ * from API-Football are rendered in the UI. Default OFF unless SHOW_MEDIA is set.
  * When OFF, the UI renders initials/club-color avatars and never hotlinks images.
  */
 export function isMediaEnabled(): boolean {
