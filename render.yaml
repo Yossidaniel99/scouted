@@ -18,6 +18,24 @@ services:
         sync: false
       - key: BOTS_ENABLED
         value: "true"
+      - key: AUTH_SECRET
+        sync: false
+      - key: AUTH_TRUST_HOST
+        value: "true"
+      - key: AUTH_URL
+        value: https://scouted-bbka.onrender.com
+      - key: AUTH_GOOGLE_ID
+        sync: false
+      - key: AUTH_GOOGLE_SECRET
+        sync: false
+      - key: AUTH_TWITTER_ID
+        sync: false
+      - key: AUTH_TWITTER_SECRET
+        sync: false
+      - key: AUTH_FACEBOOK_ID
+        sync: false
+      - key: AUTH_FACEBOOK_SECRET
+        sync: false
 
 databases:
   - name: scouted-db

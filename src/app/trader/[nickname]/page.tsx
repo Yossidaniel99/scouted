@@ -30,14 +30,15 @@ export default async function TraderProfilePage({
       </Link>
       <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
         <TraderAvatar
-          nickname={trader.nickname}
+          nickname={trader.displayName}
           isBot={trader.isBot}
           avatarSeed={trader.avatarSeed}
+          avatarUrl={trader.avatarUrl}
           size={56}
         />
         <div>
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-            <h1 style={{ margin: 0, letterSpacing: "-0.04em" }}>{trader.nickname}</h1>
+            <h1 style={{ margin: 0, letterSpacing: "-0.04em" }}>{trader.displayName}</h1>
             {trader.isBot && <BotBadge />}
           </div>
           <p className="muted" style={{ margin: "6px 0 0" }}>

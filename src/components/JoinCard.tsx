@@ -2,18 +2,30 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { SocialSignIn } from "@/components/SocialSignIn";
+import type { EnabledProviders } from "@/lib/oauth-providers";
 
 export function JoinCard({
   compact = false,
   nextPath = "/market",
+  providers,
 }: {
   compact?: boolean;
   nextPath?: string;
+  providers?: EnabledProviders;
 }) {
   const router = useRouter();
   const [nickname, setNickname] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const social = providers ?? {
+    google: false,
+    twitter: false,
+    facebook: false,
+    dev: false,
+  };
+  const showSocial =
+    social.google || social.twitter || social.facebook || social.dev;
 
   async function onSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -40,37 +52,54 @@ export function JoinCard({
   }
 
   return (
-    <form
+    <div
       id="play"
-      onSubmit={onSubmit}
       className="card"
-      style={{ padding: compact ? 16 : 18, display: "grid", gap: 10 }}
+      style={{ padding: compact ? 16 : 18, display: "grid", gap: 12 }}
     >
-      <label htmlFor="nickname" className="muted" style={{ fontSize: 13 }}>
-        Pick a nickname — no password
-      </label>
-      <input
-        id="nickname"
-        className="field"
-        name="nickname"
-        autoComplete="nickname"
-        maxLength={16}
-        placeholder="e.g. wonderkid"
-        value={nickname}
-        onChange={(event) => setNickname(event.target.value)}
-      />
-      <button className="lime-btn" type="submit" disabled={pending}>
-        {pending ? "Opening the market…" : "Play with €10B play money"}
-      </button>
-      {error ? (
-        <p className="down" style={{ margin: 0, fontSize: 13 }}>
-          {error}
-        </p>
-      ) : (
-        <p className="muted" style={{ margin: 0, fontSize: 12 }}>
-          Free simulation. Play money only. Progress stays on this device.
-        </p>
-      )}
-    </form>
+      {showSocial ? (
+        <>
+          <div>
+            <strong>Save your progress</strong>
+            <p className="muted" style={{ margin: "6px 0 0", fontSize: 13 }}>
+              Sign in with Google, X, or Facebook to keep this portfolio on any
+              device.
+            </p>
+          </div>
+          <SocialSignIn providers={social} callbackUrl={nextPath} />
+          <div className="muted" style={{ fontSize: 12, textAlign: "center" }}>
+            or play as a guest
+          </div>
+        </>
+      ) : null}
+      <form onSubmit={onSubmit} style={{ display: "grid", gap: 10 }}>
+        <label htmlFor="nickname" className="muted" style={{ fontSize: 13 }}>
+          Pick a nickname — no password
+        </label>
+        <input
+          id="nickname"
+          className="field"
+          name="nickname"
+          autoComplete="nickname"
+          maxLength={16}
+          placeholder="e.g. nightscout"
+          value={nickname}
+          onChange={(event) => setNickname(event.target.value)}
+        />
+        <button className="lime-btn" type="submit" disabled={pending}>
+          {pending ? "Opening the market…" : "Play with €10B play money"}
+        </button>
+        {error ? (
+          <p className="down" style={{ margin: 0, fontSize: 13 }}>
+            {error}
+          </p>
+        ) : (
+          <p className="muted" style={{ margin: 0, fontSize: 12 }}>
+            Free simulation. Play money only. Guest progress stays on this
+            device until you sign in.
+          </p>
+        )}
+      </form>
+    </div>
   );
 }

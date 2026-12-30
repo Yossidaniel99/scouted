@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { UserAvatar } from "@/components/UserAvatar";
 import type { SessionUser } from "@/lib/auth";
 import { formatPlayMoney, playMoneyTitle } from "@/lib/format";
 
@@ -72,14 +73,17 @@ export function AppShell({
             </nav>
             {user ? (
               <Link
-                href="/portfolio"
+                href="/profile"
                 className="chip"
-                style={{ color: "var(--gold)", borderColor: "#3a3320" }}
+                style={{ color: "var(--gold)", borderColor: "#3a3320", gap: 8 }}
               >
-                <span title={playMoneyTitle(user.cash)}>Cash {formatPlayMoney(user.cash)}</span> · {user.nickname}
+                <UserAvatar src={user.avatarUrl} name={user.displayName} size={22} />
+                <span title={playMoneyTitle(user.cash)}>
+                  {formatPlayMoney(user.cash)} · {user.displayName}
+                </span>
               </Link>
             ) : (
-              <Link href="/#play" className="chip" data-active="true">
+              <Link href="/signin" className="chip" data-active="true">
                 Play
               </Link>
             )}
@@ -87,6 +91,16 @@ export function AppShell({
         </div>
       </header>
       <main className="shell">{children}</main>
+      <footer className="shell" style={{ paddingTop: 0, paddingBottom: 120 }}>
+        <p className="muted" style={{ margin: 0, fontSize: 12, lineHeight: 1.5 }}>
+          Play money only · 18+ ·{" "}
+          <Link href="/privacy">Privacy</Link>
+          {" · "}
+          <Link href="/terms">Terms</Link>
+          {" · "}
+          <Link href="/data-deletion">Data deletion</Link>
+        </p>
+      </footer>
       <nav className="bottom-nav" aria-label="Primary">
         {NAV.map((item) => (
           <Link
@@ -101,6 +115,7 @@ export function AppShell({
       <style>{`
         @media (min-width: 800px) {
           .desktop-nav { display: flex !important; }
+          footer.shell { padding-bottom: 32px !important; }
         }
       `}</style>
     </>

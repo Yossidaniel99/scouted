@@ -1,7 +1,10 @@
 import Link from "next/link";
+import { GuestSaveBanner } from "@/components/GuestSaveBanner";
 import { JoinCard } from "@/components/JoinCard";
+import { UserAvatar } from "@/components/UserAvatar";
 import { VsIndexCard } from "@/components/VsIndexCard";
 import { getSessionUser } from "@/lib/auth";
+import { enabledOAuthProviders } from "@/lib/oauth-providers";
 import { formatPct } from "@/lib/market";
 import { Money } from "@/components/Money";
 import { ensureIndexHistory } from "@/lib/exchange-index";
@@ -16,7 +19,7 @@ export default async function PortfolioPage() {
         <p className="muted" style={{ margin: 0 }}>
           Pick a nickname to start with €10B play-money Exchange XI value.
         </p>
-        <JoinCard nextPath="/portfolio" />
+        <JoinCard nextPath="/portfolio" providers={enabledOAuthProviders()} />
       </div>
     );
   }
@@ -29,12 +32,16 @@ export default async function PortfolioPage() {
 
   return (
     <div style={{ display: "grid", gap: 16, paddingTop: 8 }}>
-      <div>
-        <h1 style={{ margin: 0, letterSpacing: "-0.04em" }}>{portfolio.nickname}</h1>
-        <p className="muted" style={{ margin: "6px 0 0" }}>
-          Play-money portfolio
-        </p>
+      <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+        <UserAvatar src={portfolio.avatarUrl} name={portfolio.displayName} size={48} />
+        <div>
+          <h1 style={{ margin: 0, letterSpacing: "-0.04em" }}>{portfolio.displayName}</h1>
+          <p className="muted" style={{ margin: "6px 0 0" }}>
+            Play-money portfolio
+          </p>
+        </div>
       </div>
+      <GuestSaveBanner show={user.isGuest} />
       <div className="card" style={{ padding: 16, display: "grid", gap: 8 }}>
         <div className="muted">Total value</div>
         <div style={{ fontSize: 34, fontWeight: 800, letterSpacing: "-0.04em" }}>

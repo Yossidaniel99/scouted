@@ -7,7 +7,7 @@ export function isTrustedBrowserWrite(request: Request): boolean {
 
 export async function readJsonBody<T>(
   request: Request,
-  maxBytes = 2048,
+  maxBytes = 8192,
 ): Promise<T | null> {
   const length = Number(request.headers.get("content-length") ?? "0");
   if (Number.isFinite(length) && length > maxBytes) return null;
