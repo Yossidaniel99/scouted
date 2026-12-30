@@ -26,6 +26,7 @@ This repo includes `render.yaml` for the web service (Starter) and the Postgres 
 - Required env: `DATABASE_URL`
 - Optional env: `API_FOOTBALL_KEY`, `API_FOOTBALL_DAILY_CAP`, `CAREER_BACKFILL_SECRET`, `BOTS_ENABLED` (default true; set `false` to hide labeled bot traders and skip their scheduled trades), `EXTRA_LEAGUES_ENABLED`, `LEAGUE_CALIBRATION_SECRET`
 - Optional social sign-in: `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `AUTH_TWITTER_ID`, `AUTH_TWITTER_SECRET`, `AUTH_FACEBOOK_ID`, `AUTH_FACEBOOK_SECRET`. See `docs/oauth-setup.md`.
+- Public site URL: `SITE_URL` (defaults to `https://exchangexi.com`).
 - Render sets `PORT`. The app listens on `0.0.0.0:$PORT`.
 
 `npm start` applies `migrations/*.sql` before the server starts. `API_FOOTBALL_KEY` can be left empty.

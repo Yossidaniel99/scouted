@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { AppShell } from "@/components/AppShell";
 import { getSessionUser } from "@/lib/auth";
+import { siteUrl } from "@/lib/legal";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -16,11 +17,29 @@ const geistMono = Geist_Mono({
 
 export const dynamic = "force-dynamic";
 
+const publicSite = siteUrl();
+const description =
+  "Buy play-money shares in football players and young prospects. A free simulation, not real money.";
+
 export const metadata: Metadata = {
+  metadataBase: new URL(publicSite),
   title: "Exchange XI — football player stocks",
-  description:
-    "Buy play-money shares in football players and young prospects. A free simulation, not real money.",
+  description,
   icons: { icon: "/favicon.svg" },
+  alternates: { canonical: "/" },
+  openGraph: {
+    title: "Exchange XI",
+    description,
+    url: publicSite,
+    siteName: "Exchange XI",
+    images: [{ url: "/og.jpg", width: 1200, height: 630, type: "image/jpeg" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Exchange XI",
+    description,
+    images: ["/og.jpg"],
+  },
 };
 
 export default async function RootLayout({
@@ -31,15 +50,6 @@ export default async function RootLayout({
   const user = await getSessionUser();
   return (
     <html lang="en">
-      <head>
-        <meta property="og:title" content="Exchange XI" />
-        <meta property="og:description" content="Buy play-money shares in football players and young prospects. A free simulation, not real money." />
-        <meta property="og:image" content="/og.jpg" />
-        <meta property="og:image:type" content="image/jpeg" />
-        <meta property="og:image:width" content="1200" />
-        <meta property="og:image:height" content="630" />
-        <meta name="twitter:card" content="summary_large_image" />
-      </head>
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased`}>
         <AppShell user={user}>{children}</AppShell>
       </body>

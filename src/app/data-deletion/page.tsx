@@ -1,4 +1,4 @@
-import { OPERATOR_PLACEHOLDER } from "@/lib/legal";
+import { OPERATOR_CONTACT, OPERATOR_EMAIL } from "@/lib/legal";
 import { sql } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -53,9 +53,8 @@ export default async function DataDeletionPage({
       <section className="card" style={{ padding: 16, display: "grid", gap: 8 }}>
         <strong>Email request</strong>
         <p className="muted" style={{ margin: 0 }}>
-          You can also write to {OPERATOR_PLACEHOLDER.email} from the address
-          on the account. Operator contact details are placeholders until they
-          are filled in.
+          You can also write to {OPERATOR_EMAIL} from the address on the
+          account. {OPERATOR_CONTACT}.
         </p>
       </section>
     </article>

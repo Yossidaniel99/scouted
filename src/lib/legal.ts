@@ -1,7 +1,9 @@
-export const OPERATOR_PLACEHOLDER = {
-  name: "[OPERATOR NAME — fill in]",
-  email: "[OPERATOR EMAIL — fill in]",
-  address: "[OPERATOR ADDRESS — fill in]",
-};
+export const OPERATOR_NAME = "Yossi Daniel";
+export const OPERATOR_EMAIL = "support@exchangexi.com";
+export const OPERATOR_CONTACT =
+  "Exchange XI is operated by Yossi Daniel. Contact: support@exchangexi.com";
 
-export const PUBLIC_SITE = "https://scouted-bbka.onrender.com";
+export function siteUrl(): string {
+  const raw = process.env.SITE_URL?.trim() || "https://exchangexi.com";
+  return raw.replace(/\/+$/, "");
+}
