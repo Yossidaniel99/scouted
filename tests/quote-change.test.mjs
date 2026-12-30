@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { displayedQuoteFromHistory, sparklineTone } from "../src/lib/quote-change.ts";
+import { displayedQuoteFromHistory, sharePriceChartSeries, sparklineTone } from "../src/lib/quote-change.ts";
 import { cardOverall, cardTier } from "../src/lib/card-rating.ts";
 import {
   careerBackfillBudget,
@@ -21,6 +21,26 @@ test("reset day rebaselines daily %, weekly %, and sparkline", () => {
   assert.deepEqual(quote.spark, [171.17, 171.17]);
   assert.equal(quote.lastResetDate, "2026-12-30");
   assert.equal(sparklineTone(quote.changePct), "flat");
+});
+
+test("share-price chart omits pre-reset prices and does not rescale them", () => {
+  const resetDay = sharePriceChartSeries([
+    { date: "2026-09-01", price: 80.97, origin: "daily" },
+    { date: "2026-12-29", price: 80.97, origin: "daily" },
+    { date: "2026-12-30", price: 171.17, origin: "reset" },
+  ]);
+  assert.deepEqual(resetDay.values, [171.17, 171.17]);
+  assert.deepEqual(resetDay.labels, ["2026-12-30", "2026-12-30"]);
+  assert.equal(resetDay.resetDate, "2026-12-30");
+  assert.equal(resetDay.values.includes(80.97), false);
+
+  const nextDay = sharePriceChartSeries([
+    { date: "2026-12-29", price: 80.97, origin: "daily" },
+    { date: "2026-12-30", price: 171.17, origin: "reset" },
+    { date: "2026-12-31", price: 175.45, origin: "daily" },
+  ]);
+  assert.deepEqual(nextDay.values, [171.17, 175.45]);
+  assert.deepEqual(nextDay.labels, ["2026-12-30", "2026-12-31"]);
 });
 
 test("day after reset uses only post-reset prices", () => {

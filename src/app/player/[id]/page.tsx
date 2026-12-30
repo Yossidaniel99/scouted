@@ -11,6 +11,7 @@ import type { DailyValuationResult } from "@/lib/valuation";
 import { isMediaEnabled } from "@/lib/media-flag";
 import { getNewsFeed, newsForPlayer } from "@/lib/news";
 import { getHolding } from "@/lib/portfolio";
+import { postResetHistory, sharePriceChartSeries } from "@/lib/quote-change";
 import { ensureRefreshLoop } from "@/lib/refresh";
 
 export const dynamic = "force-dynamic";
@@ -34,7 +35,19 @@ export default async function PlayerPage({
   const showMedia = isMediaEnabled();
 
   const season = player.season;
-  const hasHistory = priceHistory.length >= 2;
+  const shareChart = sharePriceChartSeries(priceHistory);
+  const hasHistory = shareChart.values.length >= 2;
+  const liveCareer = postResetHistory(
+    career.live.map((point) => ({
+      date: point.date,
+      price: point.value,
+      origin: point.origin,
+    })),
+  ).map((point) => ({
+    date: point.date,
+    value: point.price,
+    origin: point.origin,
+  }));
   const breakdown =
     player.priceFactors &&
     typeof player.priceFactors === "object" &&
@@ -181,11 +194,8 @@ export default async function PlayerPage({
         {hasHistory ? (
           <div style={{ marginTop: 12 }}>
             <PriceChart
-              values={priceHistory.map((p) => p.price)}
-              labels={[
-                priceHistory[0]?.date ?? "",
-                priceHistory[priceHistory.length - 1]?.date ?? "",
-              ]}
+              values={shareChart.values}
+              labels={shareChart.labels}
             />
           </div>
         ) : (
@@ -206,6 +216,7 @@ export default async function PlayerPage({
             return reset ? (
               <p key={h.date} className="muted" style={{ margin: "10px 0 0", fontSize: 12, lineHeight: 1.45 }}>
                 {h.date} · {reset.note} Daily and weekly % changes ignore this reset.
+                The share-price chart starts at the reset price; earlier prices used a previous model and are not plotted.
               </p>
             ) : null;
           })}
@@ -213,7 +224,7 @@ export default async function PlayerPage({
 
       <CareerValueChart
         estimates={career.estimates}
-        live={career.live}
+        live={liveCareer}
         transfers={career.transfers}
         asOf={priceHistory[priceHistory.length - 1]?.date ?? new Date().toISOString().slice(0, 10)}
         backfillStatus={career.backfillStatus}
