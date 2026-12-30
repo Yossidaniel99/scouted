@@ -31,11 +31,6 @@ export function loadPriorSeasonStatsIfNeeded(): Promise<void> {
 }
 
 async function loadPriorSeasonStats(): Promise<void> {
-  const existing = await sql<{ cnt: string | number }>(
-    "select count(*) as cnt from player_season_stats",
-  );
-  if (Number(existing[0]?.cnt ?? 0) > 0) return;
-
   const rows = priorSeasonStats as PriorRow[];
   const chunkSize = 400;
   for (let i = 0; i < rows.length; i += chunkSize) {

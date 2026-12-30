@@ -302,7 +302,7 @@ export default async function PlayerPage({
       {/* Rich Season Stats */}
       <div className="card" style={{ padding: 16, display: "grid", gap: 12 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
-          <strong>2026 Season Stats</strong>
+          <strong>Current season stats</strong>
           <span className="muted" style={{ fontSize: 12 }}>
             Current season
           </span>

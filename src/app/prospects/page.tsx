@@ -60,7 +60,7 @@ export default async function ProspectsPage({
       <div>
         <h1 style={{ margin: 0, letterSpacing: "-0.04em" }}>U23 Prospects</h1>
         <p className="muted" style={{ margin: "6px 0 0" }}>
-          Players aged 23 and under across Europe&apos;s top 5 leagues.
+          Players aged 23 and under across Europe&apos;s top leagues + MLS.
         </p>
       </div>
       <MarketBrowser

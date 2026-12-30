@@ -1,12 +1,6 @@
-export type PositionGroup = "GK" | "DF" | "MF" | "FW";
+import { TRADEABLE_LEAGUE_BY_ID } from "./club-meta";
 
-const LEAGUE_STRENGTH: Record<number, number> = {
-  39: 1.15,
-  140: 1.08,
-  135: 1.02,
-  78: 1.02,
-  61: 0.92,
-};
+export type PositionGroup = "GK" | "DF" | "MF" | "FW";
 
 function round2(value: number): number {
   return Math.round(value * 100) / 100;
@@ -23,7 +17,7 @@ function round2(value: number): number {
  * No demand factor. Contract length and national-team caps are unavailable in API-Football.
  */
 export const MODEL_META = {
-  version: "v1.2",
+  version: "v1.3",
   calibrationDate: "2026-12-30",
   calibrationSample: 800,
   calibrationUniverse: 2847,
@@ -69,13 +63,9 @@ const CEILING_BY_POS: Record<PositionGroup, number> = {
   FW: 210,
 };
 
-const FLOOR_BY_LEAGUE: Record<number, number> = {
-  39: 1.5,
-  140: 1.2,
-  135: 1.0,
-  78: 1.0,
-  61: 0.8,
-};
+const FLOOR_BY_LEAGUE: Record<number, number> = Object.fromEntries(
+  [...TRADEABLE_LEAGUE_BY_ID.values()].map((league) => [league.id, league.floor]),
+);
 
 export const CURRENT_PERFORMANCE = {
   baselineRating: 6.75,
@@ -208,7 +198,7 @@ function round4(value: number): number {
 
 export function leagueStrengthFor(leagueId: number | null): number {
   if (leagueId == null) return 0.85;
-  return LEAGUE_STRENGTH[leagueId] ?? 0.85;
+  return TRADEABLE_LEAGUE_BY_ID.get(leagueId)?.strength ?? 0.85;
 }
 
 
@@ -393,9 +383,10 @@ export function computeExchangeXIValue(input: ModelValueInput): ModelValueBreakd
   }
 
   // Sanity layer 2: floors & ceilings by league and position
-  const floor = input.leagueId != null ? (FLOOR_BY_LEAGUE[input.leagueId] ?? 0.8) : 0.8;
-  const ceiling =
-    (CEILING_BY_POS[input.positionGroup] ?? 180) * (input.leagueId === 61 ? 0.85 : 1.0);
+  const floor = input.leagueId != null ? (FLOOR_BY_LEAGUE[input.leagueId] ?? 0.5) : 0.5;
+  const ceilingScale =
+    input.leagueId != null ? (TRADEABLE_LEAGUE_BY_ID.get(input.leagueId)?.ceilingScale ?? 1) : 1;
+  const ceiling = (CEILING_BY_POS[input.positionGroup] ?? 180) * ceilingScale;
   const preClamp = val;
   val = clamp(val, floor, ceiling);
   const clampedBySanity = Math.abs(val - preClamp) > 0.0001;

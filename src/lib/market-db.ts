@@ -2,7 +2,7 @@ import { loadPriorSeasonStatsIfNeeded } from "@/lib/prior-seasons";
 import { loadCareerChart, type CareerChartPayload } from "./career-store";
 import { FORM_RANK_SQL, RECENT_MINUTES_SQL } from "./form-rank";
 import { isMediaEnabled } from "./media-flag";
-import { TOP_5_LEAGUES, type PositionGroup } from "./club-meta";
+import { TRADEABLE_LEAGUES, type PositionGroup } from "./club-meta";
 import { asNumber, sql } from "./db";
 import { seedLegacyPlayersIfNeeded } from "./universe-sync";
 
@@ -260,7 +260,7 @@ export async function queryMarketPlayers(
     return `$${args.length}`;
   };
 
-  if (params.leagueId && TOP_5_LEAGUES.some((l) => l.id === params.leagueId)) {
+  if (params.leagueId && TRADEABLE_LEAGUES.some((l) => l.id === params.leagueId)) {
     where.push(`league_id = ${pushArg(params.leagueId)}`);
   }
   if (params.clubId && Number.isInteger(params.clubId)) {

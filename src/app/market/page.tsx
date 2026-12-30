@@ -1,7 +1,7 @@
 import { IndexPanel } from "@/components/IndexPanel";
 import { LiveDataNote } from "@/components/LiveDataNote";
 import { MarketBrowser } from "@/components/MarketBrowser";
-import type { PositionGroup } from "@/lib/club-meta";
+import { UNIVERSE_LABEL, type PositionGroup } from "@/lib/club-meta";
 import { formatDataUpdatedAt } from "@/lib/market";
 import {
   queryMarketPlayers,
@@ -88,7 +88,7 @@ export default async function MarketPage({
       <div>
         <h1 style={{ margin: 0, letterSpacing: "-0.04em" }}>Market</h1>
         <p className="muted" style={{ margin: "6px 0 0" }}>
-          Top 5 European leagues · play money only · data updated at{" "}
+          {UNIVERSE_LABEL} · play money only · data updated at{" "}
           {formatDataUpdatedAt(refreshState.lastSuccessAt)}
         </p>
         <div style={{ marginTop: 10 }}>

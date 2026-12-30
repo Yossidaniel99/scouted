@@ -115,7 +115,17 @@ export function QuoteRow({
           )}
           <span>{quote.clubShort}</span>
           <span>·</span>
-          <span>{quote.league}</span>
+          <span
+            style={{
+              fontSize: 11,
+              fontWeight: 700,
+              padding: "1px 6px",
+              borderRadius: 999,
+              background: "rgba(255,255,255,0.06)",
+            }}
+          >
+            {quote.league}
+          </span>
           {quote.age != null && (
             <>
               <span>·</span>

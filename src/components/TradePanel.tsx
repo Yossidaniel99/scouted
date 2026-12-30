@@ -100,7 +100,7 @@ export function TradePanel({
             fontSize: 13,
           }}
         >
-          This player is currently outside the top 5 European leagues. Buying is
+          This player is currently outside Europe&apos;s top leagues + MLS. Buying is
           paused; existing holders can still sell at the current price.
         </div>
       )}

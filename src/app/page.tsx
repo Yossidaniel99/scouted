@@ -42,7 +42,7 @@ export default async function HomePage() {
           The stock market for football players.
         </h1>
         <p className="muted" style={{ margin: 0, fontSize: 17, lineHeight: 1.45 }}>
-          Track every squad player across Europe&apos;s top 5 leagues with live
+          Track every squad player across Europe&apos;s top leagues + MLS with live
           match ratings, stats, and injury reports. Trade play-money
           shares against the house. Prices are Exchange XI value in play-money euros.
         </p>

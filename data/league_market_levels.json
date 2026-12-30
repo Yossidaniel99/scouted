@@ -1,0 +1,21 @@
+{
+  "asOf": "2026-12-30",
+  "source": "Transfermarkt competition pages, fetched 2026-12-30",
+  "note": "Average market value is Transfermarkt squad market value divided by listed players. Top-5 Exchange XI strengths stay at the published v1.2 coefficients. New-league strengths are the log-linear fit of those five strengths against ln(average market value), rounded to 2 decimals.",
+  "fit": {
+    "formula": "strength = 0.586227779682885 + 0.17872139622982403 * ln(avgMarketValueEurM)",
+    "top5Rmse": 0.037
+  },
+  "leagues": [
+    { "leagueId": 39, "name": "Premier League", "seasonLabel": "26/27", "players": 550, "avgMarketValueEurM": 25.74, "publishedStrength": 1.15 },
+    { "leagueId": 140, "name": "La Liga", "seasonLabel": "26/27", "players": 524, "avgMarketValueEurM": 12.11, "publishedStrength": 1.08 },
+    { "leagueId": 135, "name": "Serie A", "seasonLabel": "26/27", "players": 579, "avgMarketValueEurM": 10.73, "publishedStrength": 1.02 },
+    { "leagueId": 78, "name": "Bundesliga", "seasonLabel": "26/27", "players": 514, "avgMarketValueEurM": 10.12, "publishedStrength": 1.02 },
+    { "leagueId": 61, "name": "Ligue 1", "seasonLabel": "26/27", "players": 486, "avgMarketValueEurM": 9.11, "publishedStrength": 0.92 },
+    { "leagueId": 94, "name": "Primeira Liga", "seasonLabel": "26/27", "players": 520, "avgMarketValueEurM": 3.87, "fittedStrength": 0.8281, "publishedStrength": 0.83 },
+    { "leagueId": 40, "name": "Championship", "seasonLabel": "26/27", "players": 678, "avgMarketValueEurM": 3.52, "fittedStrength": 0.8111, "publishedStrength": 0.81 },
+    { "leagueId": 88, "name": "Eredivisie", "seasonLabel": "26/27", "players": 510, "avgMarketValueEurM": 2.99, "fittedStrength": 0.782, "publishedStrength": 0.78 },
+    { "leagueId": 144, "name": "Belgian Pro League", "seasonLabel": "26/27", "players": 533, "avgMarketValueEurM": 2.38, "fittedStrength": 0.7412, "publishedStrength": 0.74 },
+    { "leagueId": 253, "name": "MLS", "seasonLabel": "2026", "players": 934, "avgMarketValueEurM": 1.78, "fittedStrength": 0.6893, "publishedStrength": 0.69 }
+  ]
+}

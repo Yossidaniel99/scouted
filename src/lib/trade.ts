@@ -28,7 +28,7 @@ export class TradeError extends Error {
  * - User row is locked FOR UPDATE; player row is locked FOR SHARE so the
  *   price and active flag are read consistently inside the transaction.
  * - Optional idempotencyKey prevents duplicate execution on retries / double-clicks.
- * - Inactive players (left top-5 leagues) are sell-only so existing holders can exit.
+ * - Inactive players (left the tradeable leagues) are sell-only so existing holders can exit.
  */
 export async function executeTrade(input: {
   userId: number;
@@ -115,7 +115,7 @@ export async function executeTrade(input: {
 
     if (input.side === "buy" && !player.active) {
       throw new TradeError(
-        "This player is no longer active in the top 5 leagues. Existing holders can still sell.",
+        "This player is no longer active in the tradeable leagues. Existing holders can still sell.",
         400,
       );
     }

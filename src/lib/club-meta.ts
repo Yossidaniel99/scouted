@@ -1,5 +1,7 @@
 export type PositionGroup = "GK" | "DF" | "MF" | "FW";
 
+export type SeasonCalendar = "european" | "calendar";
+
 export type TopLeague = {
   id: number;
   name: string;
@@ -8,19 +10,48 @@ export type TopLeague = {
   flag: string;
   strength: number;
   teamCount: number;
+  calendar: SeasonCalendar;
+  floor: number;
+  ceilingScale: number;
 };
 
+/** Original top-5. Kept so older imports and tests stay readable. */
 export const TOP_5_LEAGUES: readonly TopLeague[] = [
-  { id: 39, name: "Premier League", shortName: "PL", country: "England", flag: "🏴󠁧󠁢󠁥󠁮󠁧󠁿", strength: 1.15, teamCount: 20 },
-  { id: 140, name: "La Liga", shortName: "LL", country: "Spain", flag: "🇪🇸", strength: 1.08, teamCount: 20 },
-  { id: 135, name: "Serie A", shortName: "SA", country: "Italy", flag: "🇮🇹", strength: 1.02, teamCount: 20 },
-  { id: 78, name: "Bundesliga", shortName: "BL", country: "Germany", flag: "🇩🇪", strength: 1.02, teamCount: 18 },
-  { id: 61, name: "Ligue 1", shortName: "L1", country: "France", flag: "🇫🇷", strength: 0.92, teamCount: 18 },
+  { id: 39, name: "Premier League", shortName: "PL", country: "England", flag: "🏴󠁧󠁢󠁥󠁮󠁧󠁿", strength: 1.15, teamCount: 20, calendar: "european", floor: 1.5, ceilingScale: 1 },
+  { id: 140, name: "La Liga", shortName: "LL", country: "Spain", flag: "🇪🇸", strength: 1.08, teamCount: 20, calendar: "european", floor: 1.2, ceilingScale: 1 },
+  { id: 135, name: "Serie A", shortName: "SA", country: "Italy", flag: "🇮🇹", strength: 1.02, teamCount: 20, calendar: "european", floor: 1.0, ceilingScale: 1 },
+  { id: 78, name: "Bundesliga", shortName: "BL", country: "Germany", flag: "🇩🇪", strength: 1.02, teamCount: 18, calendar: "european", floor: 1.0, ceilingScale: 1 },
+  { id: 61, name: "Ligue 1", shortName: "L1", country: "France", flag: "🇫🇷", strength: 0.92, teamCount: 18, calendar: "european", floor: 0.8, ceilingScale: 0.85 },
 ] as const;
+
+/**
+ * Additional tradeable leagues. Strengths keep the published top-5 coefficients
+ * unchanged and place each new league on the same log Transfermarkt-average
+ * scale fitted to those five strengths (see /methodology).
+ */
+export const EXTRA_LEAGUES: readonly TopLeague[] = [
+  { id: 94, name: "Primeira Liga", shortName: "PLG", country: "Portugal", flag: "🇵🇹", strength: 0.83, teamCount: 18, calendar: "european", floor: 0.6, ceilingScale: 0.75 },
+  { id: 40, name: "Championship", shortName: "CH", country: "England", flag: "🏴󠁧󠁢󠁥󠁮󠁧󠁿", strength: 0.81, teamCount: 24, calendar: "european", floor: 0.6, ceilingScale: 0.72 },
+  { id: 88, name: "Eredivisie", shortName: "ERE", country: "Netherlands", flag: "🇳🇱", strength: 0.78, teamCount: 18, calendar: "european", floor: 0.55, ceilingScale: 0.7 },
+  { id: 144, name: "Belgian Pro League", shortName: "BPL", country: "Belgium", flag: "🇧🇪", strength: 0.74, teamCount: 18, calendar: "european", floor: 0.5, ceilingScale: 0.68 },
+  { id: 253, name: "MLS", shortName: "MLS", country: "USA", flag: "🇺🇸", strength: 0.69, teamCount: 30, calendar: "calendar", floor: 0.5, ceilingScale: 0.65 },
+] as const;
+
+export const TRADEABLE_LEAGUES: readonly TopLeague[] = [...TOP_5_LEAGUES, ...EXTRA_LEAGUES];
 
 export const TOP_5_LEAGUE_BY_ID = new Map<number, TopLeague>(
   TOP_5_LEAGUES.map((league) => [league.id, league]),
 );
+
+export const TRADEABLE_LEAGUE_BY_ID = new Map<number, TopLeague>(
+  TRADEABLE_LEAGUES.map((league) => [league.id, league]),
+);
+
+export const UNIVERSE_LABEL = "Europe's top leagues + MLS";
+
+export function isTradeableLeague(leagueId: number | null | undefined): boolean {
+  return leagueId != null && TRADEABLE_LEAGUE_BY_ID.has(leagueId);
+}
 
 const CLUB_META: Record<string, { short: string; color: string }> = {
   // Premier League

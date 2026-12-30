@@ -73,11 +73,11 @@ V = clamp(exp(ln(V_raw)) * ${MODEL_META.duanSmearing} * teenDamp, leagueFloor, p
         <ul className="muted" style={{ margin: 0, paddingLeft: 18, lineHeight: 1.6, fontSize: 14 }}>
           <li><strong>Multi-season baseline:</strong> minutes share, rating, and goals/assists per 90 used in V are a weighted blend of the current 2026 season (50%), 2025 (30%) and 2024 (20%). Missing seasons are dropped and the remaining weights are renormalized. Each season&apos;s minutes share uses that season&apos;s own team matches, so an injury or rotation in the current season does not erase earlier output. Daily movement still comes from current-season form (last 5 matches) and sourced news.</li>
           <li><strong>Age curve:</strong> version 1.2 is fitted on stats from the season before each transfer, and the fitted age curve declines from age 17 rather than peaking near 23.5. The v1.1 post-peak blend is therefore not applied: with a positive age-squared coefficient it would pull older players toward teenage values.</li>
-          <li><strong>League strength:</strong> Premier League 1.15, La Liga 1.08, Serie A 1.02, Bundesliga 1.02, Ligue 1 0.92; other leagues 0.85.</li>
-          <li><strong>Club strength:</strong> 50% normalized league rank + 50% points-per-game from live 2026 standings.</li>
+          <li><strong>League strength:</strong> Premier League 1.15, La Liga 1.08, Serie A 1.02, Bundesliga 1.02, Ligue 1 0.92 stay at the v1.2 coefficients so existing top-5 prices do not move from a league-strength rewrite. Primeira Liga 0.83, Championship 0.81, Eredivisie 0.78, Belgian Pro League 0.74 and MLS 0.69 are the log-linear fit of those five published strengths against Transfermarkt average squad market value on 2026-12-30 (Premier League €25.74M, La Liga €12.11M, Serie A €10.73M, Bundesliga €10.12M, Ligue 1 €9.11M, Primeira Liga €3.87M, Championship €3.52M, Eredivisie €2.99M, Belgian Pro League €2.38M, MLS €1.78M). Other leagues remain 0.85. Championship is not given England&apos;s UEFA association coefficient, because that coefficient describes English clubs in Europe rather than the second tier.</li>
+          <li><strong>Club strength:</strong> 50% normalized league rank + 50% points-per-game from live standings. MLS conference tables are flattened and re-ranked across all 30 clubs by points, then goal difference.</li>
           <li><strong>Shrinkage for low minutes:</strong> ratings shrink toward 6.75 (prior weight 360 min) and goals/assists per 90 shrink toward 0 (prior weight 450 min) so short cameos cannot produce extreme values.</li>
           <li><strong>Progression trend:</strong> compares last-5-match rating and minutes share against the player&apos;s season baseline (applied only with ≥ 3 recent played matches).</li>
-          <li><strong>Sanity layer:</strong> teenagers (≤ 19) with under 35% minutes share are damped; values are bounded by league floors (€800K–€1.5M) and position ceilings (GK €95M, DF €130M, MF €185M, FW €210M; ×0.85 in Ligue 1).</li>
+          <li><strong>Sanity layer:</strong> teenagers (≤ 19) with under 35% minutes share are damped; values are bounded by league floors (€500K–€1.5M) and position ceilings (GK €95M, DF €130M, MF €185M, FW €210M), scaled by league (Ligue 1 ×0.85, Primeira Liga ×0.75, Championship ×0.72, Eredivisie ×0.70, Belgian Pro League ×0.68, MLS ×0.65).</li>
         </ul>
       </section>
 
@@ -90,6 +90,7 @@ V = clamp(exp(ln(V_raw)) * ${MODEL_META.duanSmearing} * teenDamp, leagueFloor, p
           last fully completed season before the transfer, plus the two seasons before that, blended 50/30/20.
           Using the last completed season avoids counting matches played after the transfer.
           Version 1.1 instead matched fees to 2026 stats.
+          Version 1.3 keeps those v1.2 fee-fit coefficients and adds the five new leagues through the documented league-strength scale above. The original 800-fee sample remains the published CV baseline (R² 0.495, MdAPE 52.6%). A fresh API-Football fee refit that includes transfers involving the new leagues is the intended next calibration step; this release does not invent those fees.
         </p>
         <div
           style={{
@@ -153,7 +154,7 @@ Daily price: P_t = clamp(T, P_{t-1} × 0.94, P_{t-1} × 1.06)`}</pre>
           <li><strong>Daily price &amp; ±6% cap:</strong> every player moves directly to T. The only exception is the ±6% daily limit. Before launch, a model-version change resets every price once to the new target, and the reset is recorded in price history. This is controlled by PRELAUNCH_RESET_ON_MODEL_CHANGE, which defaults to true until launch. After launch the flag is set to false: a new model is not applied as a one-day jump. The published target moves linearly from the price at the version change to the new model target over 10 days, and the daily ±6% cap still applies. The rollout is the same for every player.</li>
           <li><strong>Reset days are not market moves:</strong> after a model reset, daily %, weekly %, the list sparkline, and the share-price chart are measured only from the reset price onward. The reset day itself prints 0%. Earlier published prices stay in history, but they are not plotted on the current chart and they are not rescaled. The 10-day post-launch phase-in is different: those capped daily steps are real published prices, so they appear in the % change, sparkline, and chart.</li>
           <li><strong>Atomic updates:</strong> all player prices are computed together and published in a single database transaction at scheduled refreshes (~08:00 and ~20:00 Israel time, plus post-match).</li>
-          <li><strong>Inactive players:</strong> players who leave Europe&apos;s top 5 leagues become sell-only so existing holders can always exit.</li>
+          <li><strong>Inactive players:</strong> players who leave Europe&apos;s top leagues + MLS become sell-only so existing holders can always exit. Promotion and relegation are applied from current standings: a club that moves between two tradeable leagues stays in the universe, and a club that drops into an untracked division leaves it.</li>
         </ul>
       </section>
 
@@ -181,7 +182,7 @@ Daily price: P_t = clamp(T, P_{t-1} × 0.94, P_{t-1} × 1.06)`}</pre>
         <strong>6. Career value chart — model estimate, back-calculated</strong>
         <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
           Each player page stores a career series in Postgres. For every senior season with stored
-          senior-season minutes, Exchange XI recomputes V with the current v1.2 formula using that
+          senior-season minutes, Exchange XI recomputes V with the current v1.3 formula using that
           season&apos;s stats, the same 50/30/20 multi-season baseline when earlier seasons exist, age on
           the season-end date, and historical standings when they have been fetched. Last-5 form and news
           are omitted for historical seasons because those match logs are not stored. Seasons with no
