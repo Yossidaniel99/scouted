@@ -24,7 +24,7 @@ import {
 } from "./club-meta";
 import { asNumber, sql, withTransaction } from "./db";
 import { getNewsFeed } from "./news";
-import { buildSeasonBaseline, evaluatePlayerDaily, MODEL_META, type PriceReset, type RecentFormInput, type SeasonStatSlice, type SourcedNewsInput } from "./valuation";
+import { buildSeasonBaseline, evaluatePlayerDaily, MODEL_META, stepDailyPrice, MODEL_ROLLOUT_DAYS, type PriceReset, type RecentFormInput, type SeasonStatSlice, type SourcedNewsInput } from "./valuation";
 import { loadPriorSeasonStatsIfNeeded } from "./prior-seasons";
 import { envUrl, fetchWithTimeout } from "./external-fetch";
 import { apiFootballKey } from "./football";
@@ -1303,12 +1303,16 @@ async function publishDailyValuationsNow(
         season_goals: number;
         season_assists: number;
         rebase_pending: boolean;
+        valued_model_version: string | null;
+        rollout_from_price: string | number | null;
+        rollout_started_on: string | Date | null;
         merged_into: string | null;
         squad_updated_at: string | Date | null;
       }>(
         `select id, api_player_id, age, position_group, api_team_id, league_id,
                 active, price_valued, current_price, season_minutes, season_rating,
-                season_goals, season_assists, rebase_pending, merged_into, squad_updated_at
+                season_goals, season_assists, rebase_pending, valued_model_version,
+                rollout_from_price, rollout_started_on, merged_into, squad_updated_at
          from players
          where merged_into is null`,
       ),
@@ -1440,6 +1444,8 @@ async function publishDailyValuationsNow(
     factorsJson: string;
     sparkJson: string;
     origin: "daily" | "reset";
+    rolloutFrom: number | null;
+    rolloutStarted: string | null;
   };
 
   const priorSeasonRows = await sql<{
@@ -1554,8 +1560,64 @@ async function publishDailyValuationsNow(
       asOfDate,
     });
 
+    const prelaunchReset = (process.env.PRELAUNCH_RESET_ON_MODEL_CHANGE ?? "true").toLowerCase() !== "false";
+    const versionChanged =
+      p.price_valued && p.valued_model_version !== MODEL_META.version;
+    const alreadyResetToThisVersion =
+      previousReset?.note?.includes(`Exchange XI ${MODEL_META.version} model target`) ?? false;
+
     let origin: "daily" | "reset" = "daily";
-    if (p.rebase_pending && p.price_valued) {
+    let rolloutFrom = p.rollout_from_price == null ? null : asNumber(p.rollout_from_price);
+    let rolloutStarted =
+      p.rollout_started_on instanceof Date
+        ? p.rollout_started_on.toISOString().slice(0, 10)
+        : p.rollout_started_on
+          ? String(p.rollout_started_on).slice(0, 10)
+          : null;
+
+    if (versionChanged && prelaunchReset && !alreadyResetToThisVersion) {
+      const before = asNumber(p.current_price);
+      evalRes.dailyPrice = evalRes.targetPrice;
+      evalRes.rawNextPrice = evalRes.targetPrice;
+      evalRes.capped = false;
+      const reset: PriceReset = {
+        date: asOfDate,
+        previousPrice: before,
+        resetPrice: evalRes.targetPrice,
+        note: `One-time reset to Exchange XI ${MODEL_META.version} model target: ${before.toFixed(2)} → ${evalRes.targetPrice.toFixed(2)} coins.`,
+        ...(today ? { supersededToday: { price: asNumber(today.price), origin: today.origin, factors: today.factors } } : {}),
+      };
+      evalRes.reset = reset;
+      evalRes.prevPrice = Math.round(before * 100) / 100;
+      evalRes.changePct = before > 0
+        ? Math.round(((evalRes.dailyPrice - before) / before) * 10000) / 100
+        : 0;
+      origin = "reset";
+      rolloutFrom = null;
+      rolloutStarted = null;
+    } else if (versionChanged && !prelaunchReset) {
+      rolloutFrom = asNumber(p.current_price);
+      rolloutStarted = asOfDate;
+    }
+
+    if (!(versionChanged && prelaunchReset && !alreadyResetToThisVersion) && !prelaunchReset && rolloutFrom != null && rolloutStarted) {
+      const days = Math.max(0, Math.round((Date.parse(asOfDate) - Date.parse(rolloutStarted)) / 86_400_000));
+      const progress = Math.min(1, days / MODEL_ROLLOUT_DAYS);
+      const phasedTarget = Math.round((rolloutFrom + (evalRes.targetPrice - rolloutFrom) * progress) * 100) / 100;
+      const fromPrice = prevPrice ?? asNumber(p.current_price);
+      const stepped = stepDailyPrice(fromPrice, phasedTarget);
+      evalRes.dailyPrice = stepped.dailyPrice;
+      evalRes.rawNextPrice = stepped.rawNextPrice;
+      evalRes.capped = stepped.capped;
+      evalRes.prevPrice = Math.round(fromPrice * 100) / 100;
+      evalRes.changePct = stepped.changePct;
+      if (progress >= 1) {
+        rolloutFrom = null;
+        rolloutStarted = null;
+      }
+    }
+
+    if (p.rebase_pending && p.price_valued && origin !== "reset") {
       const before = asNumber(p.current_price);
       const reset: PriceReset = {
         date: asOfDate,
@@ -1570,7 +1632,7 @@ async function publishDailyValuationsNow(
         evalRes.changePct = Math.round(((evalRes.dailyPrice - before) / before) * 10000) / 100;
       }
       origin = "reset";
-    } else if (previousReset) {
+    } else if (previousReset && origin !== "reset") {
       evalRes.reset = previousReset;
       origin = "reset";
       if (previousReset.previousPrice > 0) {
@@ -1601,6 +1663,8 @@ async function publishDailyValuationsNow(
       factorsJson: JSON.stringify(evalRes),
       sparkJson: JSON.stringify(spark),
       origin,
+      rolloutFrom,
+      rolloutStarted,
     });
   }
 
@@ -1639,7 +1703,7 @@ async function publishDailyValuationsNow(
       let uIdx = 1;
       for (const row of batch) {
         upValues.push(
-          `($${uIdx++}, $${uIdx++}::numeric, $${uIdx++}::numeric, $${uIdx++}::numeric, $${uIdx++}::numeric, $${uIdx++}::numeric, $${uIdx++}::numeric, $${uIdx++}::jsonb, $${uIdx++}::jsonb)`,
+          `($${uIdx++}, $${uIdx++}::numeric, $${uIdx++}::numeric, $${uIdx++}::numeric, $${uIdx++}::numeric, $${uIdx++}::numeric, $${uIdx++}::numeric, $${uIdx++}::jsonb, $${uIdx++}::jsonb, $${uIdx++}, $${uIdx++}::numeric, $${uIdx++}::date)`,
         );
         upArgs.push(
           row.id,
@@ -1651,6 +1715,9 @@ async function publishDailyValuationsNow(
           row.weekChangePct,
           row.factorsJson,
           row.sparkJson,
+          MODEL_META.version,
+          row.rolloutFrom,
+          row.rolloutStarted,
         );
       }
       await tx.query(
@@ -1665,10 +1732,14 @@ async function publishDailyValuationsNow(
              price_factors = v.factors,
              spark = v.spark,
              price_valued = true,
+             valued_model_version = v.valued_model_version,
+             rollout_from_price = v.rollout_from_price,
+             rollout_started_on = v.rollout_started_on,
              price_updated_at = now()
          from (values ${upValues.join(", ")}) as v(
            id, model_value, target_price, daily_price, prev_price,
-           change_pct, week_change_pct, factors, spark
+           change_pct, week_change_pct, factors, spark,
+           valued_model_version, rollout_from_price, rollout_started_on
          )
          where p.id = v.id`,
         upArgs,
