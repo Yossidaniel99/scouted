@@ -20,5 +20,5 @@ services:
 databases:
   - name: scouted-db
     databaseName: scouted
-    plan: free
+    plan: basic-256mb
     region: oregon
