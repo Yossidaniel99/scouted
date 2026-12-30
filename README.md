@@ -24,10 +24,12 @@ This repo includes `render.yaml` for the web service (Starter) and the Postgres 
 - Start command: `npm start`
 - Health check path: `/healthz`
 - Required env: `DATABASE_URL`
-- Optional env: `API_FOOTBALL_KEY`, `API_FOOTBALL_DAILY_CAP`, `CAREER_BACKFILL_SECRET`
+- Optional env: `API_FOOTBALL_KEY`, `API_FOOTBALL_DAILY_CAP`, `CAREER_BACKFILL_SECRET`, `BOTS_ENABLED` (default true; set `false` to hide labeled bot traders and skip their scheduled trades)
 - Render sets `PORT`. The app listens on `0.0.0.0:$PORT`.
 
 `npm start` applies `migrations/*.sql` before the server starts. `API_FOOTBALL_KEY` can be left empty.
+
+The leaderboard includes about 300 labeled computer bots and the Exchange XI Index benchmark. Bots start with 10,000 play coins, trade only after launch through the same trade function as humans, and never move prices. They are marked BOT everywhere and are not counted as human users.
 
 `.github/workflows/keepalive.yml` is a manual health check only. Its schedule was removed once the web service moved to a paid plan that does not sleep, so the in-process refresh loop runs the 08:00 and 20:00 Asia/Jerusalem slots and the post-match refreshes itself.
 

@@ -1,9 +1,12 @@
 import Link from "next/link";
 import { MODEL_COEF, MODEL_META } from "@/lib/valuation";
+import { ensureIndexHistory, INDEX_METHOD } from "@/lib/exchange-index";
+import { formatPct } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 
-export default function MethodologyPage() {
+export default async function MethodologyPage() {
+  const index = await ensureIndexHistory();
   return (
     <div style={{ display: "grid", gap: 16, paddingTop: 8 }}>
       <Link href="/market" className="muted" style={{ fontSize: 13 }}>
@@ -195,6 +198,48 @@ Daily price: P_t = clamp(T, P_{t-1} × 0.94, P_{t-1} × 1.06)`}</pre>
           The job keeps 800 requests in reserve for the regular 08:00 / 20:00 refresh and post-match pulls,
           prioritises higher-priced and more-traded players, and resumes from stored progress. Pages read
           the stored series; they do not recompute career values on request.
+        </p>
+      </section>
+
+      <section className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
+        <strong>7. Exchange XI Index</strong>
+        <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
+          The Exchange XI Index is a transparent equal-weight benchmark over the tradeable valued universe.
+          It is not a trader and it is not investable. The first stored day is rebased to 100. Each later day
+          multiplies the previous level by the average price relative of every valued player that has a stored
+          price on both days:
+        </p>
+        <pre
+          style={{
+            margin: 0,
+            padding: 12,
+            borderRadius: 10,
+            background: "rgba(255,255,255,0.04)",
+            overflowX: "auto",
+            fontSize: 12,
+            lineHeight: 1.5,
+          }}
+        >{`I_0 = 100
+I_t = I_{t-1} × mean(P_{i,t} / P_{i,t-1})
+      for valued players i priced on both t-1 and t
+Method: ${INDEX_METHOD}`}</pre>
+        <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
+          Current level {index.level.toFixed(2)}
+          {index.rebaseDate ? ` · rebased on ${index.rebaseDate}` : ""}
+          {` · ${formatPct(index.returnPct)} since rebase`}. Daily closes are stored in Postgres from
+          published prices. In-app trades, including labeled bot trades, do not enter the formula.
+        </p>
+      </section>
+
+      <section className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
+        <strong>8. Labeled bot traders</strong>
+        <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
+          About 300 computer-controlled rivals trade play money so the board is competitive from day one.
+          Every bot is marked BOT. They are not people, they are excluded from human user counts, and they
+          cannot sign in. Each bot starts with 10,000 coins on launch day and trades only after that, at the
+          same published prices and share limits as humans. Strategies differ (wonderkid hunter, blue-chip,
+          momentum, contrarian, value, league specialist, form chaser) with randomized parameters. Bot trades
+          do not move prices and do not count toward traded volume. Set BOTS_ENABLED=false to disable them.
         </p>
       </section>
     </div>

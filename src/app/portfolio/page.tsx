@@ -1,8 +1,10 @@
 import Link from "next/link";
 import { JoinCard } from "@/components/JoinCard";
+import { VsIndexCard } from "@/components/VsIndexCard";
 import { getSessionUser } from "@/lib/auth";
 import { formatPct } from "@/lib/market";
 import { Money } from "@/components/Money";
+import { ensureIndexHistory } from "@/lib/exchange-index";
 import { getPortfolio } from "@/lib/portfolio";
 
 export default async function PortfolioPage() {
@@ -19,6 +21,7 @@ export default async function PortfolioPage() {
     );
   }
 
+  await ensureIndexHistory().catch(() => undefined);
   const portfolio = await getPortfolio(user.id);
   if (!portfolio) {
     return <p>Could not load this portfolio.</p>;
@@ -47,7 +50,12 @@ export default async function PortfolioPage() {
         <div className="muted" style={{ fontSize: 13 }}>
           Cash <Money coins={portfolio.cash} /> · Shares <Money coins={portfolio.holdingsValue} />
         </div>
+        <Link href={`/trader/${encodeURIComponent(portfolio.nickname)}`} className="muted" style={{ fontSize: 13 }}>
+          Public profile
+        </Link>
       </div>
+
+      <VsIndexCard vsIndex={portfolio.vsIndex} />
 
       <section style={{ display: "grid", gap: 8 }}>
         <h2 style={{ margin: 0, fontSize: 18 }}>Holdings</h2>

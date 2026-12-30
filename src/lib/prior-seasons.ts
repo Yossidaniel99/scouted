@@ -1,4 +1,4 @@
-import priorSeasonStats from "../../data/prior_season_stats.json";
+import priorSeasonStats from "../../data/prior_season_stats.json" with { type: "json" };
 import { sql } from "@/lib/db";
 
 type PriorRow = [

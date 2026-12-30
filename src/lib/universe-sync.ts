@@ -1036,10 +1036,12 @@ export async function syncPricesFromPriceHistory(): Promise<void> {
 
   await sql(`
     with vol as (
-      select player_id, coalesce(sum(total), 0)::numeric(14, 2) as vol_7d
-      from trades
-      where created_at >= now() - interval '7 days'
-      group by player_id
+      select t.player_id, coalesce(sum(t.total), 0)::numeric(14, 2) as vol_7d
+      from trades t
+      join users u on u.id = t.user_id
+      where t.created_at >= now() - interval '7 days'
+        and u.is_bot = false
+      group by t.player_id
     )
     update players p
     set traded_volume_7d = coalesce(v.vol_7d, 0)

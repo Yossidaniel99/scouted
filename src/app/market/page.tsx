@@ -1,3 +1,4 @@
+import { IndexPanel } from "@/components/IndexPanel";
 import { LiveDataNote } from "@/components/LiveDataNote";
 import { MarketBrowser } from "@/components/MarketBrowser";
 import type { PositionGroup } from "@/lib/club-meta";
@@ -9,6 +10,7 @@ import {
   type MarketTab,
 } from "@/lib/market-db";
 import { isMediaEnabled } from "@/lib/media-flag";
+import { ensureIndexHistory } from "@/lib/exchange-index";
 import { ensureRefreshLoop } from "@/lib/refresh";
 import { readRefreshState } from "@/lib/refresh-state";
 
@@ -63,7 +65,7 @@ export default async function MarketPage({
   const pageRaw = Number(first(sp.page));
   const page = Number.isInteger(pageRaw) && pageRaw > 0 ? pageRaw : 1;
 
-  const [result, refreshState] = await Promise.all([
+  const [result, refreshState, index] = await Promise.all([
     queryMarketPlayers({
       tab,
       q,
@@ -76,6 +78,7 @@ export default async function MarketPage({
       pageSize: 30,
     }),
     readRefreshState(),
+    ensureIndexHistory(),
   ]);
 
   const showMedia = isMediaEnabled();
@@ -92,6 +95,8 @@ export default async function MarketPage({
           <LiveDataNote show={result.total <= 48 && !refreshState.lastSuccessAt} />
         </div>
       </div>
+
+      <IndexPanel index={index} compact />
 
       <MarketBrowser
         items={result.items}
