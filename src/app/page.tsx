@@ -39,7 +39,7 @@ export default async function HomePage() {
             letterSpacing: "-0.05em",
           }}
         >
-          The stock market for soccer players.
+          The stock market for football players.
         </h1>
         <p className="muted" style={{ margin: 0, fontSize: 17, lineHeight: 1.45 }}>
           Track every squad player across Europe&apos;s top 5 leagues with live

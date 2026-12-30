@@ -146,9 +146,45 @@ Daily price: P_t = clamp(T, P_{t-1} × 0.94, P_{t-1} × 1.06)`}</pre>
           <li><strong>P(form) (±10% cap):</strong> position-aware multiplier from the player&apos;s last 5 played matches (average rating vs 6.8, goals/90, assists/90, minutes share vs 0.70, and cards).</li>
           <li><strong>N(news) (±6% cap):</strong> sourced headlines only (BBC Sport, The Guardian, ESPN RSS with source, date, and link), decaying with a 3-day half-life. If no strict match exists, N = 1.00.</li>
           <li><strong>Daily price &amp; ±6% cap:</strong> every player moves directly to T. The only exception is the ±6% daily limit. Before launch, a model-version change resets every price once to the new target, and the reset is recorded in price history. This is controlled by PRELAUNCH_RESET_ON_MODEL_CHANGE, which defaults to true until launch. After launch the flag is set to false: a new model is not applied as a one-day jump. The published target moves linearly from the price at the version change to the new model target over 10 days, and the daily ±6% cap still applies. The rollout is the same for every player.</li>
+          <li><strong>Reset days are not market moves:</strong> after a model reset, daily %, weekly %, and the list sparkline are measured only from the reset price onward. The reset day itself prints 0%. The 10-day post-launch phase-in is different: those capped daily steps are real published prices, so they appear in the % change and sparkline.</li>
           <li><strong>Atomic updates:</strong> all player prices are computed together and published in a single database transaction at scheduled refreshes (~08:00 and ~20:00 Israel time, plus post-match).</li>
           <li><strong>Inactive players:</strong> players who leave Europe&apos;s top 5 leagues become sell-only so existing holders can always exit.</li>
         </ul>
+      </section>
+
+      <section className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
+        <strong>5. Collectible card overall</strong>
+        <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
+          Player cards use an original Exchange XI frame. The big overall number is a 40–99 display score
+          from the published model value V: <code>clamp(round(48 + 20 × log10(V)), 40, 99)</code>.
+          If V is missing, the season rating × 10 is used instead. Tiers are bronze (&lt;70), silver (70–79),
+          gold (80–89) and icon (90+). Stat tiles are minutes, goals, assists, and season rating from
+          API-Football. This is not an EA Sports FC or FIFA rating, and the card does not use those assets.
+        </p>
+      </section>
+
+      <section className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
+        <strong>6. Career value chart — model estimate, back-calculated</strong>
+        <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
+          Each player page stores a career series in Postgres. For every senior season with stored
+          API-Football minutes, Exchange XI recomputes V with the current v1.2 formula using that
+          season&apos;s stats, the same 50/30/20 multi-season baseline when earlier seasons exist, age on
+          the season-end date, and historical standings when they have been fetched. Last-5 form and news
+          are omitted for historical seasons because those match logs are not stored. Seasons with no
+          minutes stay blank: the chart does not interpolate or invent values.
+        </p>
+        <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
+          Points dated before live trading are labelled <strong>model estimate, back-calculated</strong> and
+          drawn as a dashed grey series. Live daily trading prices are a separate solid series. API-Football
+          transfer fees, when the fee is a published number, appear as gold markers. Range buttons switch
+          between 1M, 1Y, and Career.
+        </p>
+        <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
+          Historical stats are backfilled from API-Football under the same daily cap as the rest of the app.
+          The job keeps 800 requests in reserve for the regular 08:00 / 20:00 refresh and post-match pulls,
+          prioritises higher-priced and more-traded players, and resumes from stored progress. Pages read
+          the stored series; they do not recompute career values on request.
+        </p>
       </section>
     </div>
   );

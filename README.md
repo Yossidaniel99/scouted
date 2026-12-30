@@ -1,6 +1,6 @@
 # Exchange XI
 
-A free soccer-player stock market. Pick a nickname, get 10,000 play coins, and buy or sell shares in stars and young prospects. No account password and no sign-in beyond the nickname.
+A free football-player stock market. Pick a nickname, get 10,000 play coins, and buy or sell shares in stars and young prospects. No account password and no sign-in beyond the nickname.
 
 Share prices are a play-money simulation. Daily movement includes labelled simulated drift. Real adjustments are applied only from sourced match facts and published headlines. Injuries and match ratings appear only when `API_FOOTBALL_KEY` is set.
 

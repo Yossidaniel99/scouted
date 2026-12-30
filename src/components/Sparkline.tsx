@@ -2,10 +2,12 @@ export function Sparkline({
   values,
   width = 88,
   height = 32,
+  changePct,
 }: {
   values: number[];
   width?: number;
   height?: number;
+  changePct?: number;
 }) {
   if (values.length < 2) return null;
   const min = Math.min(...values);
@@ -16,12 +18,22 @@ export function Sparkline({
     const y = height - ((value - min) / span) * (height - 4) - 2;
     return `${x},${y}`;
   });
-  const up = values[values.length - 1] >= values[0];
+  const tone =
+    changePct == null
+      ? values[values.length - 1]! >= values[0]!
+        ? "up"
+        : "down"
+      : changePct > 0
+        ? "up"
+        : changePct < 0
+          ? "down"
+          : "flat";
+  const stroke = tone === "up" ? "var(--up)" : tone === "down" ? "var(--down)" : "var(--muted)";
   return (
     <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden>
       <polyline
         fill="none"
-        stroke={up ? "var(--up)" : "var(--down)"}
+        stroke={stroke}
         strokeWidth="2"
         strokeLinejoin="round"
         strokeLinecap="round"

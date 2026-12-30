@@ -14,6 +14,10 @@ import {
   runUniverseSync,
   seedLegacyPlayersIfNeeded,
 } from "./universe-sync";
+import { careerBackfillProgress, runCareerBackfillSlice } from "./career-backfill";
+import { rebuildCareerValuesFromStoredStats } from "./career-store";
+import { loadPriorSeasonStatsIfNeeded } from "./prior-seasons";
+import { repairDisplayedQuotesFromHistory } from "./quote-repair";
 
 type RefreshDecision = {
   needed: boolean;
@@ -147,6 +151,7 @@ async function bootRefreshLoop(): Promise<void> {
         (error instanceof Error ? error.message : "unknown error"),
     );
   }
+  await runCareerMaintenance("boot");
   await armNextWake();
 }
 
@@ -166,6 +171,14 @@ async function armNextWake(): Promise<void> {
     }
     wakeAt = nextSlot(now).getTime();
     if (Number.isFinite(postMatchAt)) wakeAt = Math.min(wakeAt, postMatchAt);
+    try {
+      const progress = await careerBackfillProgress();
+      if (progress.pending > 0) {
+        wakeAt = Math.min(wakeAt, Date.now() + 20 * 60 * 1000);
+      }
+    } catch {
+      // Career tables may not exist until migrations finish.
+    }
   } catch (error) {
     console.error(
       `[refresh] scheduling failed: ${error instanceof Error ? error.message : "unknown error"}`,
@@ -199,7 +212,53 @@ async function onWake(): Promise<void> {
     );
     scheduleRetry();
   }
+  await runCareerMaintenance("wake");
   await armNextWake();
+}
+
+async function runCareerMaintenance(reason: string): Promise<void> {
+  try {
+    await loadPriorSeasonStatsIfNeeded();
+  } catch (error) {
+    console.warn(
+      `[career] prior season load failed (${reason}): ${
+        error instanceof Error ? error.message : "unknown error"
+      }`,
+    );
+  }
+  try {
+    await repairDisplayedQuotesFromHistory();
+  } catch (error) {
+    console.warn(
+      `[quotes] rebaseline failed (${reason}): ${
+        error instanceof Error ? error.message : "unknown error"
+      }`,
+    );
+  }
+  try {
+    const rebuilt = await rebuildCareerValuesFromStoredStats(800);
+    if (rebuilt > 0) console.log(`[career] rebuilt stored values for ${rebuilt} players`);
+  } catch (error) {
+    console.warn(
+      `[career] value rebuild failed (${reason}): ${
+        error instanceof Error ? error.message : "unknown error"
+      }`,
+    );
+  }
+  try {
+    const slice = await runCareerBackfillSlice();
+    if (slice.processed > 0 || slice.spentBudget > 0) {
+      console.log(
+        `[career] backfill slice (${reason}): players=${slice.processed}, requests=${slice.spentBudget}, remaining=${slice.remainingBudget}`,
+      );
+    }
+  } catch (error) {
+    console.warn(
+      `[career] backfill failed (${reason}): ${
+        error instanceof Error ? error.message : "unknown error"
+      }`,
+    );
+  }
 }
 
 export async function runRefresh(reason: string): Promise<void> {
@@ -285,6 +344,7 @@ export async function runRefresh(reason: string): Promise<void> {
             (error instanceof Error ? error.message : "unknown error"),
         );
       }
+      await runCareerMaintenance(`refresh:${reason}`);
       console.log(`[refresh] done (${reason})`);
     });
     if (!acquired) {

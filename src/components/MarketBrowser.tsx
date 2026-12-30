@@ -109,6 +109,7 @@ export function MarketBrowser({
           className="input"
           type="search"
           placeholder="Search player, club, or nation"
+          style={{ flex: 1, minWidth: 0 }}
           value={searchInput}
           onChange={(event) => setSearchInput(event.target.value)}
         />

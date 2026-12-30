@@ -1,4 +1,5 @@
 import { loadPriorSeasonStatsIfNeeded } from "@/lib/prior-seasons";
+import { loadCareerChart, type CareerChartPayload } from "./career-store";
 import { isMediaEnabled } from "./media-flag";
 import { TOP_5_LEAGUES, type PositionGroup } from "./club-meta";
 import { asNumber, sql } from "./db";
@@ -89,6 +90,8 @@ export type PlayerCardItem = {
   tradedVolume7d: number;
   injured: boolean;
   spark: number[];
+  modelValue: number | null;
+  seasonRating: number | null;
 };
 
 export type PlayerMatchLogRow = {
@@ -145,7 +148,9 @@ export type PlayerDetail = {
     price: number;
     changePct: number;
     factors: unknown;
+    origin: string;
   }>;
+  career: CareerChartPayload;
 };
 
 export type ClubOption = {
@@ -220,6 +225,8 @@ function toCardItem(row: DbPlayerRow): PlayerCardItem {
     tradedVolume7d: asNumber(row.traded_volume_7d),
     injured: row.injured,
     spark: parseSpark(row.spark, price),
+    modelValue: row.model_value == null ? null : asNumber(row.model_value),
+    seasonRating: row.season_rating == null ? null : asNumber(row.season_rating),
   };
 }
 
@@ -380,12 +387,12 @@ export async function getPlayerDetailById(id: string): Promise<PlayerDetail | nu
       price: string | number;
       change_pct: string | number;
       factors: unknown;
+      origin: string;
     }>(
-      `select price_date, price, change_pct, factors
+      `select price_date, price, change_pct, factors, origin
        from price_history
        where player_id = $1
-       order by price_date desc
-       limit 90`,
+       order by price_date desc`,
       [row.id],
     ),
   ]);
@@ -406,6 +413,8 @@ export async function getPlayerDetailById(id: string): Promise<PlayerDetail | nu
           [row.api_player_id],
         ).catch(() => [])
       : [];
+
+  const career = await loadCareerChart(row.id);
 
   const card = toCardItem(row);
   const birthDate =
@@ -484,8 +493,10 @@ export async function getPlayerDetailById(id: string): Promise<PlayerDetail | nu
         price: asNumber(h.price),
         changePct: asNumber(h.change_pct),
         factors: h.factors,
+        origin: h.origin,
       }))
       .reverse(),
+    career,
   };
 }
 
