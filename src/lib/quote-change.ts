@@ -94,6 +94,35 @@ export function displayedQuoteFromHistory(
   };
 }
 
+/**
+ * Published prices that belong on the current model scale.
+ * Pre-reset rows stay in the database, but they are a different model level,
+ * so charts and sparklines start at the latest reset instead of drawing the
+ * reset jump as a market move. Prices are not rescaled.
+ */
+export function postResetHistory<T extends QuoteHistoryPoint>(
+  points: readonly T[],
+): T[] {
+  const resetIdx = lastResetIndex(points);
+  return resetIdx >= 0 ? points.slice(resetIdx) : [...points];
+}
+
+export function sharePriceChartSeries(points: readonly QuoteHistoryPoint[]): {
+  values: number[];
+  labels: [string, string];
+  resetDate: string | null;
+} {
+  const window = postResetHistory(points);
+  const values = window.map((point) => point.price);
+  if (values.length === 1) values.push(values[0]!);
+  const resetIdx = lastResetIndex(points);
+  return {
+    values,
+    labels: [window[0]?.date ?? "", window[window.length - 1]?.date ?? ""],
+    resetDate: resetIdx >= 0 ? points[resetIdx]!.date : null,
+  };
+}
+
 /** Keep spark colour aligned with the printed daily %. */
 export function sparklineTone(changePct: number): "up" | "down" | "flat" {
   if (changePct > 0) return "up";
