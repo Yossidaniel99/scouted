@@ -4,7 +4,12 @@ import {
   recordApiFootballRequest,
   remainingApiFootballBudget,
 } from "./api-football-usage";
-import { foldName } from "./cache";
+import {
+  LEGACY_API_IDS,
+  LEGACY_BY_API_ID,
+  OUTSIDE_LEGACY_LEAGUES,
+} from "./legacy-links";
+import { matchLegacyPlayer } from "./legacy-match";
 import {
   buildSearchText,
   clubVisual,
@@ -19,7 +24,7 @@ import {
 } from "./club-meta";
 import { asNumber, sql, withTransaction } from "./db";
 import { getNewsFeed } from "./news";
-import { evaluatePlayerDaily, type RecentFormInput, type SourcedNewsInput } from "./valuation";
+import { evaluatePlayerDaily, MODEL_META, type PriceReset, type RecentFormInput, type SourcedNewsInput } from "./valuation";
 import { envUrl, fetchWithTimeout } from "./external-fetch";
 import { apiFootballKey } from "./football";
 import { PLAYERS, type Player as LegacyPlayer } from "./players";
@@ -220,6 +225,7 @@ export async function seedLegacyPlayersIfNeeded(): Promise<void> {
   }
 
   await syncPricesFromPriceHistory();
+  await reconcileLegacyPlayers();
   legacySeedDone = true;
 }
 
@@ -285,6 +291,7 @@ export async function syncStandings(): Promise<number> {
 type DraftPlayer = {
   apiPlayerId: number;
   name: string;
+  fullName?: string | null;
   birthDate: string | null;
   age: number | null;
   nationality: string | null;
@@ -313,38 +320,28 @@ function findLegacyMatch(
   candidate: DraftPlayer,
   unlinkedLegacy: Map<string, LegacyPlayer>,
 ): LegacyPlayer | null {
-  const candFold = foldName(candidate.name);
-  const candBirthYear = candidate.birthDate ? Number(candidate.birthDate.slice(0, 4)) : null;
-  const candClubFold = foldName(candidate.club);
+  const known = LEGACY_BY_API_ID.get(candidate.apiPlayerId);
+  if (known) return unlinkedLegacy.get(known) ?? null;
+  // Reserved verified identities prevent another player with the same nickname
+  // from taking a legacy URL (for example, two players named Vitinha).
+  const available = [...unlinkedLegacy.values()].filter(
+    (legacy) => LEGACY_API_IDS[legacy.id] == null,
+  );
+  return matchLegacyPlayer(candidate, available);
+}
 
-  for (const legacy of unlinkedLegacy.values()) {
-    const names = [legacy.name, ...legacy.aliases].map(foldName);
-    const exactFull = names.includes(candFold);
-    // API-Football squad names are often abbreviated like "L. Yamal" or "E. Haaland"
-    const legacyTokens = foldName(legacy.name).split(" ").filter(Boolean);
-    const candTokens = candFold.split(" ").filter(Boolean);
-    const lastTokenMatch =
-      legacyTokens.length >= 2 &&
-      candTokens.length >= 2 &&
-      legacyTokens[legacyTokens.length - 1] === candTokens[candTokens.length - 1] &&
-      legacyTokens[0]![0] === candTokens[0]![0];
-
-    if (!exactFull && !lastTokenMatch) continue;
-
-    if (candBirthYear != null && Math.abs(candBirthYear - legacy.birthYear) > 1) {
-      continue;
-    }
-    if (exactFull) return legacy;
-    // For abbreviated match, require birthYear match or club match
-    if (
-      (candBirthYear != null && candBirthYear === legacy.birthYear) ||
-      candClubFold.includes(foldName(legacy.club)) ||
-      foldName(legacy.club).includes(candClubFold)
-    ) {
-      return legacy;
-    }
+let legacyReconcilePromise: Promise<void> | null = null;
+async function reconcileLegacyPlayers(): Promise<void> {
+  if (!legacyReconcilePromise) {
+    legacyReconcilePromise = withTransaction(async (tx) => {
+      await tx.query("select pg_advisory_xact_lock(7272744)");
+      await tx.query("select reconcile_legacy_players()");
+    }).catch((error) => {
+      legacyReconcilePromise = null;
+      throw error;
+    });
   }
-  return null;
+  await legacyReconcilePromise;
 }
 
 export async function syncSquadsAndSeasonStats(force = false): Promise<{
@@ -453,6 +450,7 @@ export async function syncSquadsAndSeasonStats(force = false): Promise<{
         byApiId.set(p.id, {
           apiPlayerId: p.id,
           name: p.name.trim(),
+          fullName: [p.firstname, p.lastname].filter(Boolean).join(" "),
           birthDate,
           age,
           nationality: p.nationality?.trim() || null,
@@ -1095,6 +1093,150 @@ export async function runUniverseSync(options?: {
   };
 }
 
+let outsideSyncPromise: Promise<void> | null = null;
+let outsideLastAttempt = 0;
+
+/** Refresh legacy players whose current clubs are outside Europe's top 5 leagues. */
+export async function syncOutsideLegacyPlayers(): Promise<void> {
+  if (outsideSyncPromise) return outsideSyncPromise;
+  outsideSyncPromise = doSyncOutsideLegacyPlayers().finally(() => {
+    outsideSyncPromise = null;
+  });
+  return outsideSyncPromise;
+}
+
+async function doSyncOutsideLegacyPlayers(): Promise<void> {
+  if (!apiFootballKey()) return;
+  const ids = Object.keys(OUTSIDE_LEGACY_LEAGUES);
+  const rows = await sql<{
+    id: string;
+    api_player_id: number | null;
+    league_id: number | null;
+    squad_updated_at: string | Date | null;
+  }>(
+    "select id, api_player_id, league_id, squad_updated_at from players where id = any($1::text[]) and merged_into is null",
+    [ids],
+  );
+  const due = rows.filter((r) => {
+    if (!r.squad_updated_at) return true;
+    const elapsed = Date.now() - new Date(r.squad_updated_at).getTime();
+    if (TOP_5_LEAGUE_BY_ID.has(r.league_id ?? -1)) return elapsed >= SQUAD_REFRESH_MS;
+    return elapsed >= 10 * 60 * 60 * 1000;
+  });
+  if (due.length === 0) return;
+  if (Date.now() - outsideLastAttempt < 10 * 60 * 1000) return;
+  outsideLastAttempt = Date.now();
+
+  const asOf = new Date().toISOString().slice(0, 10);
+  const fetchedLeagues = new Set<number>();
+  for (const row of due) {
+    const legacy = PLAYERS.find((p) => p.id === row.id);
+    if (!legacy || row.api_player_id == null) continue;
+    try {
+      const data = await apiGet<ApiPlayersItem[]>(
+        "/players?id=" + row.api_player_id + "&season=" + SEASON,
+      );
+      const item = data?.response?.find((x) => x.player?.id === row.api_player_id);
+      const birth = item?.player?.birth?.date;
+      if (!item?.player || (birth && birth !== legacy.birthDate)) {
+        console.warn("[universe] outside legacy data missing or mismatched for " + row.id);
+        continue;
+      }
+      const domesticIds = new Set<number>([
+        ...TOP_5_LEAGUES.map((l) => l.id),
+        OUTSIDE_LEGACY_LEAGUES[row.id]!,
+      ]);
+      const candidates = (item.statistics ?? [])
+        .filter((st) => st.team?.id && st.league?.id != null && domesticIds.has(st.league.id))
+        .sort((a, b) => Number(b.games?.minutes ?? 0) - Number(a.games?.minutes ?? 0));
+      const stat = candidates[0];
+      if (!stat?.team?.id || stat.league?.id == null) {
+        console.warn("[universe] no domestic league data for " + row.id);
+        continue;
+      }
+      const leagueId = stat.league.id;
+      const teamId = stat.team.id;
+
+      if (!fetchedLeagues.has(leagueId)) {
+        fetchedLeagues.add(leagueId);
+        const standings = await apiGet<StandingsLeague[]>(
+          "/standings?league=" + leagueId + "&season=" + SEASON,
+        );
+        const groups = standings?.response?.[0]?.league?.standings ?? [];
+        const entries = [...new Map(
+          groups.flat().filter((e) => e.team?.id).map((e) => [e.team!.id!, e]),
+        ).values()];
+        for (const entry of entries) {
+          const name = entry.team?.name?.trim();
+          if (!entry.team?.id || !name) continue;
+          const vis = clubVisual(name);
+          await sql(
+            "insert into teams (" +
+            "api_team_id, name, short_name, color, logo_url, league_id, league_name, " +
+            "standing_rank, points, played, goals_diff, form, updated_at) " +
+            "values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now()) " +
+            "on conflict (api_team_id) do update set " +
+            "name=excluded.name, short_name=excluded.short_name, color=excluded.color, " +
+            "logo_url=coalesce(excluded.logo_url,teams.logo_url), " +
+            "league_id=excluded.league_id, league_name=excluded.league_name, " +
+            "standing_rank=excluded.standing_rank, points=excluded.points, " +
+            "played=excluded.played, goals_diff=excluded.goals_diff, " +
+            "form=excluded.form, updated_at=now()",
+            [
+              entry.team.id, name, vis.short, vis.color, entry.team.logo ?? null,
+              leagueId, stat.league.name ?? legacy.league,
+              entry.rank ?? null, entry.points ?? null, entry.all?.played ?? null,
+              entry.goalsDiff ?? null, entry.form ?? null,
+            ],
+          );
+        }
+      }
+
+      const club = stat.team.name ?? legacy.club;
+      const vis = clubVisual(club);
+      const nationality = item.player.nationality?.trim() || legacy.nation;
+      const rating = stat.games?.rating != null && stat.games.rating !== ""
+        ? Number(stat.games.rating) : null;
+      const { positionGroup } = normalizePosition(stat.games?.position ?? legacy.position);
+      await sql(
+        "update players set " +
+        "birth_date=$2::date, age=$3, nationality=$4, flag=$5, " +
+        "club=$6, club_short=$7, club_color=$8, " +
+        "club_logo_url=coalesce($9,club_logo_url), photo_url=coalesce($10,photo_url), " +
+        "api_team_id=$11, league_id=$12, league=$13, " +
+        "shirt_number=coalesce($14,shirt_number), position_group=$15, " +
+        "season_appearances=$16, season_lineups=$17, season_minutes=$18, " +
+        "season_rating=$19, season_goals=$20, season_assists=$21, " +
+        "season_yellow_cards=$22, season_red_cards=$23, " +
+        "search_text=$24, squad_updated_at=now(), stats_updated_at=now(), active=$25 " +
+        "where id=$1 and merged_into is null",
+        [
+          row.id, legacy.birthDate, computeAgeFromBirthDate(legacy.birthDate, asOf),
+          nationality, nationFlag(nationality) || legacy.flag,
+          club, vis.short, vis.color, stat.team.logo ?? null, item.player.photo ?? null,
+          teamId, leagueId, stat.league.name ?? legacy.league,
+          stat.games?.number ?? null, positionGroup,
+          Number(stat.games?.appearences ?? 0) || 0,
+          Number(stat.games?.lineups ?? 0) || 0,
+          Number(stat.games?.minutes ?? 0) || 0,
+          rating != null && Number.isFinite(rating) && rating > 0 ? Math.round(rating*100)/100 : null,
+          Number(stat.goals?.total ?? 0) || 0,
+          Number(stat.goals?.assists ?? 0) || 0,
+          Number(stat.cards?.yellow ?? 0) || 0,
+          (Number(stat.cards?.red ?? 0) || 0) + (Number(stat.cards?.yellowred ?? 0) || 0),
+          buildSearchText(legacy.name, club, nationality),
+          TOP_5_LEAGUE_BY_ID.has(leagueId),
+        ],
+      );
+    } catch (error) {
+      console.warn(
+        "[universe] outside legacy sync failed for " + row.id + ":",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+}
+
 export function isTop5League(leagueId: number | null | undefined): boolean {
   return leagueId != null && TOP_5_LEAGUE_BY_ID.has(leagueId);
 }
@@ -1105,10 +1247,38 @@ export function isTop5League(leagueId: number | null | undefined): boolean {
  * updated prices and daily factor breakdowns ATOMICALLY inside one Postgres
  * transaction so no user can trade ahead of a partial price update.
  */
-export async function publishDailyValuations(
+let valuationChain: Promise<unknown> = Promise.resolve();
+
+export function publishDailyValuations(
   asOfDate = new Date().toISOString().slice(0, 10),
 ): Promise<{ valued: number }> {
+  const run = valuationChain.catch(() => undefined).then(() => publishDailyValuationsNow(asOfDate));
+  valuationChain = run;
+  return run;
+}
+
+async function publishDailyValuationsNow(
+  asOfDate: string,
+): Promise<{ valued: number }> {
   await seedLegacyPlayersIfNeeded();
+  try {
+    await syncOutsideLegacyPlayers();
+  } catch (error) {
+    console.warn("[universe] outside legacy sync failed:", error instanceof Error ? error.message : String(error));
+  }
+
+  type HistoryFactors = { reset?: PriceReset } | null;
+  const todayRows = await sql<{ player_id: string; price: string | number; factors: unknown; origin: string }>(
+    "select player_id, price, factors, origin from price_history where price_date = $1::date",
+    [asOfDate],
+  );
+  const todayByPid = new Map(todayRows.map((r) => {
+    let factors = r.factors;
+    if (typeof factors === "string") {
+      try { factors = JSON.parse(factors); } catch { factors = null; }
+    }
+    return [r.player_id, { ...r, factors }];
+  }));
 
   const [playerRows, teamRows, recentRows, priorPriceRows, sparkRows, newsFeed] =
     await Promise.all([
@@ -1126,11 +1296,15 @@ export async function publishDailyValuations(
         season_rating: string | number | null;
         season_goals: number;
         season_assists: number;
+        rebase_pending: boolean;
+        merged_into: string | null;
+        squad_updated_at: string | Date | null;
       }>(
         `select id, api_player_id, age, position_group, api_team_id, league_id,
                 active, price_valued, current_price, season_minutes, season_rating,
-                season_goals, season_assists
-         from players`,
+                season_goals, season_assists, rebase_pending, merged_into, squad_updated_at
+         from players
+         where merged_into is null`,
       ),
       sql<{
         api_team_id: number;
@@ -1259,10 +1433,16 @@ export async function publishDailyValuations(
     weekChangePct: number;
     factorsJson: string;
     sparkJson: string;
+    origin: "daily" | "reset";
   };
 
   const computed: ComputedRow[] = [];
   for (const p of playerRows) {
+    // Do not consume the one-time reset before real data for an outside-league
+    // legacy player has been fetched.
+    if (OUTSIDE_LEGACY_LEAGUES[p.id] != null && p.squad_updated_at == null && p.rebase_pending) {
+      continue;
+    }
     const team = p.api_team_id != null ? teamById.get(p.api_team_id) : undefined;
     const recent = p.api_player_id != null ? recentByApiId.get(p.api_player_id) : undefined;
     const prior = priorByPid.get(p.id);
@@ -1287,14 +1467,23 @@ export async function publishDailyValuations(
           redCards: 0,
         };
 
-    // Preserve smooth continuity for already-valued players (including legacy 48);
-    // first-time valuation opens directly at model target T.
+    // All already-valued players use the same daily rule. A pending one-time
+    // reset opens directly at the model target.
+    const today = todayByPid.get(p.id);
+    const previousReset =
+      today?.factors && typeof today.factors === "object" && !Array.isArray(today.factors)
+        ? (today.factors as HistoryFactors)?.reset
+        : undefined;
     const prevPrice =
-      prior?.prev_price != null
-        ? asNumber(prior.prev_price)
-        : p.price_valued
-          ? asNumber(p.current_price)
-          : null;
+      p.rebase_pending
+        ? null
+        : previousReset
+          ? previousReset.resetPrice
+          : prior?.prev_price != null
+            ? asNumber(prior.prev_price)
+            : p.price_valued
+              ? asNumber(p.current_price)
+              : null;
 
     const evalRes = evaluatePlayerDaily({
       modelInput: {
@@ -1320,6 +1509,32 @@ export async function publishDailyValuations(
       asOfDate,
     });
 
+    let origin: "daily" | "reset" = "daily";
+    if (p.rebase_pending && p.price_valued) {
+      const before = asNumber(p.current_price);
+      const reset: PriceReset = {
+        date: asOfDate,
+        previousPrice: before,
+        resetPrice: evalRes.targetPrice,
+        note: `One-time reset to Exchange XI ${MODEL_META.version} model target: ${before.toFixed(2)} → ${evalRes.targetPrice.toFixed(2)} coins.`,
+        ...(today ? { supersededToday: { price: asNumber(today.price), origin: today.origin, factors: today.factors } } : {}),
+      };
+      evalRes.reset = reset;
+      if (p.price_valued && before > 0) {
+        evalRes.prevPrice = Math.round(before * 100) / 100;
+        evalRes.changePct = Math.round(((evalRes.dailyPrice - before) / before) * 10000) / 100;
+      }
+      origin = "reset";
+    } else if (previousReset) {
+      evalRes.reset = previousReset;
+      origin = "reset";
+      if (previousReset.previousPrice > 0) {
+        evalRes.prevPrice = previousReset.previousPrice;
+        evalRes.changePct =
+          Math.round(((evalRes.dailyPrice - previousReset.previousPrice) / previousReset.previousPrice) * 10000) / 100;
+      }
+    }
+
     const weekBase = prior?.week_price != null ? asNumber(prior.week_price) : null;
     const weekChangePct =
       weekBase != null && weekBase > 0
@@ -1340,12 +1555,14 @@ export async function publishDailyValuations(
       weekChangePct,
       factorsJson: JSON.stringify(evalRes),
       sparkJson: JSON.stringify(spark),
+      origin,
     });
   }
 
   // Publish ALL players' prices and today's price_history ATOMICALLY in one transaction
   const CHUNK = 150;
   await withTransaction(async (tx) => {
+    await tx.query("select pg_advisory_xact_lock(7272745)");
     for (let i = 0; i < computed.length; i += CHUNK) {
       const batch = computed.slice(i, i + CHUNK);
 
@@ -1355,9 +1572,9 @@ export async function publishDailyValuations(
       let pIdx = 1;
       for (const row of batch) {
         phValues.push(
-          `($${pIdx++}, $${pIdx++}::date, $${pIdx++}, $${pIdx++}, $${pIdx++}::jsonb, 'daily')`,
+          `($${pIdx++}, $${pIdx++}::date, $${pIdx++}, $${pIdx++}, $${pIdx++}::jsonb, $${pIdx++})`,
         );
-        phArgs.push(row.id, asOfDate, row.dailyPrice, row.changePct, row.factorsJson);
+        phArgs.push(row.id, asOfDate, row.dailyPrice, row.changePct, row.factorsJson, row.origin);
       }
       await tx.query(
         `insert into price_history (player_id, price_date, price, change_pct, factors, origin)
@@ -1366,7 +1583,7 @@ export async function publishDailyValuations(
            price = excluded.price,
            change_pct = excluded.change_pct,
            factors = excluded.factors,
-           origin = 'daily',
+           origin = excluded.origin,
            recorded_at = now()`,
         phArgs,
       );
@@ -1394,6 +1611,7 @@ export async function publishDailyValuations(
       await tx.query(
         `update players p
          set model_value = v.model_value,
+             rebase_pending = false,
              target_price = v.target_price,
              current_price = v.daily_price,
              prev_price = v.prev_price,

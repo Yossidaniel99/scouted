@@ -1,0 +1,63 @@
+// Verified API-Football identities for the original 48 players.
+// Each match was checked against the player's full birth date and football identity.
+export const LEGACY_API_IDS: Readonly<Record<string, number>> = {
+  haaland: 1100,
+  mbappe: 278,
+  yamal: 386828,
+  bellingham: 129718,
+  vinicius: 762,
+  saka: 1460,
+  musiala: 181812,
+  wirtz: 203224,
+  pedri: 133609,
+  palmer: 152982,
+  foden: 631,
+  rodri: 44,
+  kane: 184,
+  kvara: 483,
+  saliba: 22090,
+  hakimi: 9,
+  donnarumma: 1622,
+  endrick: 377122,
+  estevao: 425733,
+  cubarsi: 396623,
+  zaireemery: 336657,
+  nwaneri: 313236,
+  lewisskelly: 313245,
+  mastantuono: 449249,
+  quenda: 419582,
+  mora: 404097,
+  ngumoha: 452685,
+  dowman: 442044,
+  lennartkarl: 494131,
+  dro: 491087,
+  mbaye: 446249,
+  hato: 341642,
+  vitorreis: 414359,
+  ouedraogo: 380978,
+  diomande: 513776,
+  elmala: 432310,
+  karetsas: 404891,
+  bernal: 433396,
+  gray: 328089,
+  yildiz: 339883,
+  guler: 291964,
+  restes: 325346,
+  nico: 183799,
+  lautaro: 217,
+  vitinha: 128384,
+  salah: 306,
+  gilbertomora: 482605,
+  chidoobi: 389309,
+};
+
+export const LEGACY_BY_API_ID: ReadonlyMap<number, string> = new Map(
+  Object.entries(LEGACY_API_IDS).map(([id, api]) => [api, id]),
+);
+
+// Legacy players currently outside Europe's top 5 domestic leagues.
+export const OUTSIDE_LEGACY_LEAGUES: Readonly<Record<string, number>> = {
+  salah: 203,
+  gilbertomora: 262,
+  chidoobi: 88,
+};

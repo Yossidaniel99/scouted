@@ -23,20 +23,19 @@ function round2(value: number): number {
  * No demand factor. Contract length and national-team caps are unavailable in API-Football.
  */
 export const MODEL_META = {
-  version: "v1.0",
+  version: "v1.1",
   calibrationDate: "2026-12-30",
   calibrationSample: 702,
   calibrationUniverse: 2847,
   coveragePct: 24.7,
   cvFolds: 5,
-  cvR2Log: 0.204,
-  cvRmseLog: 1.13,
-  cvMdapePct: 60.8,
-  publishedR2Log: 0.226,
-  publishedRmseLog: 1.115,
-  publishedMdapePct: 59.6,
+  cvR2Log: 0.202,
+  cvRmseLog: 1.132,
+  cvMdapePct: 60.1,
+  publishedR2Log: 0.22,
+  publishedRmseLog: 1.119,
+  publishedMdapePct: 59.4,
   duanSmearing: 1.6,
-  dailyStepAlpha: 0.3,
   dailyMoveCapPct: 6.0,
 } as const;
 
@@ -71,6 +70,14 @@ const FLOOR_BY_LEAGUE: Record<number, number> = {
   61: 0.8,
 };
 
+export const CURRENT_PERFORMANCE = {
+  baselineRating: 6.75,
+  ratingRange: 0.5,
+  productionRange: 0.7,
+  minWeight: 0.25,
+  maxWeight: 0.75,
+} as const;
+
 export type ModelValueInput = {
   age: number | null;
   positionGroup: PositionGroup;
@@ -99,6 +106,8 @@ export type ModelValueBreakdown = {
   progression: number;
   teenDamped: boolean;
   clampedBySanity: boolean;
+  currentPerformanceWeight?: number;
+  ageAdjustmentLog?: number;
 };
 
 export type RecentFormInput = {
@@ -151,6 +160,15 @@ export type DailyValuationResult = {
   dailyPrice: number;
   changePct: number;
   capped: boolean;
+  reset?: PriceReset;
+};
+
+export type PriceReset = {
+  date: string;
+  previousPrice: number;
+  resetPrice: number;
+  note: string;
+  supersededToday?: unknown;
 };
 
 export function clamp(value: number, min: number, max: number): number {
@@ -236,11 +254,40 @@ export function computeExchangeXIValue(input: ModelValueInput): ModelValueBreakd
           ? MODEL_COEF.pos_FW
           : 0;
 
-  const logV =
-    MODEL_COEF.intercept +
+  const transferAge =
     MODEL_COEF.ageDev * ageDev +
     MODEL_COEF.ageDev2 * ageDev2 +
-    MODEL_COEF.ageOver29 * ageOver29 +
+    MODEL_COEF.ageOver29 * ageOver29;
+
+  // Transfer fees also price future resale value, which falls steeply with age.
+  // Blend the post-peak transfer estimate with a current-performance estimate
+  // evaluated at the fitted peak. Demonstrated, minutes-shrunk output determines
+  // the weight; at least 25% of the fitted age decline is always retained.
+  const peakAge = 24 - (5 * MODEL_COEF.ageDev) / (2 * MODEL_COEF.ageDev2);
+  let currentPerformanceWeight = 0;
+  let ageAdjustmentLog = 0;
+  if (input.age != null && age > peakAge) {
+    const peakDev = (peakAge - 24) / 5;
+    const peakAgeTerm =
+      MODEL_COEF.ageDev * peakDev + MODEL_COEF.ageDev2 * peakDev * peakDev;
+    const evidence = clamp(
+      Math.max(
+        (shrunkRating - CURRENT_PERFORMANCE.baselineRating) / CURRENT_PERFORMANCE.ratingRange,
+        posProd / CURRENT_PERFORMANCE.productionRange,
+      ),
+      0,
+      1,
+    );
+    currentPerformanceWeight =
+      CURRENT_PERFORMANCE.minWeight +
+      (CURRENT_PERFORMANCE.maxWeight - CURRENT_PERFORMANCE.minWeight) * evidence;
+    ageAdjustmentLog = currentPerformanceWeight * (peakAgeTerm - transferAge);
+  }
+
+  const logV =
+    MODEL_COEF.intercept +
+    transferAge +
+    ageAdjustmentLog +
     posOffset +
     MODEL_COEF.leagueStrengthDev * (lgStrength - 1.0) +
     MODEL_COEF.clubStrength * clubStr +
@@ -277,6 +324,8 @@ export function computeExchangeXIValue(input: ModelValueInput): ModelValueBreakd
     progression: round4(progression),
     teenDamped,
     clampedBySanity,
+    currentPerformanceWeight: round4(currentPerformanceWeight),
+    ageAdjustmentLog: round4(ageAdjustmentLog),
   };
 }
 
@@ -396,8 +445,7 @@ export function newsFactor(
 }
 
 /**
- * Daily price convergence: P_t = P_{t-1} + 0.3 * (T - P_{t-1}),
- * daily move capped at ±6%, floor 0.50 coins.
+ * Daily price: move directly to target, capped at ±6% per day, floor 0.50 coins.
  */
 export function stepDailyPrice(
   prevPrice: number,
@@ -409,7 +457,7 @@ export function stepDailyPrice(
   capped: boolean;
 } {
   const base = Math.max(0.5, prevPrice);
-  const rawNext = base + MODEL_META.dailyStepAlpha * (targetPrice - base);
+  const rawNext = targetPrice;
   const capFrac = MODEL_META.dailyMoveCapPct / 100;
   const minAllowed = base * (1 - capFrac);
   const maxAllowed = base * (1 + capFrac);

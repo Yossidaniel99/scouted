@@ -88,9 +88,9 @@ test("formFactor is capped at ±10% and newsFactor decays with 3-day half-life c
   assert.ok(Math.abs(news.detail.deltaPct - 1.0) < 0.05, `Expected ~1.0% after 3-day half-life, got ${news.detail.deltaPct}`);
 });
 
-test("stepDailyPrice moves 30% toward target and caps daily move at ±6%", () => {
-  const mild = stepDailyPrice(100, 110);
-  assert.equal(mild.dailyPrice, 103);
+test("stepDailyPrice moves to target and caps daily move at ±6%", () => {
+  const mild = stepDailyPrice(100, 104);
+  assert.equal(mild.dailyPrice, 104);
   assert.equal(mild.capped, false);
 
   const hugeUp = stepDailyPrice(100, 200);
@@ -102,7 +102,7 @@ test("stepDailyPrice moves 30% toward target and caps daily move at ±6%", () =>
   assert.equal(hugeDown.capped, true);
 });
 
-test("evaluatePlayerDaily opens new players at T and converges legacy players smoothly", () => {
+test("evaluatePlayerDaily opens new players at T and applies the same daily cap to legacy players", () => {
   const modelInput = {
     age: 25,
     positionGroup: "FW",
@@ -163,4 +163,20 @@ test("migrations 001..009 apply cleanly", async () => {
   } finally {
     await db.close();
   }
+});
+
+test("older high-output players retain more current value than low-output veterans", () => {
+  const base = {
+    age: 33, positionGroup: "FW", leagueId: 78, standingRank: 3,
+    leagueTeamCount: 18, teamPlayed: 16, teamPoints: 30,
+    seasonMinutes: 1200, seasonRating: 7.8, seasonGoals: 12, seasonAssists: 4,
+    recentAvgRating: null, recentGamesCount: 0, recentMinutes: 0,
+  };
+  const high = computeExchangeXIValue(base);
+  const low = computeExchangeXIValue({ ...base, seasonRating: 6.2, seasonGoals: 0, seasonAssists: 0 });
+  assert.equal(high.currentPerformanceWeight, 0.75);
+  assert.equal(low.currentPerformanceWeight, 0.25);
+  assert.ok(high.modelValue > low.modelValue);
+  assert.ok(computeExchangeXIValue({ ...base, age: 36 }).modelValue < high.modelValue);
+  assert.equal(computeExchangeXIValue({ ...base, age: 22 }).ageAdjustmentLog, 0);
 });

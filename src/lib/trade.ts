@@ -86,14 +86,21 @@ export async function executeTrade(input: {
     }
 
     // 3) Read current price and active flag INSIDE the transaction lock
+    // Old duplicate URLs resolve to the canonical legacy player.
+    const redirect = await tx.query<{ merged_into: string | null }>(
+      "select merged_into from players where id = $1",
+      [input.playerId],
+    );
+    const canonicalId = redirect.rows[0]?.merged_into ?? input.playerId;
     const players = await tx.query<{
       id: string;
       current_price: string | number;
       active: boolean;
       price_valued: boolean;
+      rebase_pending: boolean;
     }>(
-      "select id, current_price, active, price_valued from players where id = $1 for share",
-      [input.playerId],
+      "select id, current_price, active, price_valued, rebase_pending from players where id = $1 for share",
+      [canonicalId],
     );
     const player = players.rows[0];
     if (!player) throw new TradeError("Unknown player", 404);
@@ -105,7 +112,7 @@ export async function executeTrade(input: {
       );
     }
 
-    if (input.side === "buy" && !player.price_valued) {
+    if (input.side === "buy" && (!player.price_valued || player.rebase_pending)) {
       throw new TradeError(
         "Valuation coming soon — buying is paused until this player is model-valued.",
         400,

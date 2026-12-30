@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { MODEL_COEF, MODEL_META } from "@/lib/valuation";
+import { CURRENT_PERFORMANCE, MODEL_COEF, MODEL_META } from "@/lib/valuation";
 
 export const dynamic = "force-dynamic";
 
@@ -61,11 +61,12 @@ export default function MethodologyPage() {
           + ${MODEL_COEF.ratingDev} * (shrunkRating - 6.8)
           + ${MODEL_COEF.posProd} * posAdjProduction
           + ${MODEL_COEF.progression} * progressionTrend
+          + currentPerformanceAdjustment
 
 V = clamp(exp(ln(V_raw)) * ${MODEL_META.duanSmearing} * teenDamp, leagueFloor, posCeiling)`}</pre>
         <ul className="muted" style={{ margin: 0, paddingLeft: 18, lineHeight: 1.6, fontSize: 14 }}>
-          <li><strong>Age curve:</strong> peaks in the early-to-mid 20s and declines smoothly after 29.</li>
-          <li><strong>League strength:</strong> Premier League 1.15, La Liga 1.08, Serie A 1.02, Bundesliga 1.02, Ligue 1 0.92.</li>
+          <li><strong>Age curve and current performance:</strong> transfer fees include future resale value, so the fitted age curve falls steeply after its peak (about 23.5). For older players, the model blends that estimate in log space with the same model evaluated at peak age. The current-performance weight ranges from {CURRENT_PERFORMANCE.minWeight * 100}% to {CURRENT_PERFORMANCE.maxWeight * 100}% according to demonstrated output: the larger of (shrunk rating − 6.75) / 0.50 and position-adjusted production / 0.70, bounded between 0 and 1. Both inputs are shrunk for low minutes. Players at or below peak age are unchanged.</li>
+          <li><strong>League strength:</strong> Premier League 1.15, La Liga 1.08, Serie A 1.02, Bundesliga 1.02, Ligue 1 0.92; other leagues 0.85.</li>
           <li><strong>Club strength:</strong> 50% normalized league rank + 50% points-per-game from live 2026 standings.</li>
           <li><strong>Shrinkage for low minutes:</strong> ratings shrink toward 6.75 (prior weight 360 min) and goals/assists per 90 shrink toward 0 (prior weight 450 min) so short cameos cannot produce extreme values.</li>
           <li><strong>Progression trend:</strong> compares last-5-match rating and minutes share against the player&apos;s season baseline (applied only with ≥ 3 recent played matches).</li>
@@ -92,9 +93,16 @@ V = clamp(exp(ln(V_raw)) * ${MODEL_META.duanSmearing} * teenDamp, leagueFloor, p
           <MetricTile label="Calibration sample" value={`${MODEL_META.calibrationSample} fees`} />
           <MetricTile label="5-fold CV R² (log)" value={MODEL_META.cvR2Log.toFixed(3)} />
           <MetricTile label="5-fold CV MdAPE" value={`${MODEL_META.cvMdapePct}%`} />
-          <MetricTile label="v1 Constrained R² (log)" value={MODEL_META.publishedR2Log.toFixed(3)} />
-          <MetricTile label="v1 Constrained MdAPE" value={`${MODEL_META.publishedMdapePct}%`} />
+          <MetricTile label={MODEL_META.version + " Constrained R² (log)"} value={MODEL_META.publishedR2Log.toFixed(3)} />
+          <MetricTile label={MODEL_META.version + " Constrained MdAPE"} value={`${MODEL_META.publishedMdapePct}%`} />
         </div>
+        <p className="muted" style={{ margin: 0, fontSize: 13, lineHeight: 1.55 }}>
+          Version 1.1 validation used 701 reconstructed fee-paying transfers (fees ≥ €0.2M),
+          using age at transfer and excluding recent-match progression. On the same sample,
+          v1.0 had 5-fold CV R² 0.204 and MdAPE 60.4%; its published coefficients had
+          in-sample R² 0.224 and MdAPE 60.0%. The transfer-fee target itself discounts older
+          players, so matching historical fees is not a complete measure of current playing value.
+        </p>
         <p className="muted" style={{ margin: 0, fontSize: 13, lineHeight: 1.55 }}>
           <strong>Why error is higher than academic papers:</strong> published studies
           achieve 80–90% R² by using <em>remaining contract length</em> (unavailable in
@@ -106,7 +114,7 @@ V = clamp(exp(ln(V_raw)) * ${MODEL_META.duanSmearing} * teenDamp, leagueFloor, p
       </section>
 
       <section className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
-        <strong>4. Daily Target, Convergence &amp; Anti-Front-Running</strong>
+        <strong>4. Daily Target, Price Updates &amp; Anti-Front-Running</strong>
         <pre
           style={{
             margin: 0,
@@ -118,11 +126,11 @@ V = clamp(exp(ln(V_raw)) * ${MODEL_META.duanSmearing} * teenDamp, leagueFloor, p
             lineHeight: 1.5,
           }}
         >{`Target:      T   = V × P(form) × N(news)
-Daily price: P_t = clamp(P_{t-1} + 0.3 × (T - P_{t-1}), P_{t-1} × 0.94, P_{t-1} × 1.06)`}</pre>
+Daily price: P_t = clamp(T, P_{t-1} × 0.94, P_{t-1} × 1.06)`}</pre>
         <ul className="muted" style={{ margin: 0, paddingLeft: 18, lineHeight: 1.6, fontSize: 14 }}>
           <li><strong>P(form) (±10% cap):</strong> position-aware multiplier from the player&apos;s last 5 played matches (average rating vs 6.8, goals/90, assists/90, minutes share vs 0.70, and cards).</li>
           <li><strong>N(news) (±6% cap):</strong> sourced headlines only (BBC Sport, The Guardian, ESPN RSS with source, date, and link), decaying with a 3-day half-life. If no strict match exists, N = 1.00.</li>
-          <li><strong>Daily convergence &amp; ±6% cap:</strong> prices move 30% of the gap toward T per day, capped at ±6%/day. Legacy players converge smoothly from their existing prices with no sudden jumps.</li>
+          <li><strong>Daily price &amp; ±6% cap:</strong> every player moves directly to T. The only exception is the ±6% daily limit. With model v1.1, all previously valued players received a single reset to their model target, recorded in price history with the before and after prices.</li>
           <li><strong>Atomic updates:</strong> all player prices are computed together and published in a single database transaction at scheduled refreshes (~08:00 and ~20:00 Israel time, plus post-match).</li>
           <li><strong>Inactive players:</strong> players who leave Europe&apos;s top 5 leagues become sell-only so existing holders can always exit.</li>
         </ul>
