@@ -220,7 +220,7 @@ test("bot trades use the same limits, cannot backdate, and cannot move prices", 
         side: "buy",
         shares: 10000,
       }),
-    (error) => error instanceof TradeError && /Not enough coins/.test(error.message),
+    (error) => error instanceof TradeError && /Not enough play money/.test(error.message),
   );
 
   const priceBefore = await sql("select current_price, traded_volume_7d from players where id = 'testkid'");

@@ -136,7 +136,9 @@ export default async function TraderProfilePage({
                   {trade.shares} @ <Money coins={trade.price} /> · {trade.createdAt.slice(0, 16).replace("T", " ")}
                 </div>
               </div>
-              <div><Money coins={trade.total} /></div
+              <div>
+                <Money coins={trade.total} />
+              </div>
             </div>
           ))
         )}
