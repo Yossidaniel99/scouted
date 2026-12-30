@@ -85,6 +85,7 @@ export async function recordDailyPrices(now = new Date()): Promise<void> {
     (player, previous, date) =>
       advancePrice(player, previous.price, date, asOf, football, news),
     true,
+    football.games.some((game) => Boolean(game.fixture)),
   );
 }
 

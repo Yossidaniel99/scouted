@@ -74,10 +74,27 @@ export async function storedPriceHistory(
   compute: (player: Player) => PricePoint[],
   extend: (player: Player, previous: PricePoint, date: string) => PricePoint,
   allowBackfill = false,
+  repairEarlyBackfill = false,
 ): Promise<StoredHistory | null> {
   try {
     return await withTransaction(async (tx) => {
       await tx.query("select pg_advisory_xact_lock(7272743)");
+      if (allowBackfill && repairEarlyBackfill) {
+        const repaired = await tx.query<{ id: number }>(
+          "select id from price_history_repair where id = 1",
+        );
+        if (repaired.rows.length === 0) {
+          const daily = await tx.query<{ n: string }>(
+            "select count(*)::text as n from price_history where origin = 'daily'",
+          );
+          if (Number(daily.rows[0]?.n ?? 0) === 0) {
+            // The first production backfill ran on boot before the recent-ratings refresh,
+            // so it stored prices without those match facts. Replace that backfill once.
+            await tx.query("delete from price_history where origin = 'backfill'");
+          }
+          await tx.query("insert into price_history_repair (id) values (1) on conflict (id) do nothing");
+        }
+      }
       const stored = await readStored(tx);
       for (const player of PLAYERS) {
         const rows = stored.get(player.id) ?? [];
