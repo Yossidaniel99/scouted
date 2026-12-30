@@ -188,20 +188,35 @@ export default async function PlayerPage({
             </p>
           </div>
         ) : (
-          games.slice(0, 6).map((game) => (
-            <div key={game.fixtureId} className="card" style={{ padding: "12px 14px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
-                <strong>
-                  vs {game.opponent}
-                </strong>
-                <span>{game.rating == null ? "No rating" : game.rating.toFixed(1)}</span>
+          games.map((game) => {
+            const didNotPlay =
+              game.played === false ||
+              game.minutes === 0 ||
+              (game.minutes == null && game.rating == null);
+            return (
+              <div key={game.fixtureId} className="card" style={{ padding: "12px 14px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
+                  <strong>{game.fixture ?? `vs ${game.opponent}`}</strong>
+                  <span>
+                    {didNotPlay
+                      ? "Did not play"
+                      : game.rating == null
+                        ? "No rating"
+                        : game.rating.toFixed(1)}
+                  </span>
+                </div>
+                <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+                  {game.date} · {game.competition} · vs {game.opponent}
+                  {didNotPlay
+                    ? game.listed === false
+                      ? " · not in the API-Football match squad"
+                      : " · no minutes recorded"
+                    : ` · ${game.minutes ?? "—"} min · ${game.goals ?? 0} G · ${game.assists ?? 0} A`}{" "}
+                  · {game.source}
+                </div>
               </div>
-              <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-                {game.date} · {game.competition} · {game.minutes ?? "—"} min ·{" "}
-                {game.goals ?? 0} G · {game.assists ?? 0} A · {game.source}
-              </div>
-            </div>
-          ))
+            );
+          })
         )}
         {clubMatch ? (
           <div className="card" style={{ padding: "12px 14px" }}>

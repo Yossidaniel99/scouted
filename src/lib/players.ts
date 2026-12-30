@@ -741,7 +741,7 @@ export const PLAYERS: Player[] = [
     blurb: "Paris Saint-Germain midfielder from the 2008 class.",
     sportsDbId: "34432252",
     sportsDbTeamId: "133714",
-    aliases: ["Dro Fernández", "Dro Fernandez", "Dro"],
+    aliases: ["Dro Fernández", "Dro Fernandez", "Dro", "Pedro Fernández", "Pedro Fernandez", "Pedro Fernández Sarmiento"],
   },
   {
     id: "mbaye",
@@ -786,7 +786,7 @@ export const PLAYERS: Player[] = [
     loanFrom: "Manchester United",
     sportsDbId: "34265394",
     sportsDbTeamId: "133827",
-    aliases: ["Chido Obi", "Chido Obi-Martin", "Obi"],
+    aliases: ["Chido Obi", "Chido Obi-Martin", "Obi", "O. Martin"],
   },
   {
     id: "hato",
@@ -830,7 +830,7 @@ export const PLAYERS: Player[] = [
     blurb: "Manchester City centre-back from the 2006 class.",
     sportsDbId: "34245023",
     sportsDbTeamId: "133613",
-    aliases: ["Vitor Reis", "Vitor d'Oliveira Nunes dos Reis"],
+    aliases: ["Vitor Reis", "Vitor Nunes", "Vitor d'Oliveira Nunes dos Reis"],
   },
   {
     id: "ouedraogo",

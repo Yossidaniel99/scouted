@@ -5,6 +5,7 @@ import { PLAYERS, playerAge, type Player } from "./players";
 import { ensureRefreshLoop } from "./refresh";
 import { readRefreshState } from "./refresh-state";
 import { formatJerusalem } from "./schedule";
+import { storedPriceHistory } from "./price-history";
 
 export const MARKET_EPOCH = "2026-09-01";
 export { formatCoins, formatPct, round2, STARTING_CASH };
@@ -73,6 +74,20 @@ export function utcToday(now = new Date()): string {
   return now.toISOString().slice(0, 10);
 }
 
+/** Called after a completed refresh: backfill once, then append finished days. */
+export async function recordDailyPrices(now = new Date()): Promise<void> {
+  const asOf = utcToday(now);
+  const [football, news] = await Promise.all([getFootballFeed(), getNewsFeed()]);
+  if (!football.fetchedAt) return;
+  await storedPriceHistory(
+    asOf,
+    (player) => buildHistory(player, asOf, football, news),
+    (player, previous, date) =>
+      advancePrice(player, previous.price, date, asOf, football, news),
+    true,
+  );
+}
+
 export async function getMarket(now = new Date()): Promise<MarketSnapshot> {
   ensureRefreshLoop();
   const asOf = utcToday(now);
@@ -107,7 +122,18 @@ async function buildMarket(
   key: string,
   dataUpdatedAt: string | null,
 ): Promise<MarketSnapshot> {
-  const quotes = PLAYERS.map((player) => quotePlayer(player, asOf, football, news));
+  // Persist completed days once; stored past prices are never recomputed.
+  // Page reads never backfill; they only read stored days and append finished days.
+  // The one-time backfill runs after a refresh (recordDailyPrices), so it uses real match facts.
+  const stored = await storedPriceHistory(
+    asOf,
+    (player) => buildHistory(player, asOf, football, news),
+    (player, previous, date) =>
+      advancePrice(player, previous.price, date, asOf, football, news),
+  );
+  const quotes = PLAYERS.map((player) =>
+    quotePlayer(player, asOf, football, news, stored?.get(player.id) ?? null),
+  );
   const byId: Record<string, PlayerQuote> = {};
   for (const quote of quotes) byId[quote.player.id] = quote;
   const snapshot: MarketSnapshot = {
@@ -136,8 +162,11 @@ export function quotePlayer(
   asOf: string,
   football: FootballFeed,
   news: NewsFeed,
+  storedPast: PricePoint[] | null = null,
 ): PlayerQuote {
-  const history = buildHistory(player, asOf, football, news);
+  const history = storedPast && storedPast.length > 0
+    ? continueFromStored(player, storedPast, asOf, football, news)
+    : buildHistory(player, asOf, football, news);
   const last = history[history.length - 1];
   const prev = history[history.length - 2] ?? last;
   const week = history[Math.max(0, history.length - 8)] ?? history[0];
@@ -154,6 +183,48 @@ export function quotePlayer(
   };
 }
 
+function advancePrice(
+  player: Player,
+  price: number,
+  date: string,
+  asOf: string,
+  football: FootballFeed,
+  news: NewsFeed,
+): PricePoint {
+  const factors = factorsFor(player, date, asOf, football, news);
+  const changePct = round2(
+    factors.reduce((sum, factor) => sum + factor.impactPct, 0),
+  );
+  const next = Math.max(
+    round2(player.marketValueM * 0.28),
+    round2(price * (1 + changePct / 100)),
+  );
+  const applied = pctChange(price, next);
+  return { date, price: next, changePct: applied, factors: reconcileFactors(factors, applied) };
+}
+
+/**
+ * Past days come from Postgres exactly as stored. Days after the last stored day
+ * (normally just today) are computed forward from the last stored price.
+ */
+function continueFromStored(
+  player: Player,
+  storedPast: PricePoint[],
+  asOf: string,
+  football: FootballFeed,
+  news: NewsFeed,
+): PricePoint[] {
+  const past = storedPast.filter((point) => point.date < asOf);
+  if (past.length === 0) return buildHistory(player, asOf, football, news);
+  const points = [...past];
+  let last = past[past.length - 1]!;
+  for (const date of eachDate(last.date, asOf).slice(1)) {
+    last = advancePrice(player, last.price, date, asOf, football, news);
+    points.push(last);
+  }
+  return points;
+}
+
 function buildHistory(
   player: Player,
   asOf: string,
@@ -164,18 +235,9 @@ function buildHistory(
   const points: PricePoint[] = [];
   let price = round2(player.marketValueM);
   for (const date of dates) {
-    const factors = factorsFor(player, date, asOf, football, news);
-    const changePct = round2(
-      factors.reduce((sum, factor) => sum + factor.impactPct, 0),
-    );
-    const next = Math.max(
-      round2(player.marketValueM * 0.28),
-      round2(price * (1 + changePct / 100)),
-    );
-    const applied = pctChange(price, next);
-    const reconciled = reconcileFactors(factors, applied);
-    price = next;
-    points.push({ date, price, changePct: applied, factors: reconciled });
+    const point = advancePrice(player, price, date, asOf, football, news);
+    price = point.price;
+    points.push(point);
   }
   return points;
 }

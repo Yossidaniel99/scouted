@@ -117,6 +117,14 @@ async function bootRefreshLoop(): Promise<void> {
     );
     scheduleRetry();
   }
+  try {
+    const { recordDailyPrices } = await import("./market");
+    await recordDailyPrices();
+  } catch (error) {
+    console.error(
+      "[price-history] recording failed: " + (error instanceof Error ? error.message : "unknown error"),
+    );
+  }
   await armNextWake();
 }
 
@@ -241,6 +249,14 @@ export async function runRefresh(reason: string): Promise<void> {
         };
         if (reason !== "retry") current.failures = 0;
         scheduleRetry();
+      }
+      try {
+        const { recordDailyPrices } = await import("./market");
+        await recordDailyPrices();
+      } catch (error) {
+        console.error(
+          "[price-history] recording failed: " + (error instanceof Error ? error.message : "unknown error"),
+        );
       }
       console.log(`[refresh] done (${reason})`);
     });
