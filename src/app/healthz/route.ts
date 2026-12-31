@@ -21,6 +21,7 @@ import { calibrationSummary, readCalibrationReport } from "@/lib/league-calibrat
 import { healthStatusFromFixturesSync } from "@/lib/refresh-decision";
 import { providerApiFootballUsage } from "@/lib/api-football-usage";
 import { readUniverseSyncState } from "@/lib/universe-sync";
+import { readDatabaseStorage } from "@/lib/storage-guard";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -58,6 +59,7 @@ export async function GET(request: Request) {
       injuriesCount,
       syncState,
       dbSize,
+      storage,
       apiUsed,
       apiRemaining,
       careerProgress,
@@ -98,6 +100,7 @@ export async function GET(request: Request) {
       sql<{ bytes: string | number; pretty: string }>(
         "select pg_database_size(current_database()) as bytes, pg_size_pretty(pg_database_size(current_database())) as pretty",
       ).catch(() => [{ bytes: 0, pretty: "unknown" }]),
+      readDatabaseStorage().catch(() => null),
       apiFootballRequestsToday(),
       remainingApiFootballBudget(),
       careerBackfillProgress(),
@@ -194,8 +197,13 @@ export async function GET(request: Request) {
           ...reconstructionBackfillRuntime(),
         },
         db: {
-          sizeBytes: asNumber(dbSize[0]?.bytes ?? 0),
-          sizePretty: dbSize[0]?.pretty ?? "unknown",
+          sizeBytes: asNumber(storage?.bytes ?? dbSize[0]?.bytes ?? 0),
+          sizePretty: storage?.pretty ?? dbSize[0]?.pretty ?? "unknown",
+          limitBytes: storage?.limitBytes ?? null,
+          pauseBytes: storage?.pauseBytes ?? null,
+          usedFraction: storage?.usedFraction ?? null,
+          bulkWritesPaused: storage?.paused ?? false,
+          largestTables: storage?.largestTables ?? [],
         },
         memory: {
           rssMb: Math.round(mem.rss / 1024 / 1024),

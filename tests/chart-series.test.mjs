@@ -5,10 +5,11 @@ process.env.PGLITE_MEMORY = "1";
 process.env.NODE_ENV = "test";
 
 const { sql } = await import("../src/lib/db.ts");
-const { downsampleChartSeries, rebuildChartSeries, readChartSeries } = await import(
+const { downsampleChartSeries, readChartSeries } = await import(
   "../src/lib/chart-series.ts"
 );
 const { mergeQuoteHistory } = await import("../src/lib/quote-change.ts");
+const { shrinkStoredReconstruction } = await import("../src/lib/reconstruction-slim.ts");
 
 function dateAgo(days) {
   const d = new Date();
@@ -51,6 +52,22 @@ test("downsampled series ends on the current price and keeps the dashed/solid sp
     { date: dateAgo(0), price: 20, origin: "daily" },
   );
 
+  const before = await sql("select count(*)::int as n from price_reconstruction where player_id='charted'");
+  await shrinkStoredReconstruction();
+  const afterRows = await sql(
+    "select price_date::text as date from price_reconstruction where player_id='charted' order by price_date",
+  );
+  assert.ok(afterRows.length < Number(before[0].n));
+  const lastDaily = dateAgo(3);
+  const cutoff = (() => {
+    const d = new Date(`${lastDaily}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() - 35);
+    return d.toISOString().slice(0, 10);
+  })();
+  const older = afterRows.filter((row) => row.date < cutoff);
+  const weeks = new Set(older.map((row) => row.date));
+  assert.equal(weeks.size, older.length);
+
   const js = downsampleChartSeries(points);
   assert.equal(js[js.length - 1].price, 20);
   assert.equal(js[js.length - 1].date, dateAgo(0));
@@ -62,14 +79,11 @@ test("downsampled series ends on the current price and keeps the dashed/solid sp
   assert.ok(firstLive);
   assert.ok(lastRecon.date < firstLive.date);
 
-  await rebuildChartSeries("charted");
   const stored = await readChartSeries("charted");
   assert.equal(stored[stored.length - 1].price, 20);
   assert.equal(Number((await sql("select current_price from players where id='charted'"))[0].current_price), 20);
-  assert.deepEqual(
-    stored.map((point) => [point.date, point.price, point.origin]),
-    js.map((point) => [point.date, point.price, point.origin]),
-  );
+  assert.ok(stored.some((point) => point.origin === "model_reconstruction"));
+  assert.ok(stored.some((point) => point.origin !== "model_reconstruction"));
   assert.ok(stored.some((point) => point.grain === "weekly"));
   assert.ok(stored.some((point) => point.grain === "daily"));
   const merged = mergeQuoteHistory(

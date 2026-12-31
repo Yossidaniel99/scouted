@@ -481,6 +481,11 @@ export function drainCareerBackfill(reason = "drain"): Promise<DrainResult> {
           console.warn(`[career] drain yielded (${reason}): heap guard`);
           return;
         }
+        const { bulkWritesPaused } = await import("./storage-guard");
+        if (await bulkWritesPaused()) {
+          console.warn(`[career] drain paused (${reason}): database disk guard`);
+          return;
+        }
         const slice = await runCareerBackfillSlice(400);
         spentBudget += slice.spentBudget;
         processed += slice.processed;

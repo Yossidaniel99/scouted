@@ -470,10 +470,12 @@ export async function reconstructPlayerFromStoredData(
     joinPrice: join.price,
     joinDate: join.date,
   });
+  const { slimReconstructionSeries } = await import("./reconstruction-slim");
+  const storedPoints = slimReconstructionSeries(result.points);
 
   await withTransaction(async (tx) => {
     await tx.query("delete from price_reconstruction where player_id = $1", [playerId]);
-    for (const point of result.points) {
+    for (const point of storedPoints) {
       await tx.query(
         `insert into price_reconstruction
            (player_id, price_date, price, change_pct, target_price, factors, method)
@@ -509,14 +511,12 @@ export async function reconstructPlayerFromStoredData(
          point_count = excluded.point_count,
          updated_at = now(),
          last_error = null`,
-      [playerId, join.date, join.price, result.anchored, result.points.length],
+      [playerId, join.date, join.price, result.anchored, storedPoints.length],
     );
   });
 
   await refreshDisplayedHistoryQuotes(playerId);
-  const { rebuildChartSeries } = await import("./chart-series");
-  await rebuildChartSeries(playerId);
-  return { points: result.points.length, skipped: false, anchored: result.anchored };
+  return { points: storedPoints.length, skipped: false, anchored: result.anchored };
 }
 
 export async function loadMergedQuoteHistory(playerId: string): Promise<QuoteHistoryPoint[]> {
@@ -555,6 +555,8 @@ export async function refreshDisplayedHistoryQuotes(playerId: string): Promise<v
 }
 
 export async function reconstructPendingPlayers(limit = 80): Promise<number> {
+  const { bulkWritesPaused } = await import("./storage-guard");
+  if (await bulkWritesPaused()) return 0;
   await loadCalibratedLeagueStrengths().catch(() => undefined);
   const pending = await sql<{ player_id: string }>(
     `select s.player_id

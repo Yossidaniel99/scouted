@@ -509,6 +509,11 @@ export function drainPriceReconstruction(reason = "drain"): Promise<DrainResult>
           console.warn(`[reconstruction] drain yielded (${reason}): heap guard`);
           return;
         }
+        const { bulkWritesPaused } = await import("./storage-guard");
+        if (await bulkWritesPaused()) {
+          console.warn(`[reconstruction] drain paused (${reason}): database disk guard`);
+          return;
+        }
         const slice = await runReconstructionSlice(asOf);
         spentBudget += slice.spentBudget;
         processed += slice.processed;

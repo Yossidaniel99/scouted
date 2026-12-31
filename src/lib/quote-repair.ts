@@ -34,16 +34,7 @@ async function repairDisplayedQuotesUnlocked(): Promise<number> {
   }
 
   const { refreshDisplayedQuoteFields } = await import("./history-changes");
-  const { rebuildChartSeries } = await import("./chart-series");
   const updated = await refreshDisplayedQuoteFields();
-  try {
-    await rebuildChartSeries();
-  } catch (error) {
-    console.warn(
-      "[quotes] chart series rebuild failed:",
-      error instanceof Error ? error.message : "unknown error",
-    );
-  }
 
   await sql(
     `update price_history

@@ -4,6 +4,9 @@ import {
   RECONSTRUCTION_ORIGIN,
   type QuoteHistoryPoint,
 } from "./quote-change";
+import { slimReconstructionSeries, weekStartUtc } from "./reconstruction-slim";
+
+export { weekStartUtc };
 
 export const CHART_DAILY_DAYS = 35;
 
@@ -22,14 +25,6 @@ function dateOnly(value: string | Date): string {
 function shiftDate(iso: string, days: number): string {
   const cursor = new Date(`${iso}T00:00:00Z`);
   cursor.setUTCDate(cursor.getUTCDate() + days);
-  return cursor.toISOString().slice(0, 10);
-}
-
-/** Monday-start week key, matching Postgres date_trunc('week', date). */
-export function weekStartUtc(iso: string): string {
-  const cursor = new Date(`${iso}T00:00:00Z`);
-  const day = cursor.getUTCDay() || 7;
-  cursor.setUTCDate(cursor.getUTCDate() - day + 1);
   return cursor.toISOString().slice(0, 10);
 }
 
@@ -85,109 +80,40 @@ export function downsampleChartSeries(
   return [...keep.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
-const REBUILD_SQL = `
-with bounds as (
-  select player_id, min(price_date) as first_date, max(price_date) as last_date
-  from merged_quote_history
-  where ($1::text is null or player_id = $1)
-  group by player_id
-),
-daily as (
-  select m.player_id, m.price_date, m.price, m.origin, 'daily'::text as grain
-  from merged_quote_history m
-  join bounds b on b.player_id = m.player_id
-  where m.price_date >= (b.last_date - $2::int)
-),
-weekly as (
-  select distinct on (m.player_id, date_trunc('week', m.price_date::timestamp))
-    m.player_id, m.price_date, m.price, m.origin, 'weekly'::text as grain
-  from merged_quote_history m
-  join bounds b on b.player_id = m.player_id
-  where m.price_date < (b.last_date - $2::int)
-  order by m.player_id, date_trunc('week', m.price_date::timestamp), m.price_date desc
-),
-first_pts as (
-  select m.player_id, m.price_date, m.price, m.origin,
-         case when m.price_date >= (b.last_date - $2::int) then 'daily' else 'weekly' end as grain
-  from merged_quote_history m
-  join bounds b on b.player_id = m.player_id
-  where m.price_date = b.first_date or m.price_date = b.last_date
-),
-last_recon as (
-  select distinct on (m.player_id)
-    m.player_id, m.price_date, m.price, m.origin,
-    case when m.price_date >= (b.last_date - $2::int) then 'daily' else 'weekly' end as grain
-  from merged_quote_history m
-  join bounds b on b.player_id = m.player_id
-  where m.origin = 'model_reconstruction'
-  order by m.player_id, m.price_date desc
-),
-first_live as (
-  select distinct on (m.player_id)
-    m.player_id, m.price_date, m.price, m.origin,
-    case when m.price_date >= (b.last_date - $2::int) then 'daily' else 'weekly' end as grain
-  from merged_quote_history m
-  join bounds b on b.player_id = m.player_id
-  where m.origin <> 'model_reconstruction'
-  order by m.player_id, m.price_date asc
-),
-combined as (
-  select distinct on (player_id, price_date)
-    player_id, price_date, price, origin, grain
-  from (
-    select * from daily
-    union all
-    select * from weekly
-    union all
-    select * from first_pts
-    union all
-    select * from last_recon
-    union all
-    select * from first_live
-  ) s
-  order by player_id, price_date, case when grain = 'daily' then 0 else 1 end
-)
-insert into player_chart_points (player_id, price_date, price, origin, grain)
-select player_id, price_date, price, origin, grain from combined
-`;
-
-export async function rebuildChartSeries(playerId?: string | null): Promise<number> {
-  await sql(
-    "delete from player_chart_points where ($1::text is null or player_id = $1)",
-    [playerId ?? null],
+/** Charts read slim reconstruction plus live history. No third stored copy. */
+export async function readChartSeries(playerId: string): Promise<ChartPoint[]> {
+  const [live, reconstructed] = await Promise.all([
+    sql<{ price_date: string | Date; price: string | number; origin: string; factors: unknown }>(
+      `select price_date, price, origin, factors
+       from price_history where player_id = $1 order by price_date`,
+      [playerId],
+    ).catch(() => []),
+    sql<{ price_date: string | Date; price: string | number }>(
+      `select price_date, price
+       from price_reconstruction where player_id = $1 order by price_date`,
+      [playerId],
+    ).catch(() => []),
+  ]);
+  const recon = slimReconstructionSeries(
+    reconstructed.map((row) => ({
+      date: dateOnly(row.price_date),
+      price: asNumber(row.price),
+      origin: RECONSTRUCTION_ORIGIN,
+    })),
   );
-  await sql(REBUILD_SQL, [playerId ?? null, CHART_DAILY_DAYS]);
-  const rows = await sql<{ cnt: string | number }>(
-    "select count(*) as cnt from player_chart_points where ($1::text is null or player_id = $1)",
-    [playerId ?? null],
+  const points = mergeQuoteHistory(
+    live.map((row) => ({
+      date: dateOnly(row.price_date),
+      price: asNumber(row.price),
+      origin: row.origin,
+      factors: row.factors,
+    })),
+    recon,
   );
-  return asNumber(rows[0]?.cnt ?? 0);
+  return downsampleChartSeries(points);
 }
 
-export async function readChartSeries(playerId: string): Promise<ChartPoint[]> {
-  const query = () =>
-    sql<{
-      price_date: string | Date;
-      price: string | number;
-      origin: string;
-      grain: "daily" | "weekly";
-    }>(
-      `select price_date, price, origin, grain
-       from player_chart_points
-       where player_id = $1
-       order by price_date`,
-      [playerId],
-    ).catch(() => []);
-
-  let rows = await query();
-  if (rows.length === 0) {
-    await rebuildChartSeries(playerId).catch(() => 0);
-    rows = await query();
-  }
-  return rows.map((row) => ({
-    date: dateOnly(row.price_date),
-    price: asNumber(row.price),
-    origin: row.origin,
-    grain: row.grain,
-  }));
+/** Kept so existing maintenance callers stay valid after the chart table was dropped. */
+export async function rebuildChartSeries(): Promise<number> {
+  return 0;
 }

@@ -123,6 +123,20 @@ function scheduleRetry(delay = RETRY_DELAY_MS): void {
 
 async function bootRefreshLoop(): Promise<void> {
   try {
+    const { shrinkStoredReconstruction, vacuumReconstructionStorage } = await import(
+      "./reconstruction-slim"
+    );
+    const deleted = await shrinkStoredReconstruction();
+    if (deleted > 0) {
+      console.log(`[storage] slimmed ${deleted} daily reconstruction rows`);
+      await vacuumReconstructionStorage();
+    }
+  } catch (error) {
+    console.warn(
+      `[storage] reconstruction slim failed: ${error instanceof Error ? error.message : "unknown error"}`,
+    );
+  }
+  try {
     await seedLegacyPlayersIfNeeded();
   } catch (error) {
     console.error(
