@@ -4,6 +4,7 @@ import {
   SYNC_LEAGUE_BY_ID,
   TOP_5_LEAGUE_BY_ID,
 } from "./club-meta";
+import { ageForValuation, isValidPlayerAge } from "./player-age";
 
 export type PositionGroup = "GK" | "DF" | "MF" | "FW";
 
@@ -277,7 +278,8 @@ export function buildSeasonBaseline(slices: Array<SeasonStatSlice | null | undef
  * Computes the calibrated log-linear Exchange XI Value (V) in coins (1 coin ≈ €1M).
  */
 export function computeExchangeXIValue(input: ModelValueInput): ModelValueBreakdown {
-  const age = input.age ?? 24;
+  const knownAge = isValidPlayerAge(input.age) ? input.age : null;
+  const age = ageForValuation(knownAge);
   const ageDev = (age - 24) / 5;
   const ageDev2 = ageDev * ageDev;
   const ageOver29 = Math.max(0, age - 29) / 5;
@@ -371,7 +373,7 @@ export function computeExchangeXIValue(input: ModelValueInput): ModelValueBreakd
       : Number.POSITIVE_INFINITY;
   let currentPerformanceWeight = 0;
   let ageAdjustmentLog = 0;
-  if (input.age != null && age > peakAge) {
+  if (knownAge != null && age > peakAge) {
     const peakDev = (peakAge - 24) / 5;
     const peakAgeTerm =
       MODEL_COEF.ageDev * peakDev + MODEL_COEF.ageDev2 * peakDev * peakDev;
@@ -405,7 +407,7 @@ export function computeExchangeXIValue(input: ModelValueInput): ModelValueBreakd
 
   // Sanity layer 1: damp extreme teen values when playing time is limited
   let teenDamped = false;
-  if (input.age != null && input.age <= 19 && minutesShare < 0.35) {
+  if (knownAge != null && knownAge <= 19 && minutesShare < 0.35) {
     val *= 0.45 + 0.55 * (minutesShare / 0.35);
     teenDamped = true;
   }

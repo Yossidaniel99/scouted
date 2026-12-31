@@ -2,6 +2,7 @@ import Link from "next/link";
 import { formatPct } from "@/lib/format";
 import { Money } from "./Money";
 import type { PlayerCardItem } from "@/lib/market-db";
+import { formatPlayerAge } from "@/lib/player-age";
 import { PlayerCollectibleCard } from "./PlayerCollectibleCard";
 import { Sparkline } from "./Sparkline";
 
@@ -126,12 +127,8 @@ export function QuoteRow({
           >
             {quote.league}
           </span>
-          {quote.age != null && (
-            <>
-              <span>·</span>
-              <span>{quote.age}y</span>
-            </>
-          )}
+          <span>·</span>
+          <span>{formatPlayerAge(quote.age)}</span>
         </div>
       </div>
       <div style={{ textAlign: "right" }}>

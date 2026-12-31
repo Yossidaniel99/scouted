@@ -120,8 +120,12 @@ async function historyDates(): Promise<string[]> {
   const rows = await sql<{ price_date: string | Date }>(
     `select distinct h.price_date
      from price_history h
-     join players p on p.id = h.player_id
-     where p.merged_into is null and p.price_valued = true
+     where exists (
+       select 1 from players p
+       where p.id = h.player_id
+         and p.merged_into is null
+         and p.price_valued = true
+     )
      order by h.price_date asc`,
   );
   const dates = rows.map((row) => dateOnly(row.price_date));
@@ -207,6 +211,12 @@ export async function refreshIndexHistory(): Promise<IndexSnapshot> {
     return rebuildIndexHistory();
   }
 
+  const missing = dates.filter((date) => !storedSet.has(date));
+  const latest = dates[dates.length - 1]!;
+  if (missing.length === 0 && storedSet.has(latest)) {
+    return readIndexSnapshot();
+  }
+
   for (let i = 0; i < dates.length; i += 1) {
     const date = dates[i]!;
     if (i === 0) {
@@ -217,6 +227,8 @@ export async function refreshIndexHistory(): Promise<IndexSnapshot> {
       continue;
     }
     const prevDate = dates[i - 1]!;
+    const needsWrite = !storedSet.has(date) || date === latest;
+    if (!needsWrite) continue;
     const prevLevelRows = await sql<{ level: string | number }>(
       "select level from index_history where index_date = $1::date",
       [prevDate],
@@ -227,10 +239,7 @@ export async function refreshIndexHistory(): Promise<IndexSnapshot> {
       await loadPricesForDate(prevDate),
       await loadPricesForDate(date),
     );
-    const isLatest = i === dates.length - 1;
-    if (!storedSet.has(date) || isLatest) {
-      await writeIndexPoint(date, step.level, step.dailyReturnPct, step.count);
-    }
+    await writeIndexPoint(date, step.level, step.dailyReturnPct, step.count);
   }
 
   return readIndexSnapshot();

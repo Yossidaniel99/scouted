@@ -12,6 +12,7 @@ import { isVisibleLeague } from "@/lib/club-meta";
 import { extraLeaguesEnabled } from "@/lib/extra-leagues-flag";
 import type { DailyValuationResult } from "@/lib/valuation";
 import { isMediaEnabled } from "@/lib/media-flag";
+import { formatPlayerAge } from "@/lib/player-age";
 import { getNewsFeed, newsForPlayer } from "@/lib/news";
 import { getHolding } from "@/lib/portfolio";
 import { postResetHistory, sharePriceChartSeries } from "@/lib/quote-change";
@@ -151,12 +152,8 @@ export default async function PlayerPage({
                 <span>#{player.shirtNumber}</span>
               </>
             )}
-            {player.age != null && (
-              <>
-                <span>·</span>
-                <span>{player.age}y</span>
-              </>
-            )}
+            <span>·</span>
+            <span>{formatPlayerAge(player.age)}</span>
             {(player.flag || player.nationality) && (
               <>
                 <span>·</span>

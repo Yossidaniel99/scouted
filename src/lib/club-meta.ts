@@ -338,15 +338,7 @@ export function computeShortName(name: string): string {
   return parts.slice(-2).join(" ");
 }
 
-export function computeAgeFromBirthDate(birthDate: string | null | undefined, asOfDate: string): number | null {
-  if (!birthDate || !/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) return null;
-  const [by, bm, bd] = birthDate.split("-").map(Number);
-  const [ay, am, ad] = asOfDate.slice(0, 10).split("-").map(Number);
-  if (!by || !bm || !bd || !ay || !am || !ad) return null;
-  let age = ay - by;
-  if (am < bm || (am === bm && ad < bd)) age -= 1;
-  return age >= 14 && age <= 55 ? age : null;
-}
+export { computeAgeFromBirthDate } from "./player-age";
 
 export function buildSearchText(name: string, club: string, nationality: string | null): string {
   return normalizeKey([name, club, nationality ?? ""].join(" "));

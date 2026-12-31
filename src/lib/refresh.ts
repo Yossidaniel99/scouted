@@ -127,6 +127,19 @@ async function bootRefreshLoop(): Promise<void> {
     );
   }
   try {
+    const { repairInvalidPlayerAges } = await import("./player-age-repair");
+    const repaired = await repairInvalidPlayerAges();
+    if (repaired.repaired > 0) {
+      console.log(
+        `[age] boot repair updated ${repaired.repaired} players; queued ${repaired.queuedResets} resets`,
+      );
+    }
+  } catch (error) {
+    console.warn(
+      `[age] boot repair failed: ${error instanceof Error ? error.message : "unknown error"}`,
+    );
+  }
+  try {
     const decision = await refreshDecision();
     if (decision.needed) {
       await runRefresh(`boot:${decision.reason}`);

@@ -1,11 +1,12 @@
 import { loadPriorSeasonStatsIfNeeded } from "@/lib/prior-seasons";
 import { loadCareerChart, type CareerChartPayload } from "./career-store";
-import { FORM_RANK_SQL, RECENT_MINUTES_SQL } from "./form-rank";
 import { isMediaEnabled } from "./media-flag";
 import { visibleLeagues, type PositionGroup } from "./club-meta";
 import { extraLeaguesEnabled } from "./extra-leagues-flag";
 import { asNumber, sql } from "./db";
 import { seedLegacyPlayersIfNeeded } from "./universe-sync";
+import { isValidPlayerAge } from "./player-age";
+import { readMarketCache, writeMarketCache } from "./market-cache";
 
 export type MarketTab = "all" | "hot" | "u23" | "movers";
 export type AgeFilter = "all" | "u21" | "u23" | "24-27" | "28+";
@@ -219,7 +220,7 @@ function toCardItem(row: DbPlayerRow): PlayerCardItem {
     leagueId: row.league_id,
     league: row.league,
     shirtNumber: row.shirt_number,
-    age: row.age,
+    age: isValidPlayerAge(row.age) ? row.age : null,
     active: row.active,
     priceValued: row.price_valued,
     price,
@@ -275,13 +276,13 @@ export async function queryMarketPlayers(
 
   const effectiveAge: AgeFilter = tab === "u23" ? "u23" : (params.age ?? "all");
   if (effectiveAge === "u21") {
-    where.push("age is not null and age <= 21");
+    where.push("age is not null and age between 15 and 21");
   } else if (effectiveAge === "u23") {
-    where.push("age is not null and age <= 23");
+    where.push("age is not null and age between 15 and 23");
   } else if (effectiveAge === "24-27") {
     where.push("age is not null and age between 24 and 27");
   } else if (effectiveAge === "28+") {
-    where.push("age is not null and age >= 28");
+    where.push("age is not null and age between 28 and 45");
   }
 
   const qFolded = params.q ? foldSearch(params.q) : "";
@@ -302,13 +303,36 @@ export async function queryMarketPlayers(
     orderBy = "change_pct asc, current_price desc, name asc";
   } else if (params.sort === "rating_desc") {
     where.push("recent_avg_rating is not null");
-    where.push(FORM_RANK_SQL);
+    where.push("form_rank_ok = true");
     orderBy = "recent_avg_rating desc nulls last, season_minutes desc, current_price desc";
   }
 
   const whereSql = where.join(" and ");
+  const cacheKey = JSON.stringify({
+    tab,
+    q: qFolded,
+    leagueId: params.leagueId ?? null,
+    clubId: params.clubId ?? null,
+    position: params.position ?? "ALL",
+    age: effectiveAge,
+    sort: params.sort ?? "price_desc",
+    page,
+    pageSize,
+    visibleIds,
+    media: isMediaEnabled(),
+  });
+  const cached = readMarketCache<MarketQueryResult>(cacheKey);
+  if (cached) return cached;
+
   const limitPlaceholder = `$${args.length + 1}`;
   const offsetPlaceholder = `$${args.length + 2}`;
+  const cardColumns = `id, api_player_id, name, short_name, initials, birth_date, age, nationality, flag,
+    position, position_group, club, club_short, club_color, club_logo_url, photo_url,
+    api_team_id, league_id, league, shirt_number, active, is_legacy_48, price_valued,
+    season_appearances, season_lineups, season_minutes, season_rating, season_goals, season_assists,
+    season_yellow_cards, season_red_cards, model_value, target_price, current_price, prev_price,
+    change_pct, week_change_pct, recent_avg_rating, recent_games_count, recent_minutes,
+    traded_volume_7d, spark, injured, injury_reason, injury_date`;
 
   const [countRows, dataRows, clubRows] = await Promise.all([
     sql<{ cnt: string | number }>(
@@ -316,7 +340,7 @@ export async function queryMarketPlayers(
       args,
     ),
     sql<DbPlayerRow>(
-      `select players.*, ${RECENT_MINUTES_SQL} from players where ${whereSql} order by ${orderBy} limit ${limitPlaceholder} offset ${offsetPlaceholder}`,
+      `select ${cardColumns} from players where ${whereSql} order by ${orderBy} limit ${limitPlaceholder} offset ${offsetPlaceholder}`,
       [...args, pageSize, offset],
     ),
     params.leagueId
@@ -333,7 +357,7 @@ export async function queryMarketPlayers(
   const total = asNumber(countRows[0]?.cnt ?? 0);
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
-  return {
+  return writeMarketCache(cacheKey, {
     items: dataRows.map(toCardItem),
     total,
     page: Math.min(page, totalPages),
@@ -344,7 +368,7 @@ export async function queryMarketPlayers(
       name: c.name,
       leagueId: c.league_id,
     })),
-  };
+  });
 }
 
 export async function getMergedPlayerRedirect(id: string): Promise<string | null> {
@@ -363,7 +387,7 @@ export async function getPlayerDetailById(id: string): Promise<PlayerDetail | nu
     console.warn("[player] prior season stats load failed:", error instanceof Error ? error.message : String(error));
   }
   const rows = await sql<DbPlayerRow>(
-    `select players.*, ${RECENT_MINUTES_SQL} from players where id = $1 limit 1`,
+    `select * from players where id = $1 limit 1`,
     [id],
   );
   const row = rows[0];
@@ -525,32 +549,59 @@ export async function getHomeHighlights(): Promise<{
   const visibleIds = visibleLeagues(extraLeaguesEnabled()).map((league) => league.id);
   const [u23Rows, moverRows, hotRows, ratedRows, leagueRows] = await Promise.all([
     sql<DbPlayerRow>(
-      `select players.*, ${RECENT_MINUTES_SQL} from players
-       where active = true and league_id = any($1::int[]) and age is not null and age <= 23
+      `select id, api_player_id, name, short_name, initials, birth_date, age, nationality, flag,
+              position, position_group, club, club_short, club_color, club_logo_url, photo_url,
+              api_team_id, league_id, league, shirt_number, active, is_legacy_48, price_valued,
+              season_appearances, season_lineups, season_minutes, season_rating, season_goals, season_assists,
+              season_yellow_cards, season_red_cards, model_value, target_price, current_price, prev_price,
+              change_pct, week_change_pct, recent_avg_rating, recent_games_count, recent_minutes,
+              traded_volume_7d, spark, injured, injury_reason, injury_date
+       from players
+       where active = true and league_id = any($1::int[]) and age is not null and age between 15 and 23
        order by current_price desc, recent_avg_rating desc nulls last
        limit 4`,
       [visibleIds],
     ),
     sql<DbPlayerRow>(
-      `select players.*, ${RECENT_MINUTES_SQL} from players
+      `select id, api_player_id, name, short_name, initials, birth_date, age, nationality, flag,
+              position, position_group, club, club_short, club_color, club_logo_url, photo_url,
+              api_team_id, league_id, league, shirt_number, active, is_legacy_48, price_valued,
+              season_appearances, season_lineups, season_minutes, season_rating, season_goals, season_assists,
+              season_yellow_cards, season_red_cards, model_value, target_price, current_price, prev_price,
+              change_pct, week_change_pct, recent_avg_rating, recent_games_count, recent_minutes,
+              traded_volume_7d, spark, injured, injury_reason, injury_date
+       from players
        where active = true and league_id = any($1::int[]) and change_pct <> 0
        order by abs(change_pct) desc, current_price desc
        limit 4`,
       [visibleIds],
     ),
     sql<DbPlayerRow>(
-      `select players.*, ${RECENT_MINUTES_SQL} from players
+      `select id, api_player_id, name, short_name, initials, birth_date, age, nationality, flag,
+              position, position_group, club, club_short, club_color, club_logo_url, photo_url,
+              api_team_id, league_id, league, shirt_number, active, is_legacy_48, price_valued,
+              season_appearances, season_lineups, season_minutes, season_rating, season_goals, season_assists,
+              season_yellow_cards, season_red_cards, model_value, target_price, current_price, prev_price,
+              change_pct, week_change_pct, recent_avg_rating, recent_games_count, recent_minutes,
+              traded_volume_7d, spark, injured, injury_reason, injury_date
+       from players
        where active = true and league_id = any($1::int[])
        order by traded_volume_7d desc, current_price desc
        limit 4`,
       [visibleIds],
     ),
     sql<DbPlayerRow>(
-      `select players.*, ${RECENT_MINUTES_SQL} from players
+      `select id, api_player_id, name, short_name, initials, birth_date, age, nationality, flag,
+              position, position_group, club, club_short, club_color, club_logo_url, photo_url,
+              api_team_id, league_id, league, shirt_number, active, is_legacy_48, price_valued,
+              season_appearances, season_lineups, season_minutes, season_rating, season_goals, season_assists,
+              season_yellow_cards, season_red_cards, model_value, target_price, current_price, prev_price,
+              change_pct, week_change_pct, recent_avg_rating, recent_games_count, recent_minutes,
+              traded_volume_7d, spark, injured, injury_reason, injury_date
+       from players
        where active = true and league_id = any($1::int[])
          and recent_avg_rating is not null
-         and recent_games_count >= 3
-         and ${FORM_RANK_SQL}
+         and form_rank_ok = true
        order by recent_avg_rating desc, season_minutes desc
        limit 4`,
       [visibleIds],

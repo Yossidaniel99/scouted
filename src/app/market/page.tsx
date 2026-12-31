@@ -11,7 +11,7 @@ import {
   type MarketTab,
 } from "@/lib/market-db";
 import { isMediaEnabled } from "@/lib/media-flag";
-import { ensureIndexHistory } from "@/lib/exchange-index";
+import { readIndexSnapshot } from "@/lib/exchange-index";
 import { ensureRefreshLoop } from "@/lib/refresh";
 import { readRefreshState } from "@/lib/refresh-state";
 
@@ -79,7 +79,7 @@ export default async function MarketPage({
       pageSize: 30,
     }),
     readRefreshState(),
-    ensureIndexHistory(),
+    readIndexSnapshot(),
   ]);
 
   const showMedia = isMediaEnabled();
