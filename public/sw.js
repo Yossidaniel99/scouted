@@ -1,4 +1,4 @@
-const CACHE = "exchange-xi-shell-v1";
+const CACHE = "exchange-xi-shell-v2";
 const SHELL = ["/", "/offline.html", "/manifest.webmanifest", "/favicon.svg", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -26,14 +26,22 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => undefined);
           return response;
         })
-        .catch(() => caches.match(request).then((cached) => cached || caches.match("/offline.html"))),
+        .catch(() => caches.match("/offline.html")),
     );
     return;
   }
+
+  // Only immutable static assets are served cache-first. Everything else
+  // (RSC payloads, prices, data) always goes to the network so users never
+  // see stale prices.
+  const isStatic =
+    url.pathname.startsWith("/_next/static/") ||
+    url.pathname.startsWith("/icons/") ||
+    url.pathname === "/favicon.svg" ||
+    url.pathname === "/manifest.webmanifest";
+  if (!isStatic || url.search) return;
 
   event.respondWith(
     caches.match(request).then((cached) => {
