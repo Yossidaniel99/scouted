@@ -37,57 +37,8 @@ try {
       throw error;
     }
   }
-  await shrinkReconstructionHistory(client);
 } finally {
   await client.end();
-}
-
-async function shrinkReconstructionHistory(client) {
-  const exists = await client.query(
-    "select 1 from information_schema.tables where table_name = 'price_reconstruction'",
-  );
-  if (exists.rowCount === 0) return;
-  let deleted = 0;
-  for (;;) {
-    const result = await client.query(
-      `with ranked as (
-         select
-           player_id,
-           price_date,
-           max(price_date) over (partition by player_id) as last_date,
-           max(price_date) over (
-             partition by player_id, date_trunc('week', price_date::timestamp)
-           ) as week_last
-         from price_reconstruction
-       ),
-       doomed as (
-         select player_id, price_date
-         from ranked
-         where price_date < (last_date - 35)
-           and price_date <> week_last
-           and price_date <> last_date
-         limit 5000
-       )
-       delete from price_reconstruction p
-       using doomed d
-       where p.player_id = d.player_id
-         and p.price_date = d.price_date`,
-    );
-    deleted += result.rowCount ?? 0;
-    if ((result.rowCount ?? 0) < 5000) break;
-  }
-  if (deleted > 0) {
-    console.log(`migrate: slimmed ${deleted} daily reconstruction rows`);
-  }
-  try {
-    await client.query("vacuum (analyze) price_reconstruction");
-    await client.query("vacuum (analyze) price_history");
-  } catch (error) {
-    console.warn(
-      "migrate: vacuum skipped; autovacuum will reclaim space:",
-      error instanceof Error ? error.message : error,
-    );
-  }
 }
 
 function clientConfig(connectionString) {

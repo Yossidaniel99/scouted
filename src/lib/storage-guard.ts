@@ -1,6 +1,6 @@
 import { asNumber, sql } from "./db";
 
-export const DEFAULT_DB_DISK_LIMIT_BYTES = 1_073_741_824;
+export const DEFAULT_DB_DISK_LIMIT_BYTES = 5_368_709_120;
 export const STORAGE_PAUSE_FRACTION = 0.75;
 const HOURLY_MS = 60 * 60 * 1000;
 

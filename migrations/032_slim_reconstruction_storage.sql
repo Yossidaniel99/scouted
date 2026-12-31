@@ -1,3 +1,6 @@
+-- Fail quickly rather than queue requests behind a blocked exclusive lock.
+set local lock_timeout = '10s';
+
 -- Slim reconstructed history storage.
 -- Older daily reconstruction rows are deleted in application batches after this
 -- migration so WAL stays bounded. Live prices, trades and standings are untouched.

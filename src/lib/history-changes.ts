@@ -166,68 +166,85 @@ live_prev as (
   select player_id, price as prev_price
   from live
   where rn = 2
-)
-update players p
-set change_7d_pct = case
+),
+computed as (
+  select p.id,
+    case
       when rb.pts >= 2
        and rb.last_price > rb.first_price
        and (rb.to_date - rb.from_date + 1) >= 2
       then round(((rb.last_price - rb.first_price) / rb.first_price * 100)::numeric, 2)
       else null
-    end,
-    change_7d_from = case
+    end as change_7d_pct,
+    case
       when rb.pts >= 2
        and rb.last_price > rb.first_price
        and (rb.to_date - rb.from_date + 1) >= 2
       then rb.from_date
       else null
-    end,
-    change_7d_to = case
+    end as change_7d_from,
+    case
       when rb.pts >= 2
        and rb.last_price > rb.first_price
        and (rb.to_date - rb.from_date + 1) >= 2
       then rb.to_date
       else null
-    end,
-    change_7d_days = case
+    end as change_7d_to,
+    case
       when rb.pts >= 2
        and rb.last_price > rb.first_price
        and (rb.to_date - rb.from_date + 1) >= 2
       then (rb.to_date - rb.from_date + 1)
       else null
-    end,
-    change_30d_pct = case
+    end as change_7d_days,
+    case
       when lp.n >= 2 and coalesce(a.anchor_price, fp.first_price) > 0
       then round(((lp.last_price - coalesce(a.anchor_price, fp.first_price))
                   / coalesce(a.anchor_price, fp.first_price) * 100)::numeric, 2)
       else null
-    end,
-    week_change_pct = case
+    end as change_30d_pct,
+    case
       when lp.n <= 1 or lp.last_reset then 0
       when wa.week_price > 0
       then round(((lp.last_price - wa.week_price) / wa.week_price * 100)::numeric, 2)
       else 0
-    end,
-    spark = coalesce(sp.spark, p.spark),
-    prev_price = case
+    end as week_change_pct,
+    coalesce(sp.spark, p.spark) as spark,
+    case
       when ll.last_reset then ll.last_price
       else coalesce(lv.prev_price, ll.last_price, p.prev_price)
-    end,
-    change_pct = case
+    end as prev_price,
+    case
       when ll.last_reset then 0
       when lv.prev_price > 0
       then round(((ll.last_price - lv.prev_price) / lv.prev_price * 100)::numeric, 2)
       else p.change_pct
-    end
-from last_pts lp
-left join first_pts fp on fp.player_id = lp.player_id
-left join anchor_30 a on a.player_id = lp.player_id
-left join riser_bounds rb on rb.player_id = lp.player_id
-left join spark sp on sp.player_id = lp.player_id
-left join week_anchor wa on wa.player_id = lp.player_id
-left join live_last ll on ll.player_id = lp.player_id
-left join live_prev lv on lv.player_id = lp.player_id
-where p.id = lp.player_id
+    end as change_pct
+  from last_pts lp
+  left join first_pts fp on fp.player_id = lp.player_id
+  left join anchor_30 a on a.player_id = lp.player_id
+  left join riser_bounds rb on rb.player_id = lp.player_id
+  left join spark sp on sp.player_id = lp.player_id
+  left join week_anchor wa on wa.player_id = lp.player_id
+  left join live_last ll on ll.player_id = lp.player_id
+  left join live_prev lv on lv.player_id = lp.player_id
+  join players p on p.id = lp.player_id
+)
+update players p
+set change_7d_pct = c.change_7d_pct,
+    change_7d_from = c.change_7d_from,
+    change_7d_to = c.change_7d_to,
+    change_7d_days = c.change_7d_days,
+    change_30d_pct = c.change_30d_pct,
+    week_change_pct = c.week_change_pct,
+    spark = c.spark,
+    prev_price = c.prev_price,
+    change_pct = c.change_pct
+from computed c
+where p.id = c.id
+  and (p.change_7d_pct, p.change_7d_from, p.change_7d_to, p.change_7d_days, p.change_30d_pct, p.week_change_pct, p.spark, p.prev_price, p.change_pct)
+      is distinct from
+      (c.change_7d_pct::numeric(10,4), c.change_7d_from, c.change_7d_to, c.change_7d_days, c.change_30d_pct::numeric(10,4), c.week_change_pct::numeric(10,4), c.spark::jsonb, c.prev_price::numeric(14,4), c.change_pct::numeric(10,4))
 `;
 
 /** Recompute stored 7d/30d fields, weekly %, daily % and spark in Postgres. */

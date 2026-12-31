@@ -1,3 +1,6 @@
+-- Fail quickly rather than queue requests behind a blocked exclusive lock.
+set local lock_timeout = '10s';
+
 -- Downsampled chart series and a merged quote-history view so Node never loads
 -- every player's full reconstructed history. Live prices, trades, holdings,
 -- cash ledger and standings are untouched.

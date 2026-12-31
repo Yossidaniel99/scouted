@@ -7,7 +7,7 @@ const nextConfig: NextConfig = {
       {
         source: "/methodology",
         destination: "/market",
-        permanent: true,
+        statusCode: 301,
       },
     ];
   },

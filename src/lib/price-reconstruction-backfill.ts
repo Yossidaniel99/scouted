@@ -502,45 +502,64 @@ export function drainPriceReconstruction(reason = "drain"): Promise<DrainResult>
     let spentBudget = 0;
     let processed = 0;
     let remainingBudget = 0;
-    const job = await withBackgroundJob(`reconstruction:${reason}`, async () => {
-      const asOf = new Date().toISOString().slice(0, 10);
-      for (let step = 0; step < 400; step += 1) {
-        if (await yieldIfHeapHigh(`reconstruction:${reason}`)) {
-          console.warn(`[reconstruction] drain yielded (${reason}): heap guard`);
-          return;
-        }
-        const { bulkWritesPaused } = await import("./storage-guard");
-        if (await bulkWritesPaused()) {
-          console.warn(`[reconstruction] drain paused (${reason}): database disk guard`);
-          return;
-        }
-        const slice = await runReconstructionSlice(asOf);
-        spentBudget += slice.spentBudget;
-        processed += slice.processed;
-        remainingBudget = slice.remainingBudget;
-        const progress = await reconstructionProgress();
-        const pendingFixtures = await fixtureWorkRemaining(asOf);
-        console.log(
-          `[reconstruction] drain progress (${reason}): step=${step + 1}, players=${progress.complete}/${progress.total} complete, pending=${progress.pending}, errors=${progress.error}, fixturesPending=${pendingFixtures}, spent=${spentBudget}`,
-        );
-        if (
-          !shouldContinueReconstructionDrain({
-            pendingFixtures,
-            pendingPlayers: progress.pending,
-            processed: slice.processed,
-            spentBudget: slice.spentBudget,
-          })
-        ) {
+    const asOf = new Date().toISOString().slice(0, 10);
+    let finished = false;
+    // Acquire the shared lock per slice so scheduled and post-match refreshes
+    // can run between reconstruction batches.
+    for (let step = 0; step < 400; step += 1) {
+      let acquired = false;
+      let stop = false;
+      for (let attempt = 0; attempt < 3 && !acquired; attempt += 1) {
+        const job = await withBackgroundJob(`reconstruction:${reason}`, async () => {
+          if (await yieldIfHeapHigh(`reconstruction:${reason}`)) {
+            console.warn(`[reconstruction] drain yielded (${reason}): heap guard`);
+            return true;
+          }
+          const { bulkWritesPaused } = await import("./storage-guard");
+          if (await bulkWritesPaused()) {
+            console.warn(`[reconstruction] drain paused (${reason}): database disk guard`);
+            return true;
+          }
+          const slice = await runReconstructionSlice(asOf);
+          spentBudget += slice.spentBudget;
+          processed += slice.processed;
+          remainingBudget = slice.remainingBudget;
+          const progress = await reconstructionProgress();
+          const pendingFixtures = await fixtureWorkRemaining(asOf);
           console.log(
-            `[reconstruction] drain stop (${reason}): fixtures=${pendingFixtures}, players=${progress.pending}, spent=${spentBudget}`,
+            `[reconstruction] drain progress (${reason}): step=${step + 1}, players=${progress.complete}/${progress.total} complete, pending=${progress.pending}, errors=${progress.error}, fixturesPending=${pendingFixtures}, spent=${spentBudget}`,
           );
-          return;
-        }
+          if (
+            !shouldContinueReconstructionDrain({
+              pendingFixtures,
+              pendingPlayers: progress.pending,
+              processed: slice.processed,
+              spentBudget: slice.spentBudget,
+            })
+          ) {
+            console.log(
+              `[reconstruction] drain stop (${reason}): fixtures=${pendingFixtures}, players=${progress.pending}, spent=${spentBudget}`,
+            );
+            return true;
+          }
+          return false;
+        });
+        acquired = job.ran;
+        stop = job.value === true;
+        if (!acquired && attempt < 2) await new Promise((resolve) => setTimeout(resolve, 2000));
       }
+      if (!acquired) {
+        console.log(`[reconstruction] drain skipped (${reason}): another process holds the lock`);
+        finished = true;
+        break;
+      }
+      if (stop) {
+        finished = true;
+        break;
+      }
+    }
+    if (!finished) {
       console.log(`[reconstruction] drain paused (${reason}): step cap reached, spent=${spentBudget}`);
-    });
-    if (!job.ran) {
-      console.log(`[reconstruction] drain skipped (${reason}): another process holds the lock`);
     }
     const progress = await reconstructionProgress();
     drainRuntime.lastSpentBudget = spentBudget;

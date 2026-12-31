@@ -58,7 +58,8 @@ export async function withBackgroundJob<T>(
   const releaseMutex = await acquireMutex(name);
   try {
     if (await yieldIfHeapHigh(name)) return { ran: false };
-    logMemory(`${name} start`);
+    const quiet = name === "reconstruction-slim";
+    if (!quiet) logMemory(`${name} start`);
     const started = Date.now();
     let result: T | undefined;
     const acquired = await withAdvisoryLock(BACKGROUND_JOB_LOCK, async () => {
@@ -68,12 +69,19 @@ export async function withBackgroundJob<T>(
       console.log(`[job] ${name} skipped: another process holds the background lock`);
       return { ran: false };
     }
-    console.log(`[job] ${name} done in ${Date.now() - started}ms`);
-    logMemory(`${name} end`);
+    if (!quiet) {
+      console.log(`[job] ${name} done in ${Date.now() - started}ms`);
+      logMemory(`${name} end`);
+    }
     return { ran: true, value: result };
   } finally {
     releaseMutex();
   }
+}
+
+/** Launch a detached job without inheriting the caller's reentrant lock. */
+export function runOutsideBackgroundJob<T>(fn: () => T): T {
+  return held.exit(fn);
 }
 
 /** Test helper: run two named jobs and report whether they overlapped. */

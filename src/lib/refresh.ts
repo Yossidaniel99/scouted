@@ -1,5 +1,5 @@
 import { asNumber, sql } from "./db";
-import { withBackgroundJob } from "./job-lock";
+import { runOutsideBackgroundJob, withBackgroundJob } from "./job-lock";
 import { yieldIfHeapHigh } from "./memory";
 import { apiFootballKey, refreshFootballFeed, type FootballFeed } from "./football";
 import { refreshNewsFeed } from "./news";
@@ -122,20 +122,25 @@ function scheduleRetry(delay = RETRY_DELAY_MS): void {
 }
 
 async function bootRefreshLoop(): Promise<void> {
-  try {
-    const { shrinkStoredReconstruction, vacuumReconstructionStorage } = await import(
-      "./reconstruction-slim"
-    );
-    const deleted = await shrinkStoredReconstruction();
-    if (deleted > 0) {
-      console.log(`[storage] slimmed ${deleted} daily reconstruction rows`);
-      await vacuumReconstructionStorage();
-    }
-  } catch (error) {
-    console.warn(
-      `[storage] reconstruction slim failed: ${error instanceof Error ? error.message : "unknown error"}`,
-    );
-  }
+  // Slim after startup without delaying refreshes or recommendation rebuilds.
+  runOutsideBackgroundJob(() => {
+    void (async () => {
+      try {
+        const { shrinkStoredReconstruction, vacuumReconstructionStorage } = await import(
+          "./reconstruction-slim"
+        );
+        const deleted = await shrinkStoredReconstruction();
+        if (deleted > 0) {
+          console.log(`[storage] slimmed ${deleted} daily reconstruction rows`);
+          await vacuumReconstructionStorage();
+        }
+      } catch (error) {
+        console.warn(
+          `[storage] reconstruction slim failed: ${error instanceof Error ? error.message : "unknown error"}`,
+        );
+      }
+    })();
+  });
   try {
     await seedLegacyPlayersIfNeeded();
   } catch (error) {
@@ -324,8 +329,9 @@ async function runCareerMaintenance(reason: string): Promise<void> {
       console.log(
         `[career] starting backfill drain (${reason}): pending=${progress.pending}, complete=${progress.complete}/${progress.total}`,
       );
-      const { drainCareerBackfill } = await import("./career-backfill");
-      await drainCareerBackfill(reason);
+      const { startCareerBackfillDrain } = await import("./career-backfill");
+      const { runOutsideBackgroundJob } = await import("./job-lock");
+      runOutsideBackgroundJob(() => startCareerBackfillDrain(reason));
     }
   } catch (error) {
     console.warn(
@@ -341,8 +347,9 @@ async function runCareerMaintenance(reason: string): Promise<void> {
       console.log(
         `[reconstruction] starting drain (${reason}): players=${progress.pending}/${progress.total}, fixtures=${progress.fixturesPending}`,
       );
-      const { drainPriceReconstruction } = await import("./price-reconstruction-backfill");
-      await drainPriceReconstruction(reason);
+      const { startPriceReconstructionDrain } = await import("./price-reconstruction-backfill");
+      const { runOutsideBackgroundJob } = await import("./job-lock");
+      runOutsideBackgroundJob(() => startPriceReconstructionDrain(reason));
     }
   } catch (error) {
     console.warn(
