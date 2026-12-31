@@ -31,6 +31,24 @@ function iso(value: string | Date): string {
   return value instanceof Date ? value.toISOString() : String(value);
 }
 
+function mapSeason(row: {
+  id: string | number;
+  kind: SeasonKind;
+  period_key: string;
+  starts_at: string | Date;
+  ends_at: string | Date;
+  status: "open" | "closed";
+}): SeasonRow {
+  return {
+    id: asNumber(row.id),
+    kind: row.kind,
+    periodKey: row.period_key,
+    startsAt: iso(row.starts_at),
+    endsAt: iso(row.ends_at),
+    status: row.status,
+  };
+}
+
 async function loadSeason(kind: SeasonKind, periodKey: string): Promise<SeasonRow | null> {
   const rows = await sql<{
     id: string | number;
@@ -44,15 +62,27 @@ async function loadSeason(kind: SeasonKind, periodKey: string): Promise<SeasonRo
     [kind, periodKey],
   );
   const row = rows[0];
-  if (!row) return null;
-  return {
-    id: asNumber(row.id),
-    kind: row.kind,
-    periodKey: row.period_key,
-    startsAt: iso(row.starts_at),
-    endsAt: iso(row.ends_at),
-    status: row.status,
-  };
+  return row ? mapSeason(row) : null;
+}
+
+async function loadSeasonByStart(kind: SeasonKind, startsAt: Date): Promise<SeasonRow | null> {
+  const rows = await sql<{
+    id: string | number;
+    kind: SeasonKind;
+    period_key: string;
+    starts_at: string | Date;
+    ends_at: string | Date;
+    status: "open" | "closed";
+  }>(
+    `select id, kind, period_key, starts_at, ends_at, status
+     from seasons
+     where kind = $1 and starts_at = $2::timestamptz
+     order by id desc
+     limit 1`,
+    [kind, startsAt.toISOString()],
+  );
+  const row = rows[0];
+  return row ? mapSeason(row) : null;
 }
 
 async function snapshotEntries(seasonId: number): Promise<void> {
@@ -68,8 +98,12 @@ async function snapshotEntries(seasonId: number): Promise<void> {
 }
 
 async function openSeason(window: SeasonWindow): Promise<SeasonRow> {
-  const existing = await loadSeason(window.kind, window.periodKey);
+  const existing = (await loadSeason(window.kind, window.periodKey)) ?? (await loadSeasonByStart(window.kind, window.startsAt));
   if (existing) {
+    if (existing.periodKey !== window.periodKey) {
+      await sql("update seasons set period_key = $2 where id = $1", [existing.id, window.periodKey]);
+      existing.periodKey = window.periodKey;
+    }
     await snapshotEntries(existing.id);
     return existing;
   }
@@ -409,7 +443,7 @@ export async function ensureCompetitionState(now = new Date()): Promise<void> {
 
 export async function readOpenSeason(kind: SeasonKind): Promise<SeasonRow | null> {
   const window = kind === "weekly" ? weeklyWindow() : monthlyWindow();
-  return loadSeason(kind, window.periodKey);
+  return (await loadSeason(kind, window.periodKey)) ?? (await loadSeasonByStart(kind, window.startsAt));
 }
 
 export async function readSeasonById(id: number): Promise<SeasonRow | null> {
@@ -512,6 +546,38 @@ export async function readUserDivision(userId: number): Promise<{
     name: row.name,
     tier: row.tier,
     rank: row.live_rank,
+    size: asNumber(row.size),
+  };
+}
+
+export async function readPreviewDivision(): Promise<{
+  divisionId: number;
+  name: string;
+  tier: number;
+  size: number;
+} | null> {
+  const monthly = await readOpenSeason("monthly");
+  if (!monthly) return null;
+  const rows = await sql<{
+    id: string | number;
+    name: string;
+    tier: number;
+    size: string | number;
+  }>(
+    `select d.id, d.name, d.tier,
+            (select count(*) from division_members m where m.division_id = d.id) as size
+     from divisions d
+     where d.season_id = $1
+     order by d.tier asc, d.group_index asc
+     limit 1`,
+    [monthly.id],
+  );
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    divisionId: asNumber(row.id),
+    name: row.name,
+    tier: row.tier,
     size: asNumber(row.size),
   };
 }

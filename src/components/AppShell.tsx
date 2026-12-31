@@ -2,13 +2,16 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { CelebrationHost } from "@/components/CelebrationHost";
+import { NotificationBell } from "@/components/NotificationBell";
+import { PwaRegister } from "@/components/PwaRegister";
 import { UserAvatar } from "@/components/UserAvatar";
 import type { SessionUser } from "@/lib/auth";
 import { formatPlayMoney, playMoneyTitle } from "@/lib/format";
 
 const NAV = [
   { href: "/market", label: "Market" },
-  { href: "/prospects", label: "Prospects" },
+  { href: "/scout", label: "Scout" },
   { href: "/portfolio", label: "Portfolio" },
   { href: "/leaderboard", label: "Ranks" },
   { href: "/methodology", label: "Model" },
@@ -53,7 +56,7 @@ export function AppShell({
             </span>
             <strong style={{ letterSpacing: "-0.03em", fontSize: 18 }}>Exchange XI</strong>
           </Link>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <nav
               className="desktop-nav"
               style={{ display: "none", gap: 14, color: "var(--muted)", fontSize: 14 }}
@@ -70,7 +73,18 @@ export function AppShell({
                   {item.label}
                 </Link>
               ))}
+              <Link
+                href="/prospects"
+                style={{
+                  color: pathname.startsWith("/prospects") ? "var(--lime)" : "var(--muted)",
+                  fontWeight: 600,
+                }}
+              >
+                Prospects
+              </Link>
             </nav>
+            <PwaRegister />
+            <NotificationBell signedIn={Boolean(user)} />
             {user ? (
               <Link
                 href="/profile"
@@ -114,6 +128,7 @@ export function AppShell({
           </Link>
         ))}
       </nav>
+      <CelebrationHost />
       <style>{`
         @media (min-width: 800px) {
           .desktop-nav { display: flex !important; }

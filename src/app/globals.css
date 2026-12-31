@@ -386,7 +386,123 @@ select {
   }
 }
 
+.xi-scout-grid {
+  display: grid;
+  gap: 12px;
+}
+
+.xi-scout-slot {
+  display: grid;
+  gap: 8px;
+}
+
+.xi-scout-card {
+  position: relative;
+  min-height: 188px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  perspective: 900px;
+  cursor: pointer;
+}
+
+.xi-scout-face {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 6px;
+  padding: 16px;
+  border-radius: 20px;
+  border: 1px solid var(--line);
+  backface-visibility: hidden;
+  transition: transform 0.55s ease;
+  text-align: center;
+}
+
+.xi-scout-back {
+  background: linear-gradient(180deg, #1b2410, #10131a);
+  color: var(--lime);
+  transform: rotateY(0deg);
+}
+
+.xi-scout-front {
+  background: var(--bg-elev);
+  color: var(--text);
+  transform: rotateY(180deg);
+}
+
+.xi-scout-card[data-flipped="true"] .xi-scout-back {
+  transform: rotateY(-180deg);
+}
+
+.xi-scout-card[data-flipped="true"] .xi-scout-front {
+  transform: rotateY(0deg);
+}
+
+.xi-confetti {
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+}
+
+.xi-confetti strong {
+  position: relative;
+  z-index: 1;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: rgba(7, 8, 11, 0.82);
+  color: var(--gold);
+  letter-spacing: 0.04em;
+}
+
+.xi-confetti span {
+  position: absolute;
+  top: -12px;
+  width: 8px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--lime);
+  animation: xi-confetti-fall 1.8s ease-in forwards;
+}
+
+.xi-confetti span:nth-child(3n) {
+  background: var(--gold);
+}
+
+.xi-confetti span:nth-child(3n + 1) {
+  background: var(--up);
+}
+
+@keyframes xi-confetti-fall {
+  to {
+    transform: translateY(110vh) rotate(220deg);
+    opacity: 0.2;
+  }
+}
+
+.xi-bell strong {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--lime);
+  color: var(--lime-ink);
+  font-size: 11px;
+  display: grid;
+  place-items: center;
+}
+
 @media (min-width: 800px) {
+  .xi-scout-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+
   .shell {
     width: min(980px, 100%);
     padding-bottom: 48px;

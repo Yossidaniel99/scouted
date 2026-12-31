@@ -4,7 +4,6 @@ import { JoinCard } from "@/components/JoinCard";
 import { getSessionUser } from "@/lib/auth";
 import { listFriendLeagues } from "@/lib/friend-leagues";
 import { enabledOAuthProviders } from "@/lib/oauth-providers";
-import { ensureCompetitionState } from "@/lib/seasons";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +17,6 @@ export default async function LeaguesPage() {
       </div>
     );
   }
-  await ensureCompetitionState().catch(() => undefined);
   const leagues = await listFriendLeagues(user.id);
   return (
     <div style={{ display: "grid", gap: 14, paddingTop: 8 }}>

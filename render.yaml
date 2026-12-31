@@ -38,6 +38,12 @@ services:
         sync: false
       - key: AUTH_FACEBOOK_SECRET
         sync: false
+      - key: WEB_PUSH_PUBLIC_KEY
+        sync: false
+      - key: WEB_PUSH_PRIVATE_KEY
+        sync: false
+      - key: WEB_PUSH_SUBJECT
+        value: mailto:support@exchangexi.com
 
 databases:
   - name: scouted-db

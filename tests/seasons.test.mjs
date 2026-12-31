@@ -18,6 +18,7 @@ test("season windows start on Monday and the first of the month in Jerusalem", (
   const weekly = weeklyWindow(new Date("2026-12-31T12:00:00Z"));
   const monthly = monthlyWindow(new Date("2026-12-31T12:00:00Z"));
   assert.equal(weekly.kind, "weekly");
+  assert.equal(weekly.periodKey, "2026-W53");
   assert.equal(monthly.periodKey, "2026-12");
   assert.ok(weekly.endsAt.getTime() > weekly.startsAt.getTime());
   assert.ok(monthly.endsAt.getTime() > monthly.startsAt.getTime());

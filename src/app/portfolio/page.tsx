@@ -39,7 +39,12 @@ export default async function PortfolioPage() {
   return (
     <div style={{ display: "grid", gap: 16, paddingTop: 8 }}>
       {unseen && (
-        <SeasonResultBanner seasonId={unseen.id} kind={unseen.kind} periodKey={unseen.periodKey} />
+        <SeasonResultBanner
+          seasonId={unseen.id}
+          kind={unseen.kind}
+          periodKey={unseen.periodKey}
+          startsAt={unseen.startsAt}
+        />
       )}
       <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
         <UserAvatar src={portfolio.avatarUrl} name={portfolio.displayName} size={48} />

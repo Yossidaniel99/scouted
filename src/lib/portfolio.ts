@@ -317,11 +317,7 @@ export async function getLeaderboard(options?: {
   viewerNickname?: string | null;
 }): Promise<LeaderboardView> {
   await seedLegacyPlayersIfNeeded();
-  const { standingsAreReady, readLeaderboardFromStandings } = await import("./standings");
-  const { ensureCompetitionState } = await import("./seasons");
-  if (!(await standingsAreReady())) {
-    await ensureCompetitionState();
-  }
+  const { readLeaderboardFromStandings } = await import("./standings");
   return readLeaderboardFromStandings(options);
 }
 
@@ -367,11 +363,7 @@ export async function getPublicTrader(nickname: string): Promise<PublicTraderVie
   const totalValue = round6(cash + holdingsValue);
   const pnl = round6(totalValue - STARTING_CASH);
   const pnlPct = round2((pnl / STARTING_CASH) * 100);
-  const { standingsAreReady, readStandingRank } = await import("./standings");
-  const { ensureCompetitionState } = await import("./seasons");
-  if (!(await standingsAreReady())) {
-    await ensureCompetitionState();
-  }
+  const { readStandingRank } = await import("./standings");
   const standing = await readStandingRank(user.nickname);
 
   return writeMarketCache(cacheKey, {

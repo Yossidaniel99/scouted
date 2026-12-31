@@ -1,0 +1,35 @@
+import { getSessionUser, hitRateLimit } from "@/lib/auth";
+import { isTrustedBrowserWrite, jsonError, readJsonBody } from "@/lib/http";
+import { claimStreak, readStreak } from "@/lib/streak";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function GET(request: Request) {
+  const user = await getSessionUser();
+  if (!user) return jsonError("Sign in to see your streak", 401);
+  const timeZone = new URL(request.url).searchParams.get("tz");
+  return Response.json(await readStreak(user.id, timeZone), {
+    headers: { "cache-control": "no-store" },
+  });
+}
+
+export async function POST(request: Request) {
+  if (!isTrustedBrowserWrite(request)) return jsonError("Forbidden", 403);
+  const user = await getSessionUser();
+  if (!user) return jsonError("Sign in to claim a streak", 401);
+  const limited = await hitRateLimit(`streak:${user.id}`, 8, 60 * 1000);
+  if (limited) return jsonError("Slow down", 429);
+  const body = await readJsonBody<{ timeZone?: unknown }>(request);
+  try {
+    const result = await claimStreak(
+      user.id,
+      typeof body?.timeZone === "string" ? body.timeZone : null,
+    );
+    const { scheduleStandingsRefresh } = await import("@/lib/standings-refresh");
+    scheduleStandingsRefresh("streak");
+    return Response.json(result, { headers: { "cache-control": "no-store" } });
+  } catch (error) {
+    return jsonError(error instanceof Error ? error.message : "Claim failed", 400);
+  }
+}

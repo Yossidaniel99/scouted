@@ -1,8 +1,10 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { PodiumCelebrate } from "@/components/PodiumCelebrate";
 import { SeasonBoardList } from "@/components/SeasonBoardList";
 import { getSessionUser } from "@/lib/auth";
 import { formatPct } from "@/lib/format";
+import { seasonLabel } from "@/lib/season-calendar";
 import {
   markSeasonResultSeen,
   readSeasonBoard,
@@ -27,9 +29,14 @@ export default async function SeasonResultsPage({
   }
   const board = await readSeasonBoard(season.id, 1, 50);
   const podium = board.rows.slice(0, 3);
+  const label = seasonLabel(season.kind, season.startsAt);
+  const onPodium = Boolean(
+    user && season.status === "closed" && podium.some((row) => row.nickname === user.nickname),
+  );
   return (
     <div style={{ display: "grid", gap: 14, paddingTop: 8 }}>
-      <Link href="/leaderboard" className="muted" style={{ fontSize: 13 }}>
+      <PodiumCelebrate seasonId={season.id} onPodium={onPodium} />
+      <Link href={`/leaderboard?board=${season.kind}`} className="muted" style={{ fontSize: 13 }}>
         ← Competitions
       </Link>
       <div
@@ -46,7 +53,7 @@ export default async function SeasonResultsPage({
           {season.status === "closed" ? "SEASON COMPLETE" : "SEASON LIVE"}
         </div>
         <h1 style={{ margin: 0, letterSpacing: "-0.04em" }}>
-          {season.kind === "weekly" ? "Weekly" : "Monthly"} · {season.periodKey}
+          {season.kind === "weekly" ? "Weekly" : "Monthly"} · {label}
         </h1>
         <p className="muted" style={{ margin: 0 }}>
           Ranked by % return. Bonus cash does not count.

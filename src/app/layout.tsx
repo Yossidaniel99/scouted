@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { AppShell } from "@/components/AppShell";
 import { getSessionUser } from "@/lib/auth";
@@ -25,7 +25,9 @@ export const metadata: Metadata = {
   metadataBase: new URL(publicSite),
   title: "Exchange XI — football player stocks",
   description,
-  icons: { icon: "/favicon.svg" },
+  icons: { icon: "/favicon.svg", apple: "/icons/apple-touch-icon.png" },
+  manifest: "/manifest.webmanifest",
+  appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "Exchange XI" },
   alternates: { canonical: "/" },
   openGraph: {
     title: "Exchange XI",
@@ -40,6 +42,12 @@ export const metadata: Metadata = {
     description,
     images: ["/og.jpg"],
   },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#07080b",
+  width: "device-width",
+  initialScale: 1,
 };
 
 export default async function RootLayout({
