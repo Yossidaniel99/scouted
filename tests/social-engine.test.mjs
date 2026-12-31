@@ -39,7 +39,6 @@ test("every fixture template stays within 280 weighted characters and copy rules
   for (const item of candidates) {
     assert.equal(tweetFits(item.text), true, `${item.template_id} is ${twitterWeightedLength(item.text)}`);
     assert.deepEqual(tweetCopyIssues(item.text), [], item.template_id);
-    assert.match(item.text, /football/i);
     assert.doesNotMatch(item.text, /soccer/i);
     assert.equal(item.image_url.startsWith("https://exchangexi.com/api/social/card/"), true);
     assert.match(item.link, /utm_source=x/);
@@ -116,4 +115,40 @@ test("recording a posted tweet feeds the candidate cooldown", async () => {
     payload.candidates.some((item) => item.player_ids.includes("yamal")),
     false,
   );
+});
+
+test("copy avoids the repeated bland footer, mentions, and limits emoji", () => {
+  const candidates = renderCandidatesFromFacts(FIXTURE_FACTS);
+  for (const item of candidates) {
+    assert.doesNotMatch(item.text, /Trade free →/);
+    assert.doesNotMatch(item.text, /@[A-Za-z0-9_]/);
+    assert.match(item.text, /play[- ]money/i);
+    const emoji = item.text.match(/\p{Extended_Pictographic}/gu) ?? [];
+    assert.ok(emoji.length <= 2, item.template_id + " emoji " + emoji.length);
+  }
+});
+
+test("phrasing is deterministic for the same date and entity and rotates across dates", async () => {
+  const { renderDailyMovers, variantIndex } = await import("../src/lib/social/templates.ts");
+  const movers = FIXTURE_FACTS.movers;
+  const a = renderDailyMovers(FIXTURE_DATE, FIXTURE_FACTS.dataAsOf, movers);
+  const b = renderDailyMovers(FIXTURE_DATE, FIXTURE_FACTS.dataAsOf, movers);
+  assert.equal(a.text, b.text);
+  const texts = new Set();
+  for (let day = 1; day <= 28; day += 1) {
+    const date = "2026-12-" + String(day).padStart(2, "0");
+    texts.add(variantIndex(date + "|market:" + date + "|hook", 4));
+  }
+  assert.ok(texts.size >= 3, "expected rotating hooks, got " + texts.size);
+  assert.equal(variantIndex("x", 4), variantIndex("x", 4));
+});
+
+test("if_you_bought uses the real window length and labels reconstruction as model price", () => {
+  const live = renderCandidatesFromFacts(FIXTURE_FACTS).find((item) => item.template_id === "if_you_bought");
+  assert.ok(live);
+  assert.equal(live.source_facts.window_days, 30);
+  assert.match(live.text, /30 days/);
+  const recon = renderIfYouBought(RECON_BOUGHT_FACTS.date, RECON_BOUGHT_FACTS.dataAsOf, RECON_BOUGHT_FACTS.bought);
+  assert.match(recon.text, /model price/i);
+  assert.doesNotMatch(recon.text, /you'd bought|you'd be|your return/i);
 });

@@ -48,7 +48,8 @@ export default async function AdminSocialPage({
             </div>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src={item.image_url}
+              src={item.image_url + "&token=" + encodeURIComponent(token ?? "")}
+              referrerPolicy="no-referrer"
               alt={`${item.template_id} card`}
               width={1200}
               height={675}

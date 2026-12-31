@@ -507,27 +507,15 @@ async function leaderboardFact(date: string): Promise<LeaderboardFact | null> {
      limit 3`,
     [asNumber(season.id)],
   );
-  let rows = humans;
-  if (rows.length < 3) {
-    rows = await sql(
-      `select e.${rankCol} as rank, u.nickname, u.display_name, u.is_bot, e.${pctCol} as return_pct
-       from season_entries e
-       join users u on u.id = e.user_id
-       where e.season_id = $1
-         and u.deleted_at is null
-         and e.${rankCol} is not null
-       order by e.${rankCol} asc
-       limit 3`,
-      [asNumber(season.id)],
-    );
-  }
+  // Bots are never shown on the social leaderboard.
+  const rows = humans.map((row, index) => ({ ...row, rank: index + 1 }));
   if (rows.length < 3) return null;
   return {
     seasonId: asNumber(season.id),
     periodKey: season.period_key,
     closed,
-    rows: rows.map((row, index) => ({
-      rank: row.rank ?? index + 1,
+    rows: rows.map((row) => ({
+      rank: row.rank,
       nickname: row.nickname,
       displayName: row.display_name,
       isBot: row.is_bot,
@@ -621,6 +609,8 @@ async function marketStatFact(date: string): Promise<MarketStatFact | null> {
 
 export async function loadSocialFacts(date: string, now = new Date()): Promise<SocialFacts> {
   const isToday = date === todayJerusalem(now);
+  // These facts only exist as current snapshots, so a past date cannot report them truthfully.
+  const snapshotDate = isToday;
   const dataAsOf = now.toISOString();
   const [
     movers,
@@ -634,13 +624,13 @@ export async function loadSocialFacts(date: string, now = new Date()): Promise<S
     marketStat,
   ] = await Promise.all([
     moversForDate(date, isToday).catch(() => null),
-    inFormFact().catch(() => null),
+    snapshotDate ? inFormFact().catch(() => null) : Promise.resolve(null),
     boughtFact(date, isToday).catch(() => null),
-    wonderkidFact(date).catch(() => null),
+    snapshotDate ? wonderkidFact(date).catch(() => null) : Promise.resolve(null),
     postMatchFacts(date, isToday).catch(() => null),
     leaderboardFact(date).catch(() => null),
-    pollFact().catch(() => null),
-    milestoneFact().catch(() => null),
+    snapshotDate ? pollFact().catch(() => null) : Promise.resolve(null),
+    snapshotDate ? milestoneFact().catch(() => null) : Promise.resolve(null),
     marketStatFact(date).catch(() => null),
   ]);
   return {

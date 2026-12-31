@@ -30,6 +30,7 @@ export async function POST(request: Request) {
   if (!entityId || entityId.length > 128) return jsonError("Invalid entity_id", 400);
   if (!isIsoDate(date)) return jsonError("Invalid date", 400);
   if (!text) return jsonError("Missing text", 400);
+  if (text.length > 1000) return jsonError("Text too long", 400);
   try {
     const saved = await recordSocialPost({ templateId, entityId, date, text, tweetId });
     return Response.json(

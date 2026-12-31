@@ -1,4 +1,4 @@
-import { formatPct, formatPlayMoney } from "../format";
+import { formatPlayMoney } from "../format";
 import { shortDay } from "./dates";
 import {
   cardImageUrl,
@@ -22,22 +22,70 @@ import type {
   WonderkidFact,
 } from "./types";
 
-function clipName(name: string, max = 22): string {
+function clipName(name: string, max = 24): string {
   const trimmed = name.trim();
   if (trimmed.length <= max) return trimmed;
-  return `${trimmed.slice(0, max - 1).trimEnd()}…`;
+  return trimmed.slice(0, max - 1).trimEnd() + "…";
+}
+
+/** Stable FNV-1a hash so the same date and entity always get the same phrasing. */
+export function variantIndex(seed: string, count: number): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  // Final avalanche so the low bits used by the modulo are well mixed.
+  hash ^= hash >>> 16;
+  hash = Math.imul(hash, 0x85ebca6b) >>> 0;
+  hash ^= hash >>> 13;
+  hash = Math.imul(hash, 0xc2b2ae35) >>> 0;
+  hash ^= hash >>> 16;
+  return count > 0 ? (hash >>> 0) % count : 0;
+}
+
+function pick<T>(items: readonly T[], seed: string, salt: string): T {
+  return items[variantIndex(seed + "|" + salt, items.length)]!;
+}
+
+const DISCLOSURES = [
+  "free · play money",
+  "Play money only, free to trade.",
+  "Free to play · play money.",
+  "Play-money prices · free.",
+] as const;
+
+function disclosure(seed: string): string {
+  return pick(DISCLOSURES, seed, "disclosure");
+}
+
+function footer(seed: string, cta: string, link?: string): string {
+  const disc = disclosure(seed).replace(/\.$/, "");
+  return disc + " · " + cta + (link ? " " + link : "");
+}
+
+function pctPlain(value: number): string {
+  return Math.abs(value).toFixed(1) + "%";
+}
+
+function pctSigned(value: number): string {
+  return (value > 0 ? "+" : value < 0 ? "−" : "") + Math.abs(value).toFixed(1) + "%";
+}
+
+function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / 86_400_000);
+}
+
+function moverLine(rows: MoverFact[]): string {
+  return rows
+    .map((row) => clipName(row.shortName || row.name, 18) + " " + pctSigned(row.changePct))
+    .join(" · ");
 }
 
 function finish(candidate: SocialCandidate | null): SocialCandidate | null {
   if (!candidate) return null;
   if (!tweetFits(candidate.text)) return null;
   return candidate;
-}
-
-function moverLine(rows: MoverFact[]): string {
-  return rows
-    .map((row) => `${clipName(row.shortName || row.name, 16)} ${formatPct(row.changePct)}`)
-    .join(", ");
 }
 
 export function renderDailyMovers(
@@ -52,20 +100,32 @@ export function renderDailyMovers(
     return null;
   }
   const link = marketDeepLink("daily_movers");
+  const entity = "market:" + date;
+  const seed = date + "|" + entity;
+  const top = risers[0]!;
+  const bottom = fallers[0]!;
+  const topName = clipName(top.shortName || top.name);
+  const bottomName = clipName(bottom.shortName || bottom.name);
+  const hooks = [
+    "📈 " + topName + " jumped " + pctPlain(top.changePct) + " on " + shortDay(date) + ". Who fell?",
+    "Biggest mover on " + shortDay(date) + ": " + topName + ", " + pctSigned(top.changePct) + ".",
+    "Up " + pctPlain(top.changePct) + ". Down " + pctPlain(bottom.changePct) + ". The day's extremes:",
+    bottomName + " dropped " + pctPlain(bottom.changePct) + " on " + shortDay(date) + ". Overreaction?",
+  ];
+  const ctas = ["See every mover →", "Who's next? Open the market →", "Full list →"];
   const text = [
-    "Today's biggest play-money movers.",
+    pick(hooks, seed, "hook"),
     "",
-    `Up: ${moverLine(risers)}`,
-    `Down: ${moverLine(fallers)}`,
+    "▲ " + moverLine(risers),
+    "▼ " + moverLine(fallers),
     "",
-    "Free football-player market.",
-    `Trade free → ${link}`,
+    footer(seed, pick(ctas, seed, "cta"), link),
   ].join("\n");
   return finish({
     template_id: "daily_movers",
-    entity_id: `market:${date}`,
+    entity_id: entity,
     player_ids: [...risers, ...fallers].map((row) => row.playerId),
-    score: 90 + Math.abs(risers[0]!.changePct) + Math.abs(fallers[0]!.changePct),
+    score: 90 + Math.abs(top.changePct) + Math.abs(bottom.changePct),
     text,
     image_url: cardImageUrl("daily_movers", date, date),
     link,
@@ -93,15 +153,24 @@ export function renderDailyMovers(
 export function renderInForm(date: string, dataAsOf: string, fact: FormFact): SocialCandidate | null {
   if (!(fact.avgRating > 0) || fact.games < 5 || fact.minutes < 180) return null;
   const link = playerDeepLink(fact.playerId, "in_form");
-  const ga = fact.goals + fact.assists;
+  const seed = date + "|" + fact.playerId;
   const name = clipName(fact.name);
+  const rating = fact.avgRating.toFixed(2);
+  const ga = fact.goals + fact.assists;
+  const hooks = [
+    "🔥 " + rating + " average rating. " + name + " is on a run.",
+    "Who's the hottest football player right now? " + name + ": " + rating + " over his last 5.",
+    name + " has averaged " + rating + " in his last 5 matches.",
+    "Form watch: " + name + ", " + rating + " average.",
+  ];
+  const ctas = ["See his chart →", "Is the price keeping up? →", "Check his price →"];
+  const gaText = ga > 0 ? ", " + fact.goals + " goals and " + fact.assists + " assists" : "";
   const text = [
-    `${name} leads recent form.`,
+    pick(hooks, seed, "hook"),
     "",
-    `${fact.avgRating.toFixed(2)} avg rating over his last 5 matches (${shortDay(fact.fromDate)}–${shortDay(fact.toDate)}), ${ga} G/A.`,
+    fact.minutes + " minutes from " + shortDay(fact.fromDate) + " to " + shortDay(fact.toDate) + gaText + ". Price " + formatPlayMoney(fact.price) + ".",
     "",
-    "Free play-money football market.",
-    `Trade free → ${link}`,
+    footer(seed, pick(ctas, seed, "cta"), link),
   ].join("\n");
   return finish({
     template_id: "in_form",
@@ -135,15 +204,40 @@ export function renderIfYouBought(
 ): SocialCandidate | null {
   if (!(fact.fromPrice > 0) || !(fact.toPrice > 0) || !(fact.changePct > 0)) return null;
   const link = playerDeepLink(fact.playerId, "if_you_bought");
+  const seed = date + "|" + fact.playerId;
   const name = clipName(fact.name);
-  const pct = formatPct(fact.changePct);
-  const hook = fact.includesReconstruction
-    ? `${name}'s model price is ${pct} vs 30 days ago.`
-    : `If you'd bought ${name} 30 days ago you'd be ${pct}.`;
-  const detail = fact.includesReconstruction
-    ? "This window includes pre-launch model prices. Free play money."
-    : "Play-money prices on a free football-player market.";
-  const text = [hook, "", detail, `Trade free → ${link}`].join("\n");
+  const pct = pctPlain(fact.changePct);
+  const days = daysBetween(fact.fromDate, fact.toDate);
+  if (!(days > 0)) return null;
+  const span = shortDay(fact.fromDate) + " to " + shortDay(fact.toDate);
+  let hooks: string[];
+  let detail: string;
+  if (fact.includesReconstruction) {
+    hooks = [
+      name + "'s model price is up " + pct + " in " + days + " days.",
+      "📈 Model price: " + name + " +" + pct + " over " + days + " days.",
+      "Before launch, the model had " + name + " rising " + pct + " in " + days + " days.",
+      days + " days, +" + pct + " in " + name + "'s model price.",
+    ];
+    detail =
+      "Model prices from " + span + ": " + formatPlayMoney(fact.fromPrice) + " → " + formatPlayMoney(fact.toPrice) + ". Part of this window is pre-launch model reconstruction, not trades.";
+  } else {
+    hooks = [
+      "If you'd bought " + name + " " + days + " days ago: " + pctSigned(fact.changePct) + ".",
+      name + " is up " + pct + " in " + days + " days. Did you catch it?",
+      "📈 +" + pct + " in " + days + " days for " + name + ".",
+      days + " days ago, " + name + " cost " + formatPlayMoney(fact.fromPrice) + ". Now " + formatPlayMoney(fact.toPrice) + ".",
+    ];
+    detail = "Play-money price from " + span + ": " + formatPlayMoney(fact.fromPrice) + " → " + formatPlayMoney(fact.toPrice) + ".";
+  }
+  const ctas = ["See the full chart →", "Where does it go next? →", "Open his page →"];
+  const text = [
+    pick(hooks, seed, "hook"),
+    "",
+    detail,
+    "",
+    footer(seed, pick(ctas, seed, "cta"), link),
+  ].join("\n");
   return finish({
     template_id: "if_you_bought",
     entity_id: fact.playerId,
@@ -158,6 +252,7 @@ export function renderIfYouBought(
       name: fact.name,
       from_date: fact.fromDate,
       to_date: fact.toDate,
+      window_days: days,
       from_price: fact.fromPrice,
       to_price: fact.toPrice,
       change_pct: fact.changePct,
@@ -177,14 +272,22 @@ export function renderWonderkid(
   const gap = (fact.targetPrice - fact.price) / fact.price;
   if (gap < 0.15) return null;
   const link = playerDeepLink(fact.playerId, "wonderkid");
+  const seed = date + "|" + fact.playerId;
   const name = clipName(fact.name);
+  const gapPct = Math.round(gap * 100) + "%";
+  const hooks = [
+    "👀 " + name + ", " + fact.age + ", is priced " + gapPct + " below his model value.",
+    "Wonderkid watch: " + name + " (" + fact.age + "). Still under his model value.",
+    "The model rates " + name + " " + gapPct + " above his current price.",
+    fact.age + " years old, and " + gapPct + " under his model value: " + name + ".",
+  ];
+  const ctas = ["See why →", "Scout him →", "Check his profile →"];
   const text = [
-    `Wonderkid watch: ${name}, ${fact.age}.`,
+    pick(hooks, seed, "hook"),
     "",
-    `Model target ${formatPlayMoney(fact.targetPrice)} vs price ${formatPlayMoney(fact.price)}, ${fact.minutes} min. As of ${shortDay(fact.asOf)}.`,
+    "Price " + formatPlayMoney(fact.price) + " · model target " + formatPlayMoney(fact.targetPrice) + " · " + fact.minutes + " min this season · as of " + shortDay(fact.asOf) + ".",
     "",
-    "Free play-money football market.",
-    `Trade free → ${link}`,
+    footer(seed, pick(ctas, seed, "cta"), link),
   ].join("\n");
   return finish({
     template_id: "wonderkid",
@@ -202,6 +305,7 @@ export function renderWonderkid(
       minutes: fact.minutes,
       price: fact.price,
       target_price: fact.targetPrice,
+      gap_pct: Math.round(gap * 10000) / 100,
       as_of: fact.asOf,
     },
   });
@@ -217,14 +321,32 @@ export function renderPostMatch(
   const top = ranked[0]!;
   if (!Number.isFinite(top.rating) || !(top.minutes > 0) || top.changePct === 0) return null;
   const link = playerDeepLink(top.playerId, "post_match");
+  const seed = date + "|" + top.playerId;
   const name = clipName(top.name);
+  const rating = top.rating.toFixed(1);
+  const move = pctSigned(top.changePct);
+  const up = top.changePct > 0;
+  const hooks = up
+    ? [
+        "⚽ " + name + " was rated " + rating + ". His price moved " + move + " on " + shortDay(top.matchDate) + ".",
+        "Rated " + rating + ": " + name + ". Price move: " + move + ".",
+        name + " put in a " + rating + " performance. His price moved " + move + " on " + shortDay(top.matchDate) + ".",
+        "Match day for " + name + ": rated " + rating + ", price " + move + ".",
+      ]
+    : [
+        "⚽ " + name + " was rated " + rating + ", but his price moved " + move + " on " + shortDay(top.matchDate) + ".",
+        "Rated " + rating + ", price " + move + ": what happened to " + name + "?",
+        name + " was rated " + rating + ". His price moved " + move + " on " + shortDay(top.matchDate) + ".",
+        "Match day for " + name + ": rated " + rating + ", price " + move + ".",
+      ];
+  const ctas = ["See the move →", "Overreaction or fair? →", "Open his chart →"];
+  const fixture = top.fixtureLabel?.trim();
   const text = [
-    `After the final whistle: ${name} ${formatPct(top.changePct)}.`,
+    pick(hooks, seed, "hook"),
     "",
-    `Rated ${top.rating.toFixed(1)} in ${top.minutes} min.`,
+    (fixture ? fixture + " · " : "") + top.minutes + " min played · " + shortDay(top.matchDate) + ".",
     "",
-    "Free play-money football market.",
-    `Trade free → ${link}`,
+    footer(seed, pick(ctas, seed, "cta"), link),
   ].join("\n");
   return finish({
     template_id: "post_match",
@@ -255,23 +377,39 @@ export function renderWeeklyLeaderboard(
 ): SocialCandidate | null {
   if (fact.rows.length < 3) return null;
   const rows = fact.rows.slice(0, 3);
+  if (rows.some((row) => row.isBot)) return null;
   const link = leaderboardDeepLink("weekly_leaderboard");
+  const seed = date + "|" + fact.seasonId;
+  const leader = clipName(rows[0]!.displayName || rows[0]!.nickname, 20);
+  const lead = pctSigned(rows[0]!.returnPct);
+  const hooks = fact.closed
+    ? [
+        "🏆 " + leader + " topped last week's board at " + lead + ".",
+        "Last week's top scouts are in. " + leader + " finished first.",
+        "Weekly leaderboard: " + leader + " finished first at " + lead + ".",
+        "Who led last week's board? " + leader + ", at " + lead + ".",
+      ]
+    : [
+        "🏆 " + leader + " leads this week's board at " + lead + ".",
+        "This week's board so far: " + leader + " is on top.",
+        "Weekly leaderboard update: " + leader + " leads at " + lead + ".",
+        "Who leads this week's board? " + leader + ", at " + lead + ".",
+      ];
+  const ctas = ["See the full board →", "Can you crack the top 3? →", "Full leaderboard →"];
   const lines = rows.map((row) => {
-    const label = clipName(row.displayName || row.nickname, 18);
-    const bot = row.isBot ? " (bot)" : "";
-    return `${row.rank}. ${label}${bot} ${formatPct(row.returnPct)}`;
+    const label = clipName(row.displayName || row.nickname, 20);
+    return row.rank + ". " + label + " " + pctSigned(row.returnPct);
   });
   const text = [
-    "Weekly season leaders.",
+    pick(hooks, seed, "hook"),
     "",
     ...lines,
     "",
-    "Free play-money football market.",
-    `See the board → ${link}`,
+    "Human traders only · " + footer(seed, pick(ctas, seed, "cta"), link),
   ].join("\n");
   return finish({
     template_id: "weekly_leaderboard",
-    entity_id: `season:${fact.seasonId}`,
+    entity_id: "season:" + fact.seasonId,
     player_ids: [],
     score: 85,
     text,
@@ -282,6 +420,7 @@ export function renderWeeklyLeaderboard(
       season_id: fact.seasonId,
       period_key: fact.periodKey,
       closed: fact.closed,
+      bots_excluded: true,
       rows: rows.map((row) => ({
         rank: row.rank,
         nickname: row.nickname,
@@ -296,13 +435,20 @@ export function renderWeeklyLeaderboard(
 export function renderPoll(date: string, dataAsOf: string, fact: PollFact): SocialCandidate | null {
   if (!(fact.volume7d > 0)) return null;
   const link = playerDeepLink(fact.playerId, "poll_buy_sell");
+  const seed = date + "|" + fact.playerId;
   const name = clipName(fact.name);
+  const hooks = [
+    "Buy or sell? " + name + " is this week's most-traded football player.",
+    "🗳️ " + name + " drew more trading than anyone else this week. Buy or sell?",
+    "Most traded this week: " + name + ". Your call?",
+    "Traders have been busy with " + name + " this week. Buy or sell?",
+  ];
   const text = [
-    "Buy or sell?",
+    pick(hooks, seed, "hook"),
     "",
-    `${name} is the most-traded football player on Exchange XI this week. Free play money.`,
+    "Price " + formatPlayMoney(fact.price) + " · " + shortDay(date) + ": " + pctSigned(fact.changePct) + ".",
     "",
-    "Vote below.",
+    footer(seed, "Vote below."),
   ].join("\n");
   return finish({
     template_id: "poll_buy_sell",
@@ -331,14 +477,29 @@ export function renderMilestone(
 ): SocialCandidate | null {
   if (!(fact.holders > 0)) return null;
   const link = playerDeepLink(fact.playerId, "milestone");
+  const seed = date + "|" + fact.playerId;
   const name = clipName(fact.name);
+  const n = fact.holders;
+  const hooks =
+    n === 1
+      ? [
+          "Only 1 trader holds " + name + " right now.",
+          name + " has just 1 holder so far.",
+          "One trader holds " + name + ". Who's next?",
+        ]
+      : [
+          n + " traders hold " + name + ". Are you one of them?",
+          "👥 " + name + " is the most-held football player on Exchange XI: " + n + " holders.",
+          "Most held right now: " + name + ", with " + n + " traders.",
+          n + " traders have " + name + " in their squad.",
+        ];
+  const ctas = ["See his price →", "Join them? →", "Open his page →"];
   const text = [
-    `Most held: ${name}.`,
+    pick(hooks, seed, "hook"),
     "",
-    `${fact.holders} traders hold this football player on Exchange XI.`,
+    "Price " + formatPlayMoney(fact.price) + ".",
     "",
-    "Free play-money market.",
-    `Trade free → ${link}`,
+    footer(seed, pick(ctas, seed, "cta"), link),
   ].join("\n");
   return finish({
     template_id: "milestone",
@@ -365,15 +526,26 @@ export function renderMarketStat(
 ): SocialCandidate | null {
   if (!(fact.tradesToday > 0)) return null;
   const link = marketDeepLink("market_stat");
+  const seed = date + "|market:" + date;
+  const n = fact.tradesToday;
+  const hooks =
+    n === 1
+      ? ["1 trade by human traders on " + shortDay(date) + ".", "A single human trade on " + shortDay(date) + "."]
+      : [
+          "📊 " + n + " trades by human traders on " + shortDay(date) + ".",
+          n + " human trades on " + shortDay(date) + ". Were you in?",
+          "The market recorded " + n + " human trades on " + shortDay(date) + ".",
+          shortDay(date) + " tally: " + n + " trades by human traders.",
+        ];
+  const ctas = ["See what's moving →", "Open the market →", "Check the movers →"];
   const text = [
-    `${fact.tradesToday} trades today.`,
+    pick(hooks, seed, "hook"),
     "",
-    "The free play-money football market is moving.",
-    `Trade free → ${link}`,
+    footer(seed, pick(ctas, seed, "cta"), link),
   ].join("\n");
   return finish({
     template_id: "market_stat",
-    entity_id: `market:${date}`,
+    entity_id: "market:" + date,
     player_ids: [],
     score: 50,
     text,
@@ -383,6 +555,7 @@ export function renderMarketStat(
     source_facts: {
       date: fact.date,
       trades_today: fact.tradesToday,
+      bots_excluded: true,
     },
   });
 }

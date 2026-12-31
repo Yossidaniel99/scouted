@@ -13,6 +13,7 @@ export class ByteLru {
   }
 
   set(key: string, value: Uint8Array): void {
+    if (value.byteLength > 1_500_000) return;
     if (this.map.has(key)) this.map.delete(key);
     this.map.set(key, value);
     while (this.map.size > this.cap) {
