@@ -65,3 +65,18 @@ test("precomputed changes match history and leave live prices untouched", async 
   const after = await sql("select price_date::text, price, origin from price_history where player_id='chg' order by price_date");
   assert.deepEqual(after, before);
 });
+
+test("batched quote repair preserves displayed history from the last 14 merged points", async () => {
+  const { repairDisplayedQuotesFromHistory } = await import("../src/lib/quote-repair.ts");
+  const { loadMergedQuoteHistory } = await import("../src/lib/price-reconstruction-store.ts");
+  const { displayedQuoteFromHistory } = await import("../src/lib/quote-change.ts");
+  const expected = displayedQuoteFromHistory(await loadMergedQuoteHistory("chg"));
+  const count = await repairDisplayedQuotesFromHistory();
+  assert.ok(count >= 1);
+  const [row] = await sql("select current_price, prev_price, change_pct, week_change_pct, spark from players where id='chg'");
+  assert.equal(Number(row.current_price), 12);
+  assert.equal(Number(row.week_change_pct), expected.weekChangePct);
+  assert.equal(Number(row.change_pct), expected.changePct);
+  assert.deepEqual(row.spark, expected.spark);
+  assert.equal(row.spark.length, 14);
+});
