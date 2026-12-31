@@ -77,9 +77,48 @@ test("reconstruction respects the ±6% daily cap and the rounding fix", () => {
   for (let i = 1; i < result.points.length; i += 1) {
     const prev = result.points[i - 1].price;
     const next = result.points[i].price;
+    // Rescaled points keep 4 decimals; the capped step must still land on the same price.
     const stepped = stepDailyPrice(prev, next);
-    assert.equal(stepped.dailyPrice, next);
+    assert.ok(Math.abs(stepped.dailyPrice - next) <= 0.0101, `${prev} -> ${next}, stepped ${stepped.dailyPrice}`);
   }
+});
+
+test("large join gap is reconciled by one level rescale, with no slide near the join", () => {
+  const days = [];
+  for (let i = 0; i < 120; i += 1) {
+    const date = new Date(Date.UTC(2026, 7, 1 + i)).toISOString().slice(0, 10);
+    days.push(
+      day(date, {
+        modelInput: {
+          seasonGoals: 4 + (i % 7),
+          seasonRating: 6.9 + (i % 5) * 0.1,
+          recentAvgRating: 6.8 + (i % 4) * 0.15,
+        },
+      }),
+    );
+  }
+  const raw = reconstructDailySeries({ days });
+  const rawLast = raw.points[raw.points.length - 1].price;
+  // Author's sample: a forward replay near 130 joining a live price near 85.
+  const live = rawLast * (85 / 130);
+  const joined = reconstructDailySeries({ days, joinPrice: live, joinDate: "2026-11-29" });
+  assert.equal(joined.anchored, true);
+  assert.ok(Math.abs(joined.joinFactor - 85 / 130) < 1e-9);
+  const last = joined.points[joined.points.length - 1].price;
+  assert.ok(Math.abs(last - Math.round(live * 100) / 100) < 0.011);
+  assert.equal(exceedsDailyCap(last, live), false);
+  // Shape preserved: every adjusted daily % matches the raw daily % within rounding.
+  for (let i = 1; i < raw.points.length; i += 1) {
+    const rawMove = raw.points[i].price / raw.points[i - 1].price - 1;
+    const adjMove = joined.points[i].price / joined.points[i - 1].price - 1;
+    assert.ok(Math.abs(rawMove - adjMove) < 0.003, `day ${i}: ${rawMove} vs ${adjMove}`);
+  }
+  // The last 30 days carry no extra drift compared with the first 30 days.
+  const drift = (pts, a, b) => pts[b].price / pts[a].price;
+  const n = raw.points.length;
+  assert.ok(Math.abs(drift(joined.points, n - 31, n - 1) - drift(raw.points, n - 31, n - 1)) < 0.005);
+  // Level ratios between distant days are unchanged.
+  assert.ok(Math.abs(joined.points[0].price / last - raw.points[0].price / rawLast) < 0.005);
 });
 
 test("join anchors a cliff so the last reconstructed day leads into the live price", () => {

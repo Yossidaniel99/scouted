@@ -488,6 +488,8 @@ export async function reconstructPlayerFromStoredData(
             method: RECONSTRUCTION_METHOD,
             capped: point.capped,
             anchored: result.anchored,
+            joinFactor: Math.round(result.joinFactor * 1e6) / 1e6,
+            joinMethod: result.anchored ? "level_rescale" : "direct",
             joinDate: join.date,
             joinPrice: join.price,
           }),

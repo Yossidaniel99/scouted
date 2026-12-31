@@ -511,6 +511,9 @@ export function drainPriceReconstruction(reason = "drain"): Promise<DrainResult>
         remainingBudget = slice.remainingBudget;
         const progress = await reconstructionProgress();
         const pendingFixtures = await fixtureWorkRemaining(asOf);
+        console.log(
+          `[reconstruction] drain progress (${reason}): step=${step + 1}, players=${progress.complete}/${progress.total} complete, pending=${progress.pending}, errors=${progress.error}, fixturesPending=${pendingFixtures}, spent=${spentBudget}`,
+        );
         if (
           !shouldContinueReconstructionDrain({
             pendingFixtures,

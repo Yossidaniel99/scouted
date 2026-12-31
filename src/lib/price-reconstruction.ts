@@ -24,7 +24,9 @@ export type ReconstructedPoint = {
 
 export type ReconstructionResult = {
   points: ReconstructedPoint[];
+  /** True when the series was level-rescaled to meet the live join price. */
   anchored: boolean;
+  joinFactor: number;
   joinPrice: number | null;
   joinDate: string | null;
   rawLastPrice: number | null;
@@ -54,22 +56,12 @@ export function exceedsDailyCap(from: number, to: number): boolean {
   return Math.abs(to / from - 1) > JOIN_CAP_FRAC + 1e-9;
 }
 
+function round4(value: number): number {
+  return Math.round(value * 10000) / 10000;
+}
+
 function round2(value: number): number {
   return Math.round(value * 100) / 100;
-}
-
-/** Lowest 2-decimal price from which `joinPrice` is reachable in one +6% step. */
-export function minPriceForJoin(joinPrice: number): number {
-  let price = Math.ceil((joinPrice / (1 + JOIN_CAP_FRAC)) * 100 - 1e-9) / 100;
-  while (joinPrice > price * (1 + JOIN_CAP_FRAC) + 1e-9) price = round2(price + 0.01);
-  return Math.max(0.5, price);
-}
-
-/** Highest 2-decimal price from which `joinPrice` is reachable in one -6% step. */
-export function maxPriceForJoin(joinPrice: number): number {
-  let price = Math.floor((joinPrice / (1 - JOIN_CAP_FRAC)) * 100 + 1e-9) / 100;
-  while (joinPrice < price * (1 - JOIN_CAP_FRAC) - 1e-9) price = round2(price - 0.01);
-  return Math.max(0.5, price);
 }
 
 export function seriesRespectsDailyCap(points: readonly { price: number }[]): boolean {
@@ -83,40 +75,40 @@ export function seriesRespectsDailyCap(points: readonly { price: number }[]): bo
   return true;
 }
 
+export const JOIN_RECONCILE_VERSION = 2;
+
 /**
- * Walk the live ±6% cap backward from the published join price so the last
- * reconstructed day can lead into live trading without a cliff.
- * Daily percentage moves from the forward replay are preserved wherever the
- * cap still allows them.
+ * Join reconciliation (level rescale).
+ *
+ * The replayed model can end at a different level from the first live price,
+ * for example because pre-launch news inputs are not stored point in time.
+ * When the last reconstructed day cannot reach the live join price within one
+ * ±6% step, every reconstructed price is multiplied by the same factor
+ * joinPrice / rawLastPrice. Relative day-to-day moves driven by real data are
+ * preserved exactly (up to cent rounding), the last reconstructed day equals
+ * the live join price, and no artificial slide or jump is created near the
+ * join. Series that already join within the cap are left unchanged.
  */
-export function anchorSeriesToJoinPrice(
+export function reconcileSeriesToJoinPrice(
   points: readonly ReconstructedPoint[],
   joinPrice: number,
 ): ReconstructedPoint[] {
   if (points.length === 0 || !(joinPrice > 0)) return [...points];
   const last = points[points.length - 1]!;
-  if (!exceedsDailyCap(last.price, joinPrice)) return [...points];
-
-  const anchored = points.map((point) => ({ ...point }));
-  const lastIdx = anchored.length - 1;
-  if (joinPrice > anchored[lastIdx]!.price) {
-    anchored[lastIdx]!.price = minPriceForJoin(joinPrice);
-  } else {
-    anchored[lastIdx]!.price = maxPriceForJoin(joinPrice);
+  if (!(last.price > 0) || !exceedsDailyCap(last.price, joinPrice)) return [...points];
+  const factor = joinPrice / last.price;
+  const out = points.map((point) => ({
+    ...point,
+    // Keep 4 decimals (the column precision) so rounding a scaled series
+    // cannot push a capped ±6% step past the cap.
+    price: Math.max(0.0001, round4(point.price * factor)),
+  }));
+  out[out.length - 1]!.price = round4(joinPrice);
+  for (let i = 0; i < out.length; i += 1) {
+    const prev = i === 0 ? out[i]!.price : out[i - 1]!.price;
+    out[i]!.changePct = i === 0 ? 0 : pctChange(prev, out[i]!.price);
   }
-
-  for (let i = lastIdx - 1; i >= 0; i -= 1) {
-    const next = anchored[i + 1]!.price;
-    const current = anchored[i]!;
-    if (!exceedsDailyCap(current.price, next)) continue;
-    current.price = next > current.price ? minPriceForJoin(next) : maxPriceForJoin(next);
-  }
-
-  for (let i = 0; i < anchored.length; i += 1) {
-    const prev = i === 0 ? anchored[i]!.price : anchored[i - 1]!.price;
-    anchored[i]!.changePct = i === 0 ? 0 : pctChange(prev, anchored[i]!.price);
-  }
-  return anchored;
+  return out;
 }
 
 /**
@@ -157,15 +149,18 @@ export function reconstructDailySeries(input: {
   const joinDate = input.joinDate ?? null;
   const rawLastPrice = points.length > 0 ? points[points.length - 1]!.price : null;
   let anchored = false;
+  let joinFactor = 1;
   let out = points;
   if (joinPrice != null && joinPrice > 0 && rawLastPrice != null && exceedsDailyCap(rawLastPrice, joinPrice)) {
-    out = anchorSeriesToJoinPrice(points, joinPrice);
+    out = reconcileSeriesToJoinPrice(points, joinPrice);
     anchored = true;
+    joinFactor = rawLastPrice > 0 ? joinPrice / rawLastPrice : 1;
   }
 
   return {
     points: out,
     anchored,
+    joinFactor,
     joinPrice,
     joinDate,
     rawLastPrice,
