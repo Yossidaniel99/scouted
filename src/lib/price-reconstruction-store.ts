@@ -17,7 +17,7 @@ import {
   reconstructionWindow,
   type ReconstructionDayInput,
 } from "./price-reconstruction";
-import { displayedQuoteFromHistory, mergeQuoteHistory, type QuoteHistoryPoint } from "./quote-change";
+import { mergeQuoteHistory, type QuoteHistoryPoint } from "./quote-change";
 import { invalidateMarketCache } from "./market-cache";
 
 type PlayerRow = {
@@ -514,6 +514,8 @@ export async function reconstructPlayerFromStoredData(
   });
 
   await refreshDisplayedHistoryQuotes(playerId);
+  const { rebuildChartSeries } = await import("./chart-series");
+  await rebuildChartSeries(playerId);
   return { points: result.points.length, skipped: false, anchored: result.anchored };
 }
 
@@ -546,34 +548,10 @@ export async function loadMergedQuoteHistory(playerId: string): Promise<QuoteHis
   );
 }
 
-/** Update sparkline and 7-day % from merged history. Never changes current_price or daily %. */
+/** Update sparkline and 7-day % from merged history. Never changes current_price. */
 export async function refreshDisplayedHistoryQuotes(playerId: string): Promise<void> {
-  const points = await loadMergedQuoteHistory(playerId);
-  if (points.length === 0) return;
-  const quote = displayedQuoteFromHistory(points);
-  const { historyChangeFields } = await import("./history-changes");
-  const fields = historyChangeFields(points);
-  await sql(
-    `update players
-     set week_change_pct = $2,
-         spark = $3::jsonb,
-         change_7d_pct = $4,
-         change_7d_from = $5::date,
-         change_7d_to = $6::date,
-         change_7d_days = $7,
-         change_30d_pct = $8
-     where id = $1`,
-    [
-      playerId,
-      quote.weekChangePct,
-      JSON.stringify(quote.spark),
-      fields.change7dPct,
-      fields.change7dFrom,
-      fields.change7dTo,
-      fields.change7dDays,
-      fields.change30dPct,
-    ],
-  );
+  const { refreshDisplayedQuoteFields } = await import("./history-changes");
+  await refreshDisplayedQuoteFields(playerId);
 }
 
 export async function reconstructPendingPlayers(limit = 80): Promise<number> {

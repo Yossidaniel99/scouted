@@ -1,7 +1,9 @@
 import { countedApiFootballFetch } from "./api-football-client";
 import { canSpendApiFootball, remainingApiFootballBudget } from "./api-football-usage";
 import { SYNC_LEAGUES } from "./club-meta";
-import { asNumber, sql, withAdvisoryLock } from "./db";
+import { asNumber, sql } from "./db";
+import { withBackgroundJob } from "./job-lock";
+import { yieldIfHeapHigh } from "./memory";
 import { apiFootballKey } from "./football";
 import { europeanSeasonYear } from "./league-season";
 import { mapPool, sleep } from "./pool";
@@ -59,8 +61,6 @@ type StandingLeague = {
     }>>;
   };
 };
-
-const RECONSTRUCTION_LOCK = 7272748;
 
 async function backfillGet<T>(path: string, budgetLeft: { n: number }): Promise<ApiEnvelope<T> | null> {
   const key = apiFootballKey();
@@ -502,9 +502,13 @@ export function drainPriceReconstruction(reason = "drain"): Promise<DrainResult>
     let spentBudget = 0;
     let processed = 0;
     let remainingBudget = 0;
-    const acquired = await withAdvisoryLock(RECONSTRUCTION_LOCK, async () => {
+    const job = await withBackgroundJob(`reconstruction:${reason}`, async () => {
       const asOf = new Date().toISOString().slice(0, 10);
       for (let step = 0; step < 400; step += 1) {
+        if (await yieldIfHeapHigh(`reconstruction:${reason}`)) {
+          console.warn(`[reconstruction] drain yielded (${reason}): heap guard`);
+          return;
+        }
         const slice = await runReconstructionSlice(asOf);
         spentBudget += slice.spentBudget;
         processed += slice.processed;
@@ -530,7 +534,7 @@ export function drainPriceReconstruction(reason = "drain"): Promise<DrainResult>
       }
       console.log(`[reconstruction] drain paused (${reason}): step cap reached, spent=${spentBudget}`);
     });
-    if (!acquired) {
+    if (!job.ran) {
       console.log(`[reconstruction] drain skipped (${reason}): another process holds the lock`);
     }
     const progress = await reconstructionProgress();

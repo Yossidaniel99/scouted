@@ -243,9 +243,6 @@ export default async function PlayerPage({
         <div className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
             <strong>Daily Valuation Breakdown</strong>
-            <Link href="/methodology" className="muted" style={{ fontSize: 12 }}>
-              How it works →
-            </Link>
           </div>
           <div
             style={{

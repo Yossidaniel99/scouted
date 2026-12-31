@@ -6,13 +6,6 @@ import {
 } from "./quote-change";
 import { riserWindowFromHistory } from "./recommendations";
 
-const LOOKBACK_DAYS = 40;
-
-function dateOnly(value: string | Date): string {
-  if (value instanceof Date) return value.toISOString().slice(0, 10);
-  return String(value).slice(0, 10);
-}
-
 function pctChange(from: number, to: number): number {
   if (!(from > 0)) return 0;
   return Math.round(((to - from) / from) * 10000) / 100;
@@ -54,113 +47,200 @@ export function historyChangeFields(points: readonly QuoteHistoryPoint[]): Histo
   };
 }
 
-/** Recompute stored 7d/30d fields from the last 40 days of live and reconstructed prices. */
-export async function refreshHistoryChangeFields(): Promise<number> {
-  const since = shiftDate(new Date().toISOString().slice(0, 10), -LOOKBACK_DAYS);
-  let count = 0;
-  let cursor: string | null = null;
-  for (;;) {
-    const players: { id: string }[] = await sql<{ id: string }>(
-      "select id from players where ($1::text is null or id > $1) order by id limit 200",
-      [cursor],
-    );
-    if (players.length === 0) break;
-    cursor = players[players.length - 1]!.id;
-    const batchIds = players.map((player) => player.id);
-    const [liveRows, reconRows] = await Promise.all([
-      sql<{
-        player_id: string;
-        price_date: string | Date;
-        price: string | number;
-        origin: string | null;
-        factors: unknown;
-      }>(
-        `select player_id, price_date::text as price_date, price, origin,
-                case when jsonb_typeof(factors) = 'object' and factors ? 'reset'
-                     then '{"reset":{}}'::jsonb else null end as factors
-         from price_history
-         where price_date >= $1::date and player_id = any($2::text[])
-         order by player_id, price_date`,
-        [since, batchIds],
-      ),
-      sql<{
-        player_id: string;
-        price_date: string | Date;
-        price: string | number;
-        factors: unknown;
-      }>(
-        `select player_id, price_date::text as price_date, price
-         from price_reconstruction
-         where price_date >= $1::date and player_id = any($2::text[])
-         order by player_id, price_date`,
-        [since, batchIds],
-      ),
-    ]);
-  
-    const liveByPlayer = new Map<string, QuoteHistoryPoint[]>();
-    for (const row of liveRows) {
-      const list = liveByPlayer.get(row.player_id) ?? [];
-      list.push({
-        date: dateOnly(row.price_date),
-        price: asNumber(row.price),
-        origin: row.origin,
-        factors: row.factors,
-      });
-      liveByPlayer.set(row.player_id, list);
-    }
-    const reconByPlayer = new Map<string, QuoteHistoryPoint[]>();
-    for (const row of reconRows) {
-      const list = reconByPlayer.get(row.player_id) ?? [];
-      list.push({
-        date: dateOnly(row.price_date),
-        price: asNumber(row.price),
-        origin: RECONSTRUCTION_ORIGIN,
-      });
-      reconByPlayer.set(row.player_id, list);
-    }
-  
-    const ids = new Set([...liveByPlayer.keys(), ...reconByPlayer.keys()]);
-    const rows = [...ids].map((playerId) => {
-      const merged = mergeQuoteHistory(liveByPlayer.get(playerId) ?? [], reconByPlayer.get(playerId) ?? []);
-      return { playerId, ...historyChangeFields(merged) };
-    });
-    const CHUNK = 200;
-    for (let i = 0; i < rows.length; i += CHUNK) {
-      const batch = rows.slice(i, i + CHUNK);
-      const values: string[] = [];
-      const args: unknown[] = [];
-      let idx = 1;
-      for (const row of batch) {
-        values.push(
-          `($${idx++}, $${idx++}::numeric, $${idx++}::date, $${idx++}::date, $${idx++}::int, $${idx++}::numeric)`,
-        );
-        args.push(
-          row.playerId,
-          row.change7dPct,
-          row.change7dFrom,
-          row.change7dTo,
-          row.change7dDays,
-          row.change30dPct,
-        );
-      }
-      await sql(
-        `update players p
-         set change_7d_pct = v.change_7d_pct,
-             change_7d_from = v.change_7d_from,
-             change_7d_to = v.change_7d_to,
-             change_7d_days = v.change_7d_days,
-             change_30d_pct = v.change_30d_pct
-         from (values ${values.join(", ")}) as v(
-           id, change_7d_pct, change_7d_from, change_7d_to, change_7d_days, change_30d_pct
-         )
-         where p.id = v.id
-           and (p.change_7d_pct, p.change_7d_from, p.change_7d_to, p.change_7d_days, p.change_30d_pct)
-             is distinct from
-               (v.change_7d_pct, v.change_7d_from, v.change_7d_to, v.change_7d_days, v.change_30d_pct)`,
-        args,
-      );
-    }
-    count += rows.length;
-  }
-  return count;
+const CHANGE_SQL = `
+with chart as (
+  select
+    player_id,
+    price_date,
+    price::float8 as price,
+    origin,
+    is_reset,
+    bool_or(origin = 'model_reconstruction') over (partition by player_id) as has_recon,
+    max(price_date) over (partition by player_id) as last_date,
+    min(price_date) over (partition by player_id) as first_date,
+    count(*) over (partition by player_id) as n
+  from merged_quote_history
+  where price > 0
+    and ($1::text is null or player_id = $1)
+),
+last_pts as (
+  select distinct on (player_id)
+    player_id, price_date as last_date, price as last_price, n, is_reset as last_reset
+  from chart
+  order by player_id, price_date desc
+),
+first_pts as (
+  select distinct on (player_id)
+    player_id, price as first_price
+  from chart
+  order by player_id, price_date asc
+),
+anchor_30 as (
+  select distinct on (c.player_id)
+    c.player_id, c.price as anchor_price
+  from chart c
+  join last_pts l on l.player_id = c.player_id
+  where c.price_date <= (l.last_date - 30)
+  order by c.player_id, c.price_date desc
+),
+reset_cut as (
+  select player_id, max(price_date) as reset_date
+  from chart
+  where is_reset and not has_recon
+  group by player_id
+),
+riser_src as (
+  select c.*
+  from chart c
+  left join reset_cut r on r.player_id = c.player_id
+  where case
+    when c.has_recon then (not c.is_reset or c.price_date = c.last_date)
+    else c.price_date >= coalesce(r.reset_date, c.first_date)
+  end
+),
+riser_ranked as (
+  select
+    player_id,
+    price_date,
+    price,
+    row_number() over (partition by player_id order by price_date desc) as rn_desc
+  from riser_src
+),
+riser_window as (
+  select * from riser_ranked where rn_desc <= 8
+),
+riser_bounds as (
+  select
+    player_id,
+    min(price_date) as from_date,
+    max(price_date) as to_date,
+    (array_agg(price order by price_date asc))[1] as first_price,
+    (array_agg(price order by price_date desc))[1] as last_price,
+    count(*) as pts
+  from riser_window
+  group by player_id
+),
+spark_ranked as (
+  select
+    player_id,
+    price,
+    price_date,
+    row_number() over (partition by player_id order by price_date desc) as rn,
+    count(*) over (partition by player_id) as n
+  from chart
+),
+spark as (
+  select
+    player_id,
+    case
+      when max(n) = 1 then jsonb_agg(price order by price_date asc) || jsonb_agg(price order by price_date asc)
+      else jsonb_agg(price order by price_date asc)
+    end as spark
+  from spark_ranked
+  where rn <= 14
+  group by player_id
+),
+week_anchor as (
+  select distinct on (s.player_id)
+    s.player_id, s.price as week_price
+  from spark_ranked s
+  where s.rn = least(8, s.n)
+  order by s.player_id
+),
+live as (
+  select
+    player_id,
+    price_date,
+    price,
+    is_reset,
+    row_number() over (partition by player_id order by price_date desc) as rn
+  from chart
+  where origin <> 'model_reconstruction'
+),
+live_last as (
+  select player_id, price as last_price, is_reset as last_reset
+  from live
+  where rn = 1
+),
+live_prev as (
+  select player_id, price as prev_price
+  from live
+  where rn = 2
+)
+update players p
+set change_7d_pct = case
+      when rb.pts >= 2
+       and rb.last_price > rb.first_price
+       and (rb.to_date - rb.from_date + 1) >= 2
+      then round(((rb.last_price - rb.first_price) / rb.first_price * 100)::numeric, 2)
+      else null
+    end,
+    change_7d_from = case
+      when rb.pts >= 2
+       and rb.last_price > rb.first_price
+       and (rb.to_date - rb.from_date + 1) >= 2
+      then rb.from_date
+      else null
+    end,
+    change_7d_to = case
+      when rb.pts >= 2
+       and rb.last_price > rb.first_price
+       and (rb.to_date - rb.from_date + 1) >= 2
+      then rb.to_date
+      else null
+    end,
+    change_7d_days = case
+      when rb.pts >= 2
+       and rb.last_price > rb.first_price
+       and (rb.to_date - rb.from_date + 1) >= 2
+      then (rb.to_date - rb.from_date + 1)
+      else null
+    end,
+    change_30d_pct = case
+      when lp.n >= 2 and coalesce(a.anchor_price, fp.first_price) > 0
+      then round(((lp.last_price - coalesce(a.anchor_price, fp.first_price))
+                  / coalesce(a.anchor_price, fp.first_price) * 100)::numeric, 2)
+      else null
+    end,
+    week_change_pct = case
+      when lp.n <= 1 or lp.last_reset then 0
+      when wa.week_price > 0
+      then round(((lp.last_price - wa.week_price) / wa.week_price * 100)::numeric, 2)
+      else 0
+    end,
+    spark = coalesce(sp.spark, p.spark),
+    prev_price = case
+      when ll.last_reset then ll.last_price
+      else coalesce(lv.prev_price, ll.last_price, p.prev_price)
+    end,
+    change_pct = case
+      when ll.last_reset then 0
+      when lv.prev_price > 0
+      then round(((ll.last_price - lv.prev_price) / lv.prev_price * 100)::numeric, 2)
+      else p.change_pct
+    end
+from last_pts lp
+left join first_pts fp on fp.player_id = lp.player_id
+left join anchor_30 a on a.player_id = lp.player_id
+left join riser_bounds rb on rb.player_id = lp.player_id
+left join spark sp on sp.player_id = lp.player_id
+left join week_anchor wa on wa.player_id = lp.player_id
+left join live_last ll on ll.player_id = lp.player_id
+left join live_prev lv on lv.player_id = lp.player_id
+where p.id = lp.player_id
+`;
+
+/** Recompute stored 7d/30d fields, weekly %, daily % and spark in Postgres. */
+export async function refreshHistoryChangeFields(playerId?: string | null): Promise<number> {
+  await sql(CHANGE_SQL, [playerId ?? null]);
+  const rows = await sql<{ cnt: string | number }>(
+    `select count(*) as cnt from players
+     where ($1::text is null or id = $1)`,
+    [playerId ?? null],
+  );
+  return asNumber(rows[0]?.cnt ?? 0);
+}
+
+export async function refreshDisplayedQuoteFields(playerId?: string | null): Promise<number> {
+  return refreshHistoryChangeFields(playerId);
 }

@@ -13,9 +13,12 @@ if (migrate.status !== 0) {
 }
 
 const port = process.env.PORT?.trim() || "3000";
+const heap = process.env.NODE_OPTIONS?.includes("max-old-space-size")
+  ? []
+  : ["--max-old-space-size=384"];
 const child = spawn(
   process.execPath,
-  ["node_modules/next/dist/bin/next", "start", "-H", "0.0.0.0", "-p", port],
+  [...heap, "node_modules/next/dist/bin/next", "start", "-H", "0.0.0.0", "-p", port],
   { stdio: "inherit" },
 );
 

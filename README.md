@@ -28,6 +28,7 @@ This repo includes `render.yaml` for the web service (Starter) and the Postgres 
 - Optional social sign-in: `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `AUTH_TWITTER_ID`, `AUTH_TWITTER_SECRET`, `AUTH_FACEBOOK_ID`, `AUTH_FACEBOOK_SECRET`. See `docs/oauth-setup.md`.
 - Public site URL: `SITE_URL` (defaults to `https://exchangexi.com`).
 - Render sets `PORT`. The app listens on `0.0.0.0:$PORT`.
+- Heap cap: `npm start` and `NODE_OPTIONS=--max-old-space-size=384` keep the Node heap inside the 512 MB Starter plan. `HEAP_ABORT_MB` (default 320) makes background jobs yield instead of crashing the web process.
 
 `npm start` applies `migrations/*.sql` before the server starts. `API_FOOTBALL_KEY` can be left empty.
 
