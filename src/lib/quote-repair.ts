@@ -1,5 +1,10 @@
 import { asNumber, sql, withTransaction, type Queryable } from "./db";
-import { displayedQuoteFromHistory, type QuoteHistoryPoint } from "./quote-change";
+import {
+  displayedQuoteFromHistory,
+  mergeQuoteHistory,
+  RECONSTRUCTION_ORIGIN,
+  type QuoteHistoryPoint,
+} from "./quote-change";
 import { MODEL_META } from "./valuation";
 import { invalidateMarketCache } from "./market-cache";
 
@@ -33,16 +38,41 @@ export async function repairDisplayedQuotesFromHistory(): Promise<number> {
      from price_history
      order by player_id, price_date`,
   );
-  const byPlayer = new Map<string, QuoteHistoryPoint[]>();
+  const reconRows = await sql<{
+    player_id: string;
+    price_date: string | Date;
+    price: string | number;
+    factors: unknown;
+  }>(
+    `select player_id, price_date, price, factors
+     from price_reconstruction
+     order by player_id, price_date`,
+  ).catch(() => []);
+  const liveByPlayer = new Map<string, QuoteHistoryPoint[]>();
   for (const row of rows) {
-    const list = byPlayer.get(row.player_id) ?? [];
+    const list = liveByPlayer.get(row.player_id) ?? [];
     list.push({
       date: dateOnly(row.price_date),
       price: asNumber(row.price),
       origin: row.origin,
       factors: row.factors,
     });
-    byPlayer.set(row.player_id, list);
+    liveByPlayer.set(row.player_id, list);
+  }
+  const reconByPlayer = new Map<string, QuoteHistoryPoint[]>();
+  for (const row of reconRows) {
+    const list = reconByPlayer.get(row.player_id) ?? [];
+    list.push({
+      date: dateOnly(row.price_date),
+      price: asNumber(row.price),
+      origin: RECONSTRUCTION_ORIGIN,
+      factors: row.factors,
+    });
+    reconByPlayer.set(row.player_id, list);
+  }
+  const byPlayer = new Map<string, QuoteHistoryPoint[]>();
+  for (const [playerId, live] of liveByPlayer) {
+    byPlayer.set(playerId, mergeQuoteHistory(live, reconByPlayer.get(playerId) ?? []));
   }
 
   let updated = 0;

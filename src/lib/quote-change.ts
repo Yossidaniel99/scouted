@@ -18,6 +18,8 @@ export type DisplayedQuote = {
   lastResetDate: string | null;
 };
 
+export const RECONSTRUCTION_ORIGIN = "model_reconstruction";
+
 function pctChange(from: number, to: number): number {
   if (!(from > 0)) return 0;
   return round2(((to - from) / from) * 100);
@@ -32,6 +34,10 @@ export function isResetPoint(point: QuoteHistoryPoint): boolean {
   return false;
 }
 
+export function isReconstructionPoint(point: QuoteHistoryPoint): boolean {
+  return point.origin === RECONSTRUCTION_ORIGIN;
+}
+
 export function lastResetIndex(points: readonly QuoteHistoryPoint[]): number {
   for (let i = points.length - 1; i >= 0; i -= 1) {
     if (isResetPoint(points[i]!)) return i;
@@ -40,12 +46,36 @@ export function lastResetIndex(points: readonly QuoteHistoryPoint[]): number {
 }
 
 /**
- * Daily %, weekly %, and sparkline are measured only on the post-reset window.
- * A model-version reset is a rebaseline, not a market move, so the reset day
- * itself prints 0% and the sparkline starts at the new price.
- *
- * After launch, a 10-day model phase-in is origin=daily: those capped steps
- * stay visible as real published price changes.
+ * Chart and sparkline series: reconstructed pre-launch days, then live prices
+ * from the latest model reset onward. Old-model live rows stay in the database
+ * but are not plotted, and the reset itself is not drawn as a market move.
+ */
+export function mergeQuoteHistory(
+  live: readonly QuoteHistoryPoint[],
+  reconstructed: readonly QuoteHistoryPoint[] = [],
+): QuoteHistoryPoint[] {
+  const livePoints = [...live].sort((a, b) => a.date.localeCompare(b.date));
+  const reconPoints = [...reconstructed]
+    .filter((point) => isReconstructionPoint(point) || point.origin == null)
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const resetIdx = lastResetIndex(livePoints);
+  const liveWindow = resetIdx >= 0 ? livePoints.slice(resetIdx) : livePoints;
+  const joinDate = liveWindow[0]?.date ?? null;
+  const prefix = reconPoints.filter((point) => (joinDate ? point.date < joinDate : true));
+  const liveDates = new Set(liveWindow.map((point) => point.date));
+  return [...prefix.filter((point) => !liveDates.has(point.date)), ...liveWindow];
+}
+
+function liveWindow(points: readonly QuoteHistoryPoint[]): QuoteHistoryPoint[] {
+  const live = points.filter((point) => !isReconstructionPoint(point));
+  const resetIdx = lastResetIndex(live);
+  return resetIdx >= 0 ? live.slice(resetIdx) : live;
+}
+
+/**
+ * Daily % stays on the live post-reset window so a model reset is never a move.
+ * Weekly % and the sparkline may use reconstructed pre-launch days, with the
+ * reset day itself still excluded from the percentage.
  */
 export function displayedQuoteFromHistory(
   points: readonly QuoteHistoryPoint[],
@@ -62,26 +92,28 @@ export function displayedQuoteFromHistory(
   }
 
   const last = points[points.length - 1]!;
-  const resetIdx = lastResetIndex(points);
-  const window = resetIdx >= 0 ? points.slice(resetIdx) : [...points];
-  const lastResetDate = resetIdx >= 0 ? points[resetIdx]!.date : null;
+  const livePoints = points.filter((point) => !isReconstructionPoint(point));
+  const live = liveWindow(points);
+  const resetIdx = lastResetIndex(livePoints);
+  const lastResetDate = resetIdx >= 0 ? livePoints[resetIdx]!.date : null;
 
   let changePct = 0;
   let prevPrice = last.price;
-  if (!isResetPoint(last) && window.length >= 2) {
-    const prev = window[window.length - 2]!;
-    prevPrice = prev.price;
-    changePct = pctChange(prev.price, last.price);
-  } else if (!isResetPoint(last) && resetIdx < 0 && points.length >= 2) {
-    const prev = points[points.length - 2]!;
+  if (!isResetPoint(last) && live.length >= 2) {
+    const prev = live[live.length - 2]!;
     prevPrice = prev.price;
     changePct = pctChange(prev.price, last.price);
   }
 
-  const weekAnchor = window[Math.max(0, window.length - 8)] ?? window[0]!;
-  const weekChangePct = window.length <= 1 ? 0 : pctChange(weekAnchor.price, last.price);
+  const chart = mergeQuoteHistory(
+    points.filter((point) => !isReconstructionPoint(point)),
+    points.filter((point) => isReconstructionPoint(point)),
+  );
+  const weekAnchor = chart[Math.max(0, chart.length - 8)] ?? chart[0]!;
+  const weekChangePct =
+    chart.length <= 1 || isResetPoint(last) ? 0 : pctChange(weekAnchor.price, last.price);
 
-  const spark = window.slice(-14).map((point) => point.price);
+  const spark = chart.slice(-14).map((point) => point.price);
   if (spark.length === 1) spark.unshift(spark[0]!);
 
   return {
@@ -96,30 +128,44 @@ export function displayedQuoteFromHistory(
 
 /**
  * Published prices that belong on the current model scale.
- * Pre-reset rows stay in the database, but they are a different model level,
- * so charts and sparklines start at the latest reset instead of drawing the
- * reset jump as a market move. Prices are not rescaled.
+ * Pre-reset live rows stay in the database, but they are a different model level.
+ * Reconstructed points are already on the current model and stay on the chart.
  */
 export function postResetHistory<T extends QuoteHistoryPoint>(
   points: readonly T[],
 ): T[] {
-  const resetIdx = lastResetIndex(points);
-  return resetIdx >= 0 ? points.slice(resetIdx) : [...points];
+  const live = points.filter((point) => !isReconstructionPoint(point));
+  const recon = points.filter((point) => isReconstructionPoint(point));
+  return mergeQuoteHistory(live, recon) as T[];
 }
 
 export function sharePriceChartSeries(points: readonly QuoteHistoryPoint[]): {
   values: number[];
   labels: [string, string];
   resetDate: string | null;
+  reconstructionUntil: string | null;
+  origins: Array<string | null>;
+  dates: string[];
 } {
   const window = postResetHistory(points);
   const values = window.map((point) => point.price);
-  if (values.length === 1) values.push(values[0]!);
-  const resetIdx = lastResetIndex(points);
+  const origins = window.map((point) => point.origin ?? null);
+  const dates = window.map((point) => point.date);
+  if (values.length === 1) {
+    values.push(values[0]!);
+    origins.push(origins[0] ?? null);
+    dates.push(dates[0] ?? "");
+  }
+  const livePoints = points.filter((point) => !isReconstructionPoint(point));
+  const resetIdx = lastResetIndex(livePoints);
+  const reconDates = window.filter((point) => isReconstructionPoint(point)).map((point) => point.date);
   return {
     values,
-    labels: [window[0]?.date ?? "", window[window.length - 1]?.date ?? ""],
-    resetDate: resetIdx >= 0 ? points[resetIdx]!.date : null,
+    labels: [dates[0] ?? "", dates[dates.length - 1] ?? ""],
+    resetDate: resetIdx >= 0 ? livePoints[resetIdx]!.date : null,
+    reconstructionUntil: reconDates.length > 0 ? reconDates[reconDates.length - 1]! : null,
+    origins,
+    dates,
   };
 }
 

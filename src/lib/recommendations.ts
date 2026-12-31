@@ -14,7 +14,13 @@ import {
 } from "./lineup";
 import { loadSquadHoldings, readUserFormation } from "./lineup-store";
 import { MIN_ORDER_COINS, roundCash } from "./trade-math";
-import { isResetPoint, type QuoteHistoryPoint } from "./quote-change";
+import {
+  isReconstructionPoint,
+  isResetPoint,
+  mergeQuoteHistory,
+  RECONSTRUCTION_ORIGIN,
+  type QuoteHistoryPoint,
+} from "./quote-change";
 
 export const YOUNG_MODEL_MAX_AGE = 21;
 export const YOUNG_MODEL_MIN_MINUTES = 180;
@@ -96,14 +102,25 @@ export function riserWindowFromHistory(points: QuoteHistoryPoint[]): {
 } | null {
   const usable = points.filter((point) => point.price > 0);
   if (usable.length < RISER_MIN_HISTORY_DAYS) return null;
+  const live = usable.filter((point) => !isReconstructionPoint(point));
+  const recon = usable.filter((point) => isReconstructionPoint(point));
+  const merged = mergeQuoteHistory(live, recon);
   let resetIdx = -1;
-  for (let i = usable.length - 1; i >= 0; i -= 1) {
-    if (isResetPoint(usable[i]!)) {
+  for (let i = merged.length - 1; i >= 0; i -= 1) {
+    if (isResetPoint(merged[i]!)) {
       resetIdx = i;
       break;
     }
   }
-  const window = (resetIdx >= 0 ? usable.slice(resetIdx) : usable).slice(-RISER_MAX_HISTORY_POINTS);
+  // Reconstructed days are already on the current model, so a 7-day window may
+  // include them. A reset with no reconstruction still starts the window.
+  const source =
+    recon.length > 0
+      ? merged.filter((point) => !isResetPoint(point) || point.date === merged[merged.length - 1]?.date)
+      : resetIdx >= 0
+        ? merged.slice(resetIdx)
+        : merged;
+  const window = source.slice(-RISER_MAX_HISTORY_POINTS);
   if (window.length < RISER_MIN_HISTORY_DAYS) return null;
   const first = window[0]!;
   const last = window[window.length - 1]!;
@@ -212,6 +229,7 @@ export async function rebuildRecommendations(): Promise<number> {
     });
   }
 
+  const candidateIds = riserCandidates.map((row) => row.id);
   const historyRows = await sql<{
     player_id: string;
     price_date: string | Date;
@@ -223,18 +241,48 @@ export async function rebuildRecommendations(): Promise<number> {
      from price_history
      where player_id = any($1::text[])
      order by player_id asc, price_date asc`,
-    [riserCandidates.map((row) => row.id)],
+    [candidateIds],
   );
-  const historyByPlayer = new Map<string, QuoteHistoryPoint[]>();
+  const reconRows = await sql<{
+    player_id: string;
+    price_date: string | Date;
+    price: string | number;
+    factors: unknown;
+  }>(
+    `select player_id, price_date, price, factors
+     from price_reconstruction
+     where player_id = any($1::text[])
+     order by player_id asc, price_date asc`,
+    [candidateIds],
+  ).catch(() => []);
+  const liveByPlayer = new Map<string, QuoteHistoryPoint[]>();
   for (const row of historyRows) {
-    const list = historyByPlayer.get(row.player_id) ?? [];
+    const list = liveByPlayer.get(row.player_id) ?? [];
     list.push({
       date: isoDate(row.price_date) ?? "",
       price: asNumber(row.price),
       origin: row.origin,
       factors: row.factors,
     });
-    historyByPlayer.set(row.player_id, list);
+    liveByPlayer.set(row.player_id, list);
+  }
+  const reconByPlayer = new Map<string, QuoteHistoryPoint[]>();
+  for (const row of reconRows) {
+    const list = reconByPlayer.get(row.player_id) ?? [];
+    list.push({
+      date: isoDate(row.price_date) ?? "",
+      price: asNumber(row.price),
+      origin: RECONSTRUCTION_ORIGIN,
+      factors: row.factors,
+    });
+    reconByPlayer.set(row.player_id, list);
+  }
+  const historyByPlayer = new Map<string, QuoteHistoryPoint[]>();
+  for (const candidate of riserCandidates) {
+    historyByPlayer.set(
+      candidate.id,
+      mergeQuoteHistory(liveByPlayer.get(candidate.id) ?? [], reconByPlayer.get(candidate.id) ?? []),
+    );
   }
 
   const risers: Array<PendingRow & { changePct: number }> = [];
