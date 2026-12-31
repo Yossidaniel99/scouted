@@ -19,7 +19,8 @@ export default function TermsPage() {
           Exchange XI is a free simulation. Coins, share prices, and leaderboard
           scores are play money. They have no cash value, cannot be bought,
           sold, withdrawn, or redeemed, and do not represent ownership of any
-          football player or club.
+          football player or club. New wallets start with €10M play money
+          (10 coins at €1M per coin). You may trade whole or fractional shares.
         </p>
       </section>
       <section className="card" style={{ padding: 16, display: "grid", gap: 8 }}>

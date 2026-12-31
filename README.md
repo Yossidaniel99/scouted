@@ -1,6 +1,6 @@
 # Exchange XI
 
-A free football-player stock market. Play as a guest with a nickname, or sign in with Google, X, or Facebook to keep a portfolio across devices. Everyone starts with 10,000 play coins.
+A free football-player stock market. Play as a guest with a nickname, or sign in with Google, X, or Facebook to keep a portfolio across devices. Everyone starts with 10 play coins (€10M). Shares can be bought and sold in fractions, with a €1,000 minimum order.
 
 The visible tradeable universe is every squad player in the Premier League, La Liga, Serie A, Bundesliga and Ligue 1. Primeira Liga, Championship, Eredivisie and Belgian Pro League are synced in the background, and stay hidden and unpriced until `EXTRA_LEAGUES_ENABLED=true`. After that flag is on, the market covers 9 leagues: the top 5 plus Portugal, Netherlands, Belgium and the English Championship. Share prices are a play-money simulation. Daily movement includes labelled simulated drift. Real adjustments are applied only from sourced match facts and published headlines. Injuries and match ratings appear only when `API_FOOTBALL_KEY` is set.
 
@@ -31,7 +31,7 @@ This repo includes `render.yaml` for the web service (Starter) and the Postgres 
 
 `npm start` applies `migrations/*.sql` before the server starts. `API_FOOTBALL_KEY` can be left empty.
 
-The leaderboard includes about 300 labeled computer bots and the Exchange XI Index benchmark. Bots start with 10,000 play coins, trade only after launch through the same trade function as humans, and never move prices. Each bot trades 1–2 times per Asia/Jerusalem day; later rounds on the same day log `attempted=0 filled=0` with `daily-quota` skips. They are marked BOT everywhere and are not counted as human users.
+The leaderboard includes about 300 labeled computer bots and the Exchange XI Index benchmark. Bots start with 10 play coins (€10M), trade only after launch through the same trade function as humans, and never move prices. Each bot trades 1–2 times per Asia/Jerusalem day; later rounds on the same day log `attempted=0 filled=0` with `daily-quota` skips. They are marked BOT everywhere and are not counted as human users.
 
 `.github/workflows/keepalive.yml` is a manual health check only. Its schedule was removed once the web service moved to a paid plan that does not sleep, so the in-process refresh loop runs the 08:00 and 20:00 Asia/Jerusalem slots and the post-match refreshes itself.
 

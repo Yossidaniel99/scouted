@@ -108,11 +108,33 @@ test("bot strategy respects cash, holdings, and persona filters", () => {
   });
   assert.equal(kidBuy?.playerId, "kid");
   assert.equal(kidBuy?.side, "buy");
-  assert.ok((kidBuy?.shares ?? 0) >= 1);
-  assert.ok((kidBuy?.shares ?? 0) <= 10000);
+  assert.ok((kidBuy?.shares ?? 0) > 0);
+
+  const fractional = chooseBotTrade({
+    cash: 10,
+    params: {
+      persona: "bluechip",
+      dailyTradeLimit: 1,
+      cashReservePct: 0.1,
+      maxHoldings: 5,
+      buyBudgetPct: 0.12,
+      minPrice: 40,
+      maxPrice: 200,
+      ageMax: null,
+      minRating: null,
+      leagueId: null,
+      sellGainPct: 10,
+    },
+    holdings: [],
+    market,
+  });
+  assert.equal(fractional?.playerId, "star");
+  assert.equal(fractional?.side, "buy");
+  assert.ok((fractional?.shares ?? 0) > 0);
+  assert.ok((fractional?.shares ?? 0) < 1);
 
   const broke = chooseBotTrade({
-    cash: 5,
+    cash: 0.0004,
     params: {
       persona: "bluechip",
       dailyTradeLimit: 1,
@@ -207,7 +229,7 @@ test("bot trades use the same limits, cannot backdate, and cannot move prices", 
     "select id, cash, created_at from users where is_bot = true order by id asc limit 1",
   );
   const botId = Number(bots[0].id);
-  assert.equal(Number(bots[0].cash), 10000);
+  assert.equal(Number(bots[0].cash), 10);
 
   await assert.rejects(
     () =>
@@ -215,9 +237,9 @@ test("bot trades use the same limits, cannot backdate, and cannot move prices", 
         userId: botId,
         playerId: "testkid",
         side: "buy",
-        shares: 10001,
+        shares: 0,
       }),
-    (error) => error instanceof TradeError && /whole number/.test(error.message),
+    (error) => error instanceof TradeError && /greater than 0/.test(error.message),
   );
 
   await assert.rejects(
@@ -226,7 +248,7 @@ test("bot trades use the same limits, cannot backdate, and cannot move prices", 
         userId: botId,
         playerId: "testkid",
         side: "buy",
-        shares: 10000,
+        shares: 1,
       }),
     (error) => error instanceof TradeError && /Not enough play money/.test(error.message),
   );
@@ -260,10 +282,10 @@ test("bot trades use the same limits, cannot backdate, and cannot move prices", 
     userId: botId,
     playerId: "testkid",
     side: "buy",
-    shares: 3,
+    shares: 0.15,
   });
   assert.equal(bought.price, 20);
-  assert.equal(bought.sharesOwned, 3);
+  assert.equal(bought.sharesOwned, 0.15);
 
   const priceAfter = await sql("select current_price, traded_volume_7d from players where id = 'testkid'");
   assert.equal(Number(priceAfter[0].current_price), Number(priceBefore[0].current_price));
@@ -280,14 +302,14 @@ test("bot trades use the same limits, cannot backdate, and cannot move prices", 
 
   const human = await sql(
     `insert into users (nickname, nickname_normalized, cash, is_house, is_bot)
-     values ('HumanTwo', 'humantwo', 10000, false, false)
+     values ('HumanTwo', 'humantwo', 10, false, false)
      returning id`,
   );
   await executeTrade({
     userId: Number(human[0].id),
     playerId: "testkid",
     side: "buy",
-    shares: 1,
+    shares: 0.05,
   });
   const volumeAfterHuman = await sql(
     "select current_price, traded_volume_7d from players where id = 'testkid'",
@@ -300,29 +322,37 @@ test("bot trades use the same limits, cannot backdate, and cannot move prices", 
   assert.equal(disabled.filled, 0);
   process.env.BOTS_ENABLED = "true";
 
+  const resetAt = await sql("select value from game_meta where key = 'play_money_reset_at'");
+  const resetDate = String(resetAt[0]?.value ?? new Date().toISOString()).slice(0, 10);
+  const nextDate = new Date(`${resetDate}T00:00:00Z`);
+  nextDate.setUTCDate(nextDate.getUTCDate() + 1);
+  const dayAfter = nextDate.toISOString().slice(0, 10);
   await sql(
     `insert into price_history (player_id, price_date, price, change_pct, factors, origin)
      values
-       ('testkid', '2026-12-28', 20.0000, 0, '{}'::jsonb, 'daily'),
-       ('testkid', '2026-12-29', 22.0000, 10, '{}'::jsonb, 'daily')
+       ('testkid', $1::date, 20.0000, 0, '{}'::jsonb, 'daily'),
+       ('testkid', $2::date, 22.0000, 10, '{}'::jsonb, 'daily')
      on conflict (player_id, price_date) do nothing`,
+    [resetDate, dayAfter],
   );
 
   const index = await rebuildIndexHistory();
   assert.ok(index.series.length >= 2);
   assert.equal(index.series[0].level, 100);
   const day1 = await sql(
-    "select player_id, price from price_history where price_date = '2026-12-28'",
+    "select player_id, price from price_history where price_date = $1::date",
+    [resetDate],
   );
   const day2Prices = await sql(
-    "select player_id, price from price_history where price_date = '2026-12-29'",
+    "select player_id, price from price_history where price_date = $1::date",
+    [dayAfter],
   );
   const expected = chainEqualWeight(
     100,
     new Map(day1.map((row) => [row.player_id, Number(row.price)])),
     new Map(day2Prices.map((row) => [row.player_id, Number(row.price)])),
   );
-  const day2 = index.series.find((point) => point.date === "2026-12-29");
+  const day2 = index.series.find((point) => point.date === dayAfter);
   assert.ok(day2);
   assert.equal(Number(day2.level.toFixed(4)), Number(expected.level.toFixed(4)));
 });

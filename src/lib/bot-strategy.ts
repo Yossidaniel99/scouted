@@ -1,5 +1,12 @@
 import type { BotParams } from "./bot-roster";
-import { round2 } from "./format";
+import {
+  MIN_ORDER_COINS,
+  SHARE_DUST,
+  isDustShares,
+  maxBuyShares,
+  orderTotal,
+  roundShares,
+} from "./trade-math";
 
 export type MarketCandidate = {
   id: string;
@@ -91,11 +98,17 @@ export function chooseBotTrade(input: {
     topSell &&
     (topSell.gainPct >= params.sellGainPct || topSell.personaBreak || topSell.faded)
   ) {
-    const shares = Math.max(1, Math.ceil(topSell.holding.shares * 0.5));
+    const held = roundShares(topSell.holding.shares);
+    let shares = roundShares(held * 0.5);
+    if (isDustShares(shares) || orderTotal(topSell.price, shares) < MIN_ORDER_COINS) {
+      shares = held;
+    }
+    shares = Math.min(shares, held);
+    if (isDustShares(shares)) return null;
     return {
       playerId: topSell.holding.playerId,
       side: "sell",
-      shares: Math.min(shares, topSell.holding.shares, 10000),
+      shares,
     };
   }
 
@@ -113,8 +126,11 @@ export function chooseBotTrade(input: {
   const target = ranked[pickIndex]!.player;
   const spendable = cash * (1 - params.cashReservePct);
   const budget = Math.min(spendable, cash * params.buyBudgetPct * 2.4);
-  if (budget < target.price) return null;
-  const shares = Math.max(1, Math.min(10000, Math.floor(budget / target.price)));
-  if (shares < 1 || round2(shares * target.price) > cash) return null;
+  if (budget < MIN_ORDER_COINS) return null;
+  const affordable = maxBuyShares(Math.min(budget, cash), target.price);
+  let shares = roundShares(Math.min(affordable, budget / target.price));
+  if (shares - affordable > SHARE_DUST) shares = affordable;
+  if (isDustShares(shares) || orderTotal(target.price, shares) < MIN_ORDER_COINS) return null;
+  if (orderTotal(target.price, shares) > cash) return null;
   return { playerId: target.id, side: "buy", shares };
 }

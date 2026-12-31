@@ -1,6 +1,6 @@
 import { avatarUrlFor } from "./avatar-url";
 import { asNumber, sql } from "./db";
-import { round2, STARTING_CASH } from "./format";
+import { round2, round6, STARTING_CASH } from "./format";
 import { seedLegacyPlayersIfNeeded } from "./universe-sync";
 import { botsEnabled } from "./bots-enabled";
 import { personaLabel } from "./bot-roster";
@@ -140,9 +140,9 @@ async function loadHoldings(userId: number): Promise<HoldingView[]> {
     const shares = asNumber(row.shares);
     const avgCost = asNumber(row.avg_cost);
     const price = asNumber(row.current_price);
-    const value = round2(shares * price);
-    const cost = round2(shares * avgCost);
-    const pnl = round2(value - cost);
+    const value = round6(shares * price);
+    const cost = round6(shares * avgCost);
+    const pnl = round6(value - cost);
     return {
       playerId: row.player_id,
       name: row.name,
@@ -213,9 +213,9 @@ export async function getPortfolio(userId: number): Promise<PortfolioView | null
   const holdings = await loadHoldings(userId);
   const trades = await loadTrades(userId, 20);
   const cash = asNumber(user.cash);
-  const holdingsValue = round2(holdings.reduce((sum, row) => sum + row.value, 0));
-  const totalValue = round2(cash + holdingsValue);
-  const pnl = round2(totalValue - STARTING_CASH);
+  const holdingsValue = round6(holdings.reduce((sum, row) => sum + row.value, 0));
+  const totalValue = round6(cash + holdingsValue);
+  const pnl = round6(totalValue - STARTING_CASH);
   const pnlPct = round2((pnl / STARTING_CASH) * 100);
 
   return {
@@ -270,7 +270,7 @@ async function loadRankedTraders(sort: LeaderboardSort): Promise<RankedTrader[]>
        u.avatar_seed,
        u.created_at,
        p.updated_at as photo_updated_at,
-       round((u.cash + coalesce(sum(h.shares * pl.current_price), 0))::numeric, 2) as total_value
+       round((u.cash + coalesce(sum(h.shares * pl.current_price), 0))::numeric, 6) as total_value
      from users u
      left join holdings h on h.user_id = u.id
      left join players pl on pl.id = h.player_id
@@ -283,8 +283,8 @@ async function loadRankedTraders(sort: LeaderboardSort): Promise<RankedTrader[]>
   const traders = rows
     .filter((row) => includeBots || !row.is_bot)
     .map((row) => {
-      const totalValue = round2(asNumber(row.total_value));
-      const pnl = round2(totalValue - STARTING_CASH);
+      const totalValue = round6(asNumber(row.total_value));
+      const pnl = round6(totalValue - STARTING_CASH);
       return {
         id: asNumber(row.id),
         nickname: row.nickname,
@@ -363,7 +363,7 @@ export async function getLeaderboard(options?: {
         rank: overallIndex + 1,
         humanRank: humanIndex + 1,
         totalValue: me.totalValue,
-        gapToNext: next ? round2(next.totalValue - me.totalValue) : null,
+        gapToNext: next ? round6(next.totalValue - me.totalValue) : null,
         nextNickname: next?.nickname ?? null,
         nextIsBot: next?.isBot ?? false,
       };
@@ -413,9 +413,9 @@ export async function getPublicTrader(nickname: string): Promise<PublicTraderVie
   const holdings = await loadHoldings(userId);
   const trades = await loadTrades(userId, 40);
   const cash = asNumber(user.cash);
-  const holdingsValue = round2(holdings.reduce((sum, row) => sum + row.value, 0));
-  const totalValue = round2(cash + holdingsValue);
-  const pnl = round2(totalValue - STARTING_CASH);
+  const holdingsValue = round6(holdings.reduce((sum, row) => sum + row.value, 0));
+  const totalValue = round6(cash + holdingsValue);
+  const pnl = round6(totalValue - STARTING_CASH);
   const pnlPct = round2((pnl / STARTING_CASH) * 100);
   const ranked = await loadRankedTraders("value");
   const rankIndex = ranked.findIndex((row) => row.nickname === user.nickname);

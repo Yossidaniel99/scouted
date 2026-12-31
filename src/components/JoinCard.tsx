@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { SocialSignIn } from "@/components/SocialSignIn";
+import { formatPlayMoney, STARTING_CASH } from "@/lib/format";
 import type { EnabledProviders } from "@/lib/oauth-providers";
 
 export function JoinCard({
@@ -87,7 +88,7 @@ export function JoinCard({
           onChange={(event) => setNickname(event.target.value)}
         />
         <button className="lime-btn" type="submit" disabled={pending}>
-          {pending ? "Opening the market…" : "Play with €10B play money"}
+          {pending ? "Opening the market…" : `Play with ${formatPlayMoney(STARTING_CASH)} play money`}
         </button>
         {error ? (
           <p className="down" style={{ margin: 0, fontSize: 13 }}>

@@ -1,8 +1,16 @@
 import { asNumber, withTransaction } from "./db";
-import { round2 } from "./format";
-import { seedLegacyPlayersIfNeeded } from "./universe-sync";
 import { isVisibleLeague } from "./club-meta";
 import { extraLeaguesEnabled } from "./extra-leagues-flag";
+import { seedLegacyPlayersIfNeeded } from "./universe-sync";
+import {
+  MIN_ORDER_COINS,
+  SHARE_DUST,
+  isDustShares,
+  maxBuyShares,
+  orderTotal,
+  roundCash,
+  roundShares,
+} from "./trade-math";
 
 export type TradeSide = "buy" | "sell";
 
@@ -22,6 +30,17 @@ export class TradeError extends Error {
   }
 }
 
+export function parseShareQuantity(raw: number): number {
+  if (!Number.isFinite(raw) || raw <= 0) {
+    throw new TradeError("Enter a share quantity greater than 0");
+  }
+  const shares = roundShares(raw);
+  if (isDustShares(shares)) {
+    throw new TradeError("Share quantity is too small");
+  }
+  return shares;
+}
+
 /**
  * Executes a play-money trade against the house at the player's current model
  * price stored in Postgres (no peer-to-peer orderbook).
@@ -31,6 +50,7 @@ export class TradeError extends Error {
  *   price and active flag are read consistently inside the transaction.
  * - Optional idempotencyKey prevents duplicate execution on retries / double-clicks.
  * - Inactive players (left the tradeable leagues) are sell-only so existing holders can exit.
+ * - Share quantities may be fractional (6 decimal places). Dust below 0.000001 closes the lot.
  */
 export async function executeTrade(input: {
   userId: number;
@@ -39,9 +59,7 @@ export async function executeTrade(input: {
   shares: number;
   idempotencyKey?: string;
 }): Promise<TradeResult> {
-  if (!Number.isInteger(input.shares) || input.shares < 1 || input.shares > 10000) {
-    throw new TradeError("Shares must be a whole number between 1 and 10,000");
-  }
+  const requestedShares = parseShareQuantity(input.shares);
 
   const idemKey =
     input.idempotencyKey && input.idempotencyKey.trim().length > 0
@@ -148,7 +166,6 @@ export async function executeTrade(input: {
     if (!Number.isFinite(price) || price <= 0) {
       throw new TradeError("Player price unavailable", 400);
     }
-    const total = round2(price * input.shares);
 
     const holdings = await tx.query<{
       shares: number | string;
@@ -161,16 +178,43 @@ export async function executeTrade(input: {
     const currentAvg = holdings.rows[0] ? asNumber(holdings.rows[0].avg_cost) : 0;
     let cash = asNumber(user.cash);
     let nextShares = currentShares;
+    let shares = requestedShares;
+
+    if (input.side === "sell") {
+      if (isDustShares(currentShares)) {
+        throw new TradeError("You do not own that many shares");
+      }
+      const sellAll = requestedShares + SHARE_DUST >= currentShares;
+      if (!sellAll && requestedShares - currentShares > SHARE_DUST) {
+        throw new TradeError("You do not own that many shares");
+      }
+      shares = sellAll ? roundShares(currentShares) : requestedShares;
+    } else {
+      const affordable = maxBuyShares(cash, price);
+      if (shares - affordable > SHARE_DUST) {
+        throw new TradeError("Not enough play money");
+      }
+    }
+
+    const total = orderTotal(price, shares);
+    const sellingAll =
+      input.side === "sell" && roundShares(currentShares - shares) < SHARE_DUST;
+    if (total < MIN_ORDER_COINS && !sellingAll) {
+      throw new TradeError("Minimum order is €1,000");
+    }
+    if (!(total > 0)) {
+      throw new TradeError("Order value is too small");
+    }
 
     if (input.side === "buy") {
-      if (cash < total) throw new TradeError("Not enough play money");
-      cash = round2(cash - total);
-      nextShares = currentShares + input.shares;
+      if (cash + 1e-12 < total) throw new TradeError("Not enough play money");
+      cash = roundCash(cash - total);
+      nextShares = roundShares(currentShares + shares);
       const nextAvg =
         nextShares === 0
           ? price
-          : round2((currentShares * currentAvg + input.shares * price) / nextShares);
-      if (currentShares === 0) {
+          : roundCash((currentShares * currentAvg + shares * price) / nextShares);
+      if (isDustShares(currentShares)) {
         await tx.query(
           `insert into holdings (user_id, player_id, shares, avg_cost)
            values ($1, $2, $3, $4)`,
@@ -185,12 +229,10 @@ export async function executeTrade(input: {
         );
       }
     } else {
-      if (currentShares < input.shares) {
-        throw new TradeError("You do not own that many shares");
-      }
-      cash = round2(cash + total);
-      nextShares = currentShares - input.shares;
-      if (nextShares === 0) {
+      cash = roundCash(cash + total);
+      nextShares = roundShares(currentShares - shares);
+      if (isDustShares(nextShares)) {
+        nextShares = 0;
         await tx.query(
           "delete from holdings where user_id = $1 and player_id = $2",
           [input.userId, player.id],
@@ -207,7 +249,7 @@ export async function executeTrade(input: {
     await tx.query(
       `insert into trades (user_id, player_id, side, shares, price, total, idempotency_key)
        values ($1, $2, $3, $4, $5, $6, $7)`,
-      [input.userId, player.id, input.side, input.shares, price, total, idemKey],
+      [input.userId, player.id, input.side, shares, price, total, idemKey],
     );
     // Bot volume is excluded so computer traders cannot reshape "hot" lists,
     // career-backfill priority, or anything a human pays. Prices never move on trades.
