@@ -366,4 +366,12 @@ export async function runCompetitionMaintenance(reason: string): Promise<void> {
       `[engage] update failed (${reason}): ${error instanceof Error ? error.message : "unknown error"}`,
     );
   }
+  try {
+    const { rebuildRecommendations } = await import("./recommendations");
+    await rebuildRecommendations();
+  } catch (error) {
+    console.warn(
+      `[recs] rebuild failed (${reason}): ${error instanceof Error ? error.message : "unknown error"}`,
+    );
+  }
 }

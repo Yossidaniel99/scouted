@@ -10,7 +10,7 @@ import { readMarketCache, writeMarketCache } from "./market-cache";
 
 let priorSeasonStatsReady = false;
 
-export type MarketTab = "all" | "hot" | "u23" | "movers";
+export type MarketTab = "all" | "hot" | "u23" | "movers" | "foryou";
 export type AgeFilter = "all" | "u21" | "u23" | "24-27" | "28+";
 export type MarketSort =
   | "price_desc"

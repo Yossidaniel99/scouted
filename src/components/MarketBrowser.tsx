@@ -14,6 +14,7 @@ import { QuoteRow } from "./QuoteRow";
 
 const TABS: Array<{ id: MarketTab; label: string }> = [
   { id: "all", label: "All players" },
+  { id: "foryou", label: "For you" },
   { id: "hot", label: "Hot (7d)" },
   { id: "u23", label: "U23" },
   { id: "movers", label: "Top movers" },
@@ -99,6 +100,8 @@ export function MarketBrowser({
         ))}
       </div>
 
+      {current.tab === "foryou" ? null : (
+      <>
       {/* Search */}
       <form
         onSubmit={(event) => {
@@ -288,6 +291,8 @@ export function MarketBrowser({
             Next →
           </button>
         </div>
+      )}
+      </>
       )}
     </div>
   );

@@ -13,6 +13,8 @@ import { Money } from "@/components/Money";
 import { getPortfolio } from "@/lib/portfolio";
 import { SeasonResultBanner } from "@/components/SeasonResultBanner";
 import { readUnseenSeasonResult } from "@/lib/seasons";
+import { RecommendationStrip } from "@/components/RecommendationBoard";
+import { readRecommendationBoard } from "@/lib/recommendations";
 
 export default async function PortfolioPage() {
   const user = await getSessionUser();
@@ -35,6 +37,7 @@ export default async function PortfolioPage() {
 
   const filled = portfolio.holdings.length;
   const unseen = await readUnseenSeasonResult(user.id).catch(() => null);
+  const recommendations = await readRecommendationBoard(user.id);
 
   return (
     <div style={{ display: "grid", gap: 16, paddingTop: 8 }}>
@@ -92,6 +95,7 @@ export default async function PortfolioPage() {
       </section>
 
       <LineupPitch lineup={portfolio.lineup} scoutEmpty />
+      <RecommendationStrip board={recommendations} signedIn />
 
       <VsIndexCard vsIndex={portfolio.vsIndex} />
 
