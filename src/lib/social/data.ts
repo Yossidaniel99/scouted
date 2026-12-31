@@ -36,6 +36,16 @@ function visibleLeagueIds(): number[] {
   return visibleLeagues(extraLeaguesEnabled()).map((league) => league.id);
 }
 
+/** Some stored names contain HTML entities such as &apos;. Show the plain character. */
+export function decodeNameEntities(value: string): string {
+  return value
+    .replace(/&apos;|&#0?39;/g, "'")
+    .replace(/&quot;|&#0?34;/g, '"')
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
 function pctChange(from: number, to: number): number {
   if (!(from > 0)) return 0;
   return Math.round(((to - from) / from) * 10000) / 100;
@@ -149,8 +159,8 @@ async function moversForDate(date: string, isToday: boolean): Promise<{ risers: 
     if (risers.length < 3 || fallers.length < 3) return null;
     const mapRow = (row: (typeof risers)[number]): MoverFact => ({
       playerId: row.id,
-      name: row.name,
-      shortName: row.short_name,
+      name: decodeNameEntities(row.name),
+      shortName: decodeNameEntities(row.short_name),
       changePct: asNumber(row.change_pct),
       price: asNumber(row.current_price),
       priceDate: date,
@@ -177,8 +187,8 @@ async function moversForDate(date: string, isToday: boolean): Promise<{ risers: 
   if (rows.length < 6) return null;
   const mapped: MoverFact[] = rows.map((row) => ({
     playerId: row.id,
-    name: row.name,
-    shortName: row.short_name,
+    name: decodeNameEntities(row.name),
+    shortName: decodeNameEntities(row.short_name),
     changePct: asNumber(row.change_pct),
     price: asNumber(row.price),
     priceDate: date,
@@ -251,8 +261,8 @@ async function inFormFact(): Promise<FormFact | null> {
       .sort();
     const fact: FormFact = {
       playerId: player.id,
-      name: player.name,
-      shortName: player.short_name,
+      name: decodeNameEntities(player.name),
+      shortName: decodeNameEntities(player.short_name),
       avgRating,
       minutes,
       goals,
@@ -349,8 +359,8 @@ async function boughtFact(date: string, isToday: boolean): Promise<BoughtFact | 
     const includesReconstruction = window.some((point) => isReconstructionPoint(point));
     const fact: BoughtFact = {
       playerId: player.id,
-      name: player.name,
-      shortName: player.short_name,
+      name: decodeNameEntities(player.name),
+      shortName: decodeNameEntities(player.short_name),
       fromDate: start.date,
       toDate: end.date,
       fromPrice: start.price,
@@ -397,8 +407,8 @@ async function wonderkidFact(date: string): Promise<WonderkidFact | null> {
     const asOf = isoDate(row.price_updated_at) ?? date;
     return {
       playerId: row.id,
-      name: row.name,
-      shortName: row.short_name,
+      name: decodeNameEntities(row.name),
+      shortName: decodeNameEntities(row.short_name),
       age: row.age,
       minutes: row.season_minutes,
       price,
@@ -454,13 +464,13 @@ async function postMatchFacts(date: string, isToday: boolean): Promise<PostMatch
     if (!Number.isFinite(changePct) || changePct === 0) continue;
     facts.push({
       playerId: row.player_id,
-      name: row.name,
-      shortName: row.short_name,
+      name: decodeNameEntities(row.name),
+      shortName: decodeNameEntities(row.short_name),
       changePct,
       rating: asNumber(row.rating),
       minutes: row.minutes,
       matchDate: isoDate(row.match_date) ?? date,
-      fixtureLabel: row.fixture_label,
+      fixtureLabel: decodeNameEntities(row.fixture_label),
       price: isToday ? asNumber(row.current_price) : asNumber(row.hist_price ?? row.current_price),
     });
   }
@@ -516,8 +526,8 @@ async function leaderboardFact(date: string): Promise<LeaderboardFact | null> {
     closed,
     rows: rows.map((row) => ({
       rank: row.rank,
-      nickname: row.nickname,
-      displayName: row.display_name,
+      nickname: decodeNameEntities(row.nickname),
+      displayName: decodeNameEntities(row.display_name ?? row.nickname),
       isBot: row.is_bot,
       returnPct: asNumber(row.return_pct),
     })),
@@ -547,8 +557,8 @@ async function pollFact(): Promise<PollFact | null> {
   if (!row) return null;
   return {
     playerId: row.id,
-    name: row.name,
-    shortName: row.short_name,
+    name: decodeNameEntities(row.name),
+    shortName: decodeNameEntities(row.short_name),
     volume7d: asNumber(row.traded_volume_7d),
     price: asNumber(row.current_price),
     changePct: asNumber(row.change_pct),
@@ -583,8 +593,8 @@ async function milestoneFact(): Promise<MilestoneFact | null> {
   if (!row) return null;
   return {
     playerId: row.id,
-    name: row.name,
-    shortName: row.short_name,
+    name: decodeNameEntities(row.name),
+    shortName: decodeNameEntities(row.short_name),
     holders: asNumber(row.holders),
     price: asNumber(row.current_price),
   };
@@ -664,7 +674,7 @@ export async function loadPlayerCardRow(playerId: string): Promise<PlayerLite | 
 export function playerLiteToCardFields(row: PlayerLite) {
   return {
     playerId: row.id,
-    name: row.name,
+    name: decodeNameEntities(row.name),
     club: row.club,
     clubColor: row.club_color || "#1b2433",
     photoUrl: row.photo_url,

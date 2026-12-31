@@ -168,7 +168,7 @@ function PlayerCard({
           </div>
           {spark ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={spark} width={280} height={64} alt="" />
+            <img src={spark} width={560} height={150} alt="" />
           ) : (
             <div style={{ display: "flex", color: MUTED, fontSize: 16 }}>Price path unavailable</div>
           )}

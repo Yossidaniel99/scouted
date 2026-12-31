@@ -36,8 +36,8 @@ export async function fetchCardImageDataUri(
 
 export function sparklineDataUri(values: number[], color: string): string | null {
   if (values.length < 2) return null;
-  const width = 280;
-  const height = 64;
+  const width = 560;
+  const height = 150;
   const min = Math.min(...values);
   const max = Math.max(...values);
   const span = max - min || 1;
