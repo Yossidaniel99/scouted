@@ -127,6 +127,14 @@ async function bootRefreshLoop(): Promise<void> {
     );
   }
   try {
+    const { repairOverCapDailyMoves } = await import("./quote-repair");
+    await repairOverCapDailyMoves();
+  } catch (error) {
+    console.error(
+      `[price] boot rounding repair failed: ${error instanceof Error ? error.message : "unknown error"}`,
+    );
+  }
+  try {
     const { rebuildRecommendations } = await import("./recommendations");
     await rebuildRecommendations();
   } catch (error) {

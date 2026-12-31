@@ -122,7 +122,6 @@ export function riserWindowFromHistory(points: QuoteHistoryPoint[]): {
 export async function rebuildRecommendations(): Promise<number> {
   const started = Date.now();
   const leagues = visibleIds();
-  const today = dayKeyInZone(new Date());
   const inForm = await sql<{
     id: string;
     recent_avg_rating: string | number;
@@ -258,16 +257,24 @@ export async function rebuildRecommendations(): Promise<number> {
 
   for (const [index, row] of young.entries()) {
     if (!isValidPlayerAge(row.age)) continue;
-    const asOf =
-      row.price_updated_at instanceof Date
-        ? dayKeyInZone(row.price_updated_at)
-        : isoDate(row.price_updated_at) ?? today;
+    let asOf: string | null = null;
+    if (row.price_updated_at) {
+      const updated = row.price_updated_at instanceof Date
+        ? row.price_updated_at
+        : new Date(row.price_updated_at);
+      if (!Number.isNaN(updated.getTime())) asOf = dayKeyInZone(updated);
+    }
+    if (!asOf) {
+      const history = historyByPlayer.get(row.id);
+      asOf = history?.[history.length - 1]?.date || null;
+    }
+    const shownDate = shortDate(asOf);
     pending.push({
       section: "young_model",
       rank: index + 1,
       playerId: row.id,
       asOf,
-      reason: `Age ${row.age} · model target ${formatPlayMoney(asNumber(row.target_price))} vs price ${formatPlayMoney(asNumber(row.current_price))} · ${row.season_minutes} min this season · as of ${shortDate(asOf)}.`,
+      reason: `Age ${row.age} · model target ${formatPlayMoney(asNumber(row.target_price))} vs price ${formatPlayMoney(asNumber(row.current_price))} · ${row.season_minutes} min this season${shownDate ? ` · as of ${shownDate}` : ""}.`,
     });
   }
 
@@ -296,6 +303,8 @@ export async function rebuildRecommendations(): Promise<number> {
   );
 
   await withTransaction(async (tx) => {
+    // Serialize overlapping rebuilds so neither inserts over the other's rows.
+    await tx.query("select pg_advisory_xact_lock(7272747)");
     await tx.query("delete from recommendation_rows");
     for (const row of pending) {
       await tx.query(
@@ -364,6 +373,7 @@ async function readSection(section: Exclude<RecommendationSection, "fits_xi">): 
      from recommendation_rows r
      join players p on p.id = r.player_id
      where r.section = $1
+       and (r.section not in ('in_form', 'young_model') or p.injured = false)
      order by r.rank asc`,
     [section],
   );
