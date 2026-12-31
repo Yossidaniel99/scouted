@@ -29,6 +29,17 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   ensureRefreshLoop();
   const url = new URL(request.url);
+  if (url.searchParams.get("simulate") === "1") {
+    try {
+      const { cachedNextDailyMoveSimulation } = await import("@/lib/price-move-simulation");
+      return Response.json(await cachedNextDailyMoveSimulation(), {
+        headers: { "cache-control": "no-store" },
+      });
+    } catch (error) {
+      console.error("[healthz] price move simulation failed", error);
+      return Response.json({ status: "error", message: "Price move simulation failed" }, { status: 500 });
+    }
+  }
   let healthStatus: "ok" | "degraded" = "degraded";
   try {
     const syncStateForHealth = await readUniverseSyncState();

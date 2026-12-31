@@ -37,6 +37,12 @@ export const MODEL_META = {
   publishedMdapePct: 51.5,
   duanSmearing: 1.423,
   dailyMoveCapPct: 6.0,
+  /** Fraction of the remaining gap to the model target closed each live day. */
+  dailyGapFraction: 0.3,
+  /** Snap to the target when the remaining relative gap is below this percentage. */
+  dailySnapGapPct: 0.3,
+  /** First Asia/Jerusalem day using smoothed live prices; earlier days keep the original rule. */
+  dailySmoothingStartDate: "2027-01-01",
   rolloutDays: 10,
 } as const;
 
@@ -198,6 +204,8 @@ export type DailyValuationResult = {
   dailyPrice: number;
   changePct: number;
   capped: boolean;
+  /** Present on live prices calculated with fractional daily movement. */
+  dailyGapFraction?: number;
   reset?: PriceReset;
 };
 
@@ -553,11 +561,13 @@ export function newsFactor(
 }
 
 /**
- * Daily price: move directly to target, capped at ±6% per day, floor 0.50 coins.
+ * Daily price: close a fraction of the remaining gap to target (snap when the
+ * gap is tiny), capped at ±6% per day, floor 0.50 coins.
  */
 export function stepDailyPrice(
   prevPrice: number,
   targetPrice: number,
+  options: { legacy?: boolean } = {},
 ): {
   rawNextPrice: number;
   dailyPrice: number;
@@ -565,7 +575,15 @@ export function stepDailyPrice(
   capped: boolean;
 } {
   const base = Math.max(0.5, prevPrice);
-  const rawNext = targetPrice;
+  let rawNext = targetPrice;
+  if (!options.legacy) {
+    const target = Math.max(0.5, targetPrice);
+    const gap = target - base;
+    rawNext =
+      Math.abs(gap) / base < MODEL_META.dailySnapGapPct / 100
+        ? target
+        : base + gap * MODEL_META.dailyGapFraction;
+  }
   const capFrac = MODEL_META.dailyMoveCapPct / 100;
   const minAllowed = base * (1 - capFrac);
   const maxAllowed = base * (1 + capFrac);
@@ -575,6 +593,13 @@ export function stepDailyPrice(
   let dailyPrice = round2(Math.max(0.5, clamped));
   if (dailyPrice > maxAllowed + 1e-9) dailyPrice = Math.floor(maxAllowed * 100 + 1e-9) / 100;
   if (dailyPrice < minAllowed - 1e-9) dailyPrice = Math.ceil(minAllowed * 100 - 1e-9) / 100;
+  // On cheap players a fractional move can round back to the same cent. Move
+  // one cent toward the target so the price cannot get stuck short of it.
+  if (!options.legacy && dailyPrice === base) {
+    const target = round2(Math.max(0.5, targetPrice));
+    if (target > base) dailyPrice = Math.min(target, round2(base + 0.01), Math.floor(maxAllowed * 100 + 1e-9) / 100);
+    else if (target < base) dailyPrice = Math.max(target, round2(base - 0.01), Math.ceil(minAllowed * 100 - 1e-9) / 100);
+  }
   dailyPrice = Math.max(0.5, dailyPrice);
   const capped = rawNext < minAllowed - 0.0001 || rawNext > maxAllowed + 0.0001;
   const changePct = round2(((dailyPrice - base) / base) * 100);
@@ -586,10 +611,22 @@ export function stepDailyPrice(
   };
 }
 
+/** Live daily rule for a date; an already-published price keeps the rule it was published with. */
+export function usesLegacyDailyMove(asOfDate: string, publishedFactors?: unknown, alreadyPublished = false): boolean {
+  if (asOfDate.slice(0, 10) < MODEL_META.dailySmoothingStartDate) return true;
+  if (!alreadyPublished) return false;
+  const factors =
+    publishedFactors && typeof publishedFactors === "object" && !Array.isArray(publishedFactors)
+      ? (publishedFactors as { dailyGapFraction?: unknown })
+      : null;
+  return typeof factors?.dailyGapFraction !== "number";
+}
+
 /**
  * Full daily valuation for one player:
  *   T = V * P(form) * N(news)
- *   If already valued (prevPrice != null): P_t = stepDailyPrice(prevPrice, T)
+ *   If already valued (prevPrice != null): P_t = stepDailyPrice(prevPrice, T),
+ *   closing MODEL_META.dailyGapFraction of the remaining gap.
  *   If first model valuation (prevPrice == null): P_0 = T (smooth opening at model target)
  */
 export function evaluatePlayerDaily(input: {
@@ -598,7 +635,9 @@ export function evaluatePlayerDaily(input: {
   newsItems: readonly SourcedNewsInput[];
   prevPrice: number | null;
   asOfDate: string;
+  legacyDailyMove?: boolean;
 }): DailyValuationResult {
+  const legacyDailyMove = input.legacyDailyMove ?? usesLegacyDailyMove(input.asOfDate);
   const modelComponents = computeExchangeXIValue(input.modelInput);
   const { factor: p, detail: formDetail } = formFactor(
     input.recentForm,
@@ -625,10 +664,11 @@ export function evaluatePlayerDaily(input: {
       dailyPrice: targetPrice,
       changePct: 0,
       capped: false,
+      ...(legacyDailyMove ? {} : { dailyGapFraction: MODEL_META.dailyGapFraction }),
     };
   }
 
-  const stepped = stepDailyPrice(input.prevPrice, targetPrice);
+  const stepped = stepDailyPrice(input.prevPrice, targetPrice, { legacy: legacyDailyMove });
   return {
     modelVersion: MODEL_META.version,
     modelValue: modelComponents.modelValue,
@@ -643,5 +683,6 @@ export function evaluatePlayerDaily(input: {
     dailyPrice: stepped.dailyPrice,
     changePct: stepped.changePct,
     capped: stepped.capped,
+    ...(legacyDailyMove ? {} : { dailyGapFraction: MODEL_META.dailyGapFraction }),
   };
 }
