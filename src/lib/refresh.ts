@@ -16,6 +16,8 @@ import {
   seedLegacyPlayersIfNeeded,
 } from "./universe-sync";
 import { careerBackfillProgress, startCareerBackfillDrain } from "./career-backfill";
+import { reconstructionProgress } from "./price-reconstruction-store";
+import { startPriceReconstructionDrain } from "./price-reconstruction-backfill";
 import { SYNC_LEAGUES, visibleLeagues } from "./club-meta";
 import { extraLeaguesEnabled } from "./extra-leagues-flag";
 import { runLeagueCalibrationAfterDailySync } from "./league-calibration";
@@ -217,6 +219,14 @@ async function armNextWake(): Promise<void> {
     } catch {
       // Career tables may not exist until migrations finish.
     }
+    try {
+      const progress = await reconstructionProgress();
+      if (progress.pending > 0 || progress.fixturesPending > 0) {
+        wakeAt = Math.min(wakeAt, Date.now() + 2 * 60 * 1000);
+      }
+    } catch {
+      // Reconstruction tables may not exist until migrations finish.
+    }
   } catch (error) {
     console.error(
       `[refresh] scheduling failed: ${error instanceof Error ? error.message : "unknown error"}`,
@@ -302,6 +312,21 @@ async function runCareerMaintenance(reason: string): Promise<void> {
   } catch (error) {
     console.warn(
       `[career] backfill failed (${reason}): ${
+        error instanceof Error ? error.message : "unknown error"
+      }`,
+    );
+  }
+  try {
+    const progress = await reconstructionProgress();
+    if (progress.pending > 0 || progress.total === 0 || progress.fixturesPending > 0) {
+      console.log(
+        `[reconstruction] starting drain (${reason}): players=${progress.pending}/${progress.total}, fixtures=${progress.fixturesPending}`,
+      );
+      startPriceReconstructionDrain(reason);
+    }
+  } catch (error) {
+    console.warn(
+      `[reconstruction] drain failed (${reason}): ${
         error instanceof Error ? error.message : "unknown error"
       }`,
     );

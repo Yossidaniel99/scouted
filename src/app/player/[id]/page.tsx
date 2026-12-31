@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound, permanentRedirect } from "next/navigation";
 import { CareerValueChart } from "@/components/CareerValueChart";
 import { PlayerCollectibleCard } from "@/components/PlayerCollectibleCard";
-import { PriceChart } from "@/components/Sparkline";
+import { SharePriceChart } from "@/components/SharePriceChart";
 import { TradePanel } from "@/components/TradePanel";
 import { getSessionUser } from "@/lib/auth";
 import { Money } from "@/components/Money";
@@ -199,9 +199,11 @@ export default async function PlayerPage({
         </div>
         {hasHistory ? (
           <div style={{ marginTop: 12 }}>
-            <PriceChart
+            <SharePriceChart
+              dates={shareChart.dates}
               values={shareChart.values}
-              labels={shareChart.labels}
+              origins={shareChart.origins}
+              reconstructionUntil={shareChart.reconstructionUntil}
             />
           </div>
         ) : (
@@ -221,8 +223,8 @@ export default async function PlayerPage({
             const reset = (h.factors as DailyValuationResult).reset;
             return reset ? (
               <p key={h.date} className="muted" style={{ margin: "10px 0 0", fontSize: 12, lineHeight: 1.45 }}>
-                {h.date} · One-time reset to Exchange XI model target: {formatPlayMoney(reset.previousPrice)} → {formatPlayMoney(reset.resetPrice)}. Daily and weekly % changes ignore this reset.
-                The share-price chart starts at the reset price; earlier prices used a previous model and are not plotted.
+                {h.date} · One-time reset to Exchange XI model target: {formatPlayMoney(reset.previousPrice)} → {formatPlayMoney(reset.resetPrice)}. Daily % ignores this reset.
+                Pre-launch days on the share-price chart are a model reconstruction on the current formula, not trades. Earlier published prices from a previous model stay in history and are not plotted.
               </p>
             ) : null;
           })}

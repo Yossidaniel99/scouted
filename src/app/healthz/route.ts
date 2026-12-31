@@ -8,6 +8,12 @@ import { asNumber, sql } from "@/lib/db";
 import { isMediaEnabled } from "@/lib/media-flag";
 import { careerBackfillProgress, careerBackfillRuntime } from "@/lib/career-backfill";
 import { CAREER_BACKFILL_DAILY_OPS_RESERVE, careerBackfillBudget } from "@/lib/career-backfill-budget";
+import { reconstructionBackfillRuntime } from "@/lib/price-reconstruction-backfill";
+import { reconstructionProgress } from "@/lib/price-reconstruction-store";
+import {
+  RECONSTRUCTION_DAILY_OPS_RESERVE,
+  reconstructionBackfillBudget,
+} from "@/lib/price-reconstruction-budget";
 import { ensureRefreshLoop } from "@/lib/refresh";
 import { extraLeaguesEnabled } from "@/lib/extra-leagues-flag";
 import { SYNC_LEAGUES, visibleLeagues } from "@/lib/club-meta";
@@ -55,6 +61,7 @@ export async function GET(request: Request) {
       apiUsed,
       apiRemaining,
       careerProgress,
+      reconstruction,
     ] = await Promise.all([
       sql<{ league: string; league_id: number | null; cnt: string | number }>(
         "select league, league_id, count(*) as cnt from players where active = true and league_id = any($1::int[]) group by league, league_id order by cnt desc",
@@ -94,6 +101,7 @@ export async function GET(request: Request) {
       apiFootballRequestsToday(),
       remainingApiFootballBudget(),
       careerBackfillProgress(),
+      reconstructionProgress(),
     ]);
 
     const valuationRows = await sql<Record<string, string | number>>(
@@ -178,6 +186,12 @@ export async function GET(request: Request) {
           opsReserve: CAREER_BACKFILL_DAILY_OPS_RESERVE,
           spendableNow: careerBackfillBudget(apiRemaining),
           ...careerBackfillRuntime(),
+        },
+        priceReconstruction: {
+          ...reconstruction,
+          opsReserve: RECONSTRUCTION_DAILY_OPS_RESERVE,
+          spendableNow: reconstructionBackfillBudget(apiRemaining),
+          ...reconstructionBackfillRuntime(),
         },
         db: {
           sizeBytes: asNumber(dbSize[0]?.bytes ?? 0),
