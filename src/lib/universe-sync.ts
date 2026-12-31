@@ -32,7 +32,7 @@ import { extraLeaguesEnabled } from "./extra-leagues-flag";
 import { loadCalibratedLeagueStrengths } from "./league-calibration";
 import { asNumber, sql, withTransaction } from "./db";
 import { getNewsFeed } from "./news";
-import { buildSeasonBaseline, evaluatePlayerDaily, MODEL_META, stepDailyPrice, usesLegacyDailyMove, MODEL_ROLLOUT_DAYS, type PriceReset, type RecentFormInput, type SeasonStatSlice, type SourcedNewsInput } from "./valuation";
+import { buildSeasonBaseline, evaluatePlayerDaily, MODEL_META, stepDailyPrice, usesLegacyDailyMove, MODEL_ROLLOUT_DAYS, type DailyValuationResult, type PriceReset, type RecentFormInput, type SeasonStatSlice, type SourcedNewsInput } from "./valuation";
 import { loadPriorSeasonStatsIfNeeded } from "./prior-seasons";
 import { repairDisplayedQuotesFromHistory } from "./quote-repair";
 import { dayKeyInZone } from "./day-key";
@@ -2009,6 +2009,22 @@ async function publishDailyValuationsNow(
       // A model reset rebaselines the quote. It is not a market move.
       evalRes.changePct = 0;
       evalRes.prevPrice = evalRes.dailyPrice;
+    }
+
+    const publishedRealignment =
+      today?.factors && typeof today.factors === "object" && !Array.isArray(today.factors)
+        ? (today.factors as { realignment?: unknown }).realignment
+        : undefined;
+    if (publishedRealignment && today && origin !== "reset") {
+      // A one-time realignment set this day's price to the model target.
+      // A same-day rerun must keep it, and it is not a market move.
+      const kept = Math.round(asNumber(today.price) * 100) / 100;
+      evalRes.dailyPrice = kept;
+      evalRes.rawNextPrice = kept;
+      evalRes.prevPrice = kept;
+      evalRes.changePct = 0;
+      evalRes.capped = false;
+      (evalRes as DailyValuationResult & { realignment?: unknown }).realignment = publishedRealignment;
     }
 
     const weekBase = prior?.week_price != null ? asNumber(prior.week_price) : null;
