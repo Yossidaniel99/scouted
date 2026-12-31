@@ -12,7 +12,6 @@ import { matchLegacyPlayer } from "./legacy-match";
 import {
   buildSearchText,
   clubVisual,
-  computeAgeFromBirthDate,
   computeInitials,
   computeShortName,
   nationFlag,
@@ -41,6 +40,14 @@ import { PLAYERS, type Player as LegacyPlayer } from "./players";
 import { mapPool, sleep } from "./pool";
 import { replaceTrackedFixtures, type TrackedFixtureRow } from "./refresh-state";
 import { estimatedMatchEnd, isFinishedStatus, parseKickoff } from "./schedule";
+import {
+  computeAgeFromBirthDate,
+  resolvePlayerAge,
+  sanitizeApiAge,
+  sanitizeBirthDate,
+} from "./player-age";
+import { repairInvalidPlayerAges } from "./player-age-repair";
+import { invalidateMarketCache } from "./market-cache";
 
 const API_RESERVE = 250;
 const SQUAD_REFRESH_MS = 7 * 24 * 60 * 60 * 1000;
@@ -543,11 +550,12 @@ export async function syncSquadsAndSeasonStats(force = false): Promise<{
           ? { short: teamMeta.short_name, color: teamMeta.color }
           : clubVisual(clubName);
         const { position, positionGroup } = normalizePosition(stat?.games?.position);
-        const birthDate =
-          p.birth?.date && /^\d{4}-\d{2}-\d{2}$/.test(p.birth.date)
-            ? p.birth.date
-            : null;
-        const age = computeAgeFromBirthDate(birthDate, asOf) ?? (typeof p.age === "number" ? p.age : null);
+        const birthDate = sanitizeBirthDate(p.birth?.date ?? null, asOf);
+        const age = resolvePlayerAge({
+          birthDate,
+          apiAge: p.age,
+          asOfDate: asOf,
+        });
         const ratingNum =
           stat?.games?.rating != null && stat.games.rating !== ""
             ? Number(stat.games.rating)
@@ -617,13 +625,13 @@ export async function syncSquadsAndSeasonStats(force = false): Promise<{
           existing.league = league.name;
           if (sp.number != null) existing.shirtNumber = sp.number;
           if (!existing.photoUrl && sp.photo) existing.photoUrl = sp.photo;
-          if (existing.age == null && typeof sp.age === "number") existing.age = sp.age;
+          if (existing.age == null) existing.age = sanitizeApiAge(sp.age);
         } else {
           byApiId.set(sp.id, {
             apiPlayerId: sp.id,
             name: sp.name.trim(),
             birthDate: null,
-            age: typeof sp.age === "number" ? sp.age : null,
+            age: sanitizeApiAge(sp.age),
             nationality: null,
             photoUrl: sp.photo?.trim() || null,
             position,
@@ -698,7 +706,11 @@ export async function syncSquadsAndSeasonStats(force = false): Promise<{
           name = case when players.is_legacy_48 then players.name else excluded.name end,
           short_name = case when players.is_legacy_48 then players.short_name else excluded.short_name end,
           birth_date = coalesce(excluded.birth_date, players.birth_date),
-          age = coalesce(excluded.age, players.age),
+          age = case
+            when excluded.age between 15 and 45 then excluded.age
+            when players.age between 15 and 45 then players.age
+            else null
+          end,
           nationality = coalesce(excluded.nationality, players.nationality),
           flag = case when excluded.flag <> '' then excluded.flag else players.flag end,
           position = case when players.is_legacy_48 then players.position else excluded.position end,
@@ -1565,6 +1577,16 @@ async function publishDailyValuationsNow(
 ): Promise<{ valued: number }> {
   await seedLegacyPlayersIfNeeded();
   try {
+    const repaired = await repairInvalidPlayerAges(asOfDate);
+    if (repaired.repaired > 0) {
+      console.log(
+        `[age] repaired ${repaired.repaired} player ages; queued ${repaired.queuedResets} valuation resets`,
+      );
+    }
+  } catch (error) {
+    console.warn("[age] repair failed:", error instanceof Error ? error.message : String(error));
+  }
+  try {
     const seasonRows = await sql<{ league_id: number; season: number }>(
       "select league_id, season from league_season_state",
     );
@@ -1602,6 +1624,7 @@ async function publishDailyValuationsNow(
         id: string;
         api_player_id: number | null;
         age: number | null;
+        birth_date: string | Date | null;
         position_group: PositionGroup;
         api_team_id: number | null;
         league_id: number | null;
@@ -1619,7 +1642,7 @@ async function publishDailyValuationsNow(
         merged_into: string | null;
         squad_updated_at: string | Date | null;
       }>(
-        `select id, api_player_id, age, position_group, api_team_id, league_id,
+        `select id, api_player_id, age, birth_date, position_group, api_team_id, league_id,
                 active, price_valued, current_price, season_minutes, season_rating,
                 season_goals, season_assists, rebase_pending, valued_model_version,
                 rollout_from_price, rollout_started_on, merged_into, squad_updated_at
@@ -1846,7 +1869,16 @@ async function publishDailyValuationsNow(
 
     const evalRes = evaluatePlayerDaily({
       modelInput: {
-        age: p.age,
+        age: resolvePlayerAge({
+          birthDate:
+            p.birth_date instanceof Date
+              ? p.birth_date.toISOString().slice(0, 10)
+              : p.birth_date
+                ? String(p.birth_date).slice(0, 10)
+                : null,
+          storedAge: p.age,
+          asOfDate,
+        }),
         positionGroup: p.position_group,
         leagueId: p.league_id,
         standingRank: team?.standing_rank ?? null,
@@ -2095,6 +2127,52 @@ async function publishDailyValuationsNow(
   } catch (error) {
     console.warn(
       "[valuation] quote rebaseline failed:",
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+
+  try {
+    await sql(`
+      with recent as (
+        select
+          api_player_id,
+          minutes,
+          row_number() over (
+            partition by api_player_id
+            order by match_date desc, api_fixture_id desc
+          ) as rn
+        from player_match_stats
+        where played = true
+      ),
+      agg as (
+        select
+          api_player_id,
+          coalesce(sum(minutes), 0)::int as recent_minutes,
+          (count(*) >= 3 and coalesce(sum(minutes), 0) >= 180) as form_rank_ok
+        from recent
+        where rn <= 5
+        group by api_player_id
+      )
+      update players p
+      set recent_minutes = coalesce(agg.recent_minutes, 0),
+          form_rank_ok = coalesce(agg.form_rank_ok, false)
+      from agg
+      where p.api_player_id = agg.api_player_id
+    `);
+  } catch (error) {
+    console.warn(
+      "[valuation] recent-form precompute failed:",
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+
+  invalidateMarketCache();
+  try {
+    const { refreshIndexHistory } = await import("./exchange-index");
+    await refreshIndexHistory();
+  } catch (error) {
+    console.warn(
+      "[valuation] index refresh failed:",
       error instanceof Error ? error.message : String(error),
     );
   }

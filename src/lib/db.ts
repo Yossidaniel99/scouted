@@ -30,7 +30,7 @@ function assertDatabaseReady() {
 function poolConfig() {
   const config: { connectionString: string; max: number; ssl?: { rejectUnauthorized: boolean } } = {
     connectionString: databaseUrl,
-    max: 5,
+    max: 10,
   };
   try {
     const parsed = new URL(databaseUrl);
