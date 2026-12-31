@@ -1,9 +1,7 @@
+import { countedApiFootballFetch } from "./api-football-client";
 import {
   canSpendApiFootball,
-  noteApiFootballHeaders,
-  recordApiFootballRequest,
   remainingApiFootballBudget,
-  waitForApiFootballSlot,
 } from "./api-football-usage";
 import {
   EXTRA_LEAGUES,
@@ -11,7 +9,6 @@ import {
   type TopLeague,
 } from "./club-meta";
 import { asNumber, sql } from "./db";
-import { envUrl, fetchWithTimeout } from "./external-fetch";
 import { apiFootballKey } from "./football";
 import { parseTransferFeeMillions } from "./career-value";
 import { heuristicSeasonYear } from "./league-season";
@@ -28,6 +25,7 @@ const API_RESERVE = 250;
 const PRIOR_STRENGTH = EXTRA_LEAGUE_STRENGTH_PRIOR;
 const SHRINK_K = 30;
 const MIN_FEE = 0.2;
+const MIN_COMPLETE_N = 40;
 const CV_FOLDS = 5;
 
 type ApiEnvelope<T> = { response?: T };
@@ -69,6 +67,7 @@ export type LeagueFit = {
   cvMdapePct: number | null;
   priorCvR2Log: number | null;
   priorCvMdapePct: number | null;
+  fitStatus: "complete" | "insufficient";
 };
 
 export type CalibrationReport = {
@@ -88,25 +87,65 @@ export type CalibrationReport = {
   notes: string[];
 };
 
-function apiBaseUrl(): string {
-  return envUrl("API_FOOTBALL_BASE_URL", "https://v3.football.api-sports.io").replace(/\/+$/, "");
-}
-
 async function calibrationGet<T>(path: string): Promise<ApiEnvelope<T> | null> {
   const key = apiFootballKey();
   if (!key) return null;
   if ((await remainingApiFootballBudget()) <= API_RESERVE) return null;
   if (!(await canSpendApiFootball(1))) return null;
-  await waitForApiFootballSlot();
-  await recordApiFootballRequest();
-  const response = await fetchWithTimeout(
-    `${apiBaseUrl()}${path}`,
-    { headers: { "x-apisports-key": key } },
-    18_000,
-  );
-  noteApiFootballHeaders(response.headers);
+  const response = await countedApiFootballFetch(path, 18_000);
+  if (!response) return null;
   if (!response.ok) throw new Error(`API-Football ${path} HTTP ${response.status}`);
   return (await response.json()) as ApiEnvelope<T>;
+}
+
+export function leagueFitStatus(
+  n: number,
+  cvMdapePct: number | null,
+  priorCvMdapePct: number | null,
+): "complete" | "insufficient" {
+  if (n < MIN_COMPLETE_N) return "insufficient";
+  if (cvMdapePct == null || priorCvMdapePct == null) return "insufficient";
+  return cvMdapePct < priorCvMdapePct ? "complete" : "insufficient";
+}
+
+export type CareerStatRow = {
+  apiPlayerId: number;
+  season: number;
+  leagueId: number;
+  teamId: number;
+  minutes: number;
+  rating: number | null;
+  goals: number;
+  assists: number;
+  teamPlayed: number | null;
+};
+
+export function pickCareerRowForLeagueSeason(
+  rows: CareerStatRow[],
+  leagueId: number,
+  season: number,
+): CareerStatRow | null {
+  const matching = rows
+    .filter((row) => row.leagueId === leagueId && row.season === season && row.minutes > 0)
+    .sort((a, b) => b.minutes - a.minutes);
+  return matching[0] ?? null;
+}
+
+export function sellingLeagueIdForTransfer(input: {
+  fromTeamId: number;
+  season: number;
+  teamLeagueById: Map<number, number>;
+  careerRows: CareerStatRow[];
+}): number | null {
+  if (input.fromTeamId > 0) {
+    const fromTeamLeague = input.teamLeagueById.get(input.fromTeamId);
+    if (fromTeamLeague) return fromTeamLeague;
+    const byTeam = input.careerRows
+      .filter((row) => row.teamId === input.fromTeamId && row.season === input.season && row.minutes > 0)
+      .sort((a, b) => b.minutes - a.minutes);
+    if (byTeam[0]) return byTeam[0].leagueId;
+  }
+  return null;
 }
 
 /** Last fully completed season before the transfer date. */
@@ -304,11 +343,13 @@ export function samplePriceTable(
 }
 
 export async function loadCalibratedLeagueStrengths(): Promise<void> {
-  const rows = await sql<{ league_id: number; shrunk_strength: string | number }>(
-    "select league_id, shrunk_strength from league_strength_fit",
+  const rows = await sql<{ league_id: number; shrunk_strength: string | number; fit_status: string | null }>(
+    "select league_id, shrunk_strength, fit_status from league_strength_fit",
   ).catch(() => []);
   setCalibratedLeagueStrengths(
-    rows.map((row) => ({ leagueId: row.league_id, strength: asNumber(row.shrunk_strength) })),
+    rows
+      .filter((row) => row.fit_status === "complete")
+      .map((row) => ({ leagueId: row.league_id, strength: asNumber(row.shrunk_strength) })),
   );
 }
 
@@ -408,9 +449,10 @@ async function buildSamples(): Promise<FeeSample[]> {
   const transfers = await sql<{
     api_player_id: number;
     transfer_date: string | Date;
+    from_team_id: number;
     fee_millions: string | number | null;
   }>(
-    `select api_player_id, transfer_date, fee_millions
+    `select api_player_id, transfer_date, from_team_id, fee_millions
      from player_transfers
      where fee_millions is not null and fee_millions >= $1
        and transfer_date >= '2022-01-01' and transfer_date <= '2026-12-31'`,
@@ -427,20 +469,37 @@ async function buildSamples(): Promise<FeeSample[]> {
   const stats = await sql<{
     api_player_id: number;
     season: number;
-    league_id: number | null;
-    team_id: number | null;
+    league_id: number;
+    team_id: number;
     minutes: number;
     rating: string | number | null;
     goals: number;
     assists: number;
     team_played: number | null;
-  }>("select api_player_id, season, league_id, team_id, minutes, rating, goals, assists, team_played from player_season_stats");
-  const statsByPlayer = new Map<number, Map<number, (typeof stats)[number]>>();
+  }>(
+    `select api_player_id, season, league_id, team_id, minutes, rating, goals, assists, team_played
+     from player_career_season_stats`,
+  );
+  const statsByPlayer = new Map<number, CareerStatRow[]>();
   for (const row of stats) {
-    const bySeason = statsByPlayer.get(row.api_player_id) ?? new Map();
-    bySeason.set(row.season, row);
-    statsByPlayer.set(row.api_player_id, bySeason);
+    const list = statsByPlayer.get(row.api_player_id) ?? [];
+    list.push({
+      apiPlayerId: row.api_player_id,
+      season: row.season,
+      leagueId: row.league_id,
+      teamId: row.team_id,
+      minutes: row.minutes,
+      rating: row.rating == null ? null : asNumber(row.rating),
+      goals: row.goals,
+      assists: row.assists,
+      teamPlayed: row.team_played,
+    });
+    statsByPlayer.set(row.api_player_id, list);
   }
+  const teamRows = await sql<{ api_team_id: number; league_id: number }>(
+    "select api_team_id, league_id from teams",
+  );
+  const teamLeagueById = new Map(teamRows.map((row) => [row.api_team_id, row.league_id]));
   const standings = await sql<{
     league_id: number;
     season: number;
@@ -464,42 +523,49 @@ async function buildSamples(): Promise<FeeSample[]> {
         ? transfer.transfer_date.toISOString().slice(0, 10)
         : String(transfer.transfer_date).slice(0, 10);
     const player = playerById.get(transfer.api_player_id);
-    const seasons = statsByPlayer.get(transfer.api_player_id);
-    if (!player || !seasons) continue;
+    const careerRows = statsByPlayer.get(transfer.api_player_id);
+    if (!player || !careerRows) continue;
 
     let chosenLeague: number | null = null;
     let chosenSeason: number | null = null;
+    let chosenRow: CareerStatRow | null = null;
     for (const league of EXTRA_LEAGUES) {
       const season = lastCompletedSeasonBefore(date, league.calendar);
-      const row = seasons.get(season);
-      if (row?.league_id === league.id && row.minutes > 0) {
-        chosenLeague = league.id;
-        chosenSeason = season;
-        break;
+      const sellingLeague = sellingLeagueIdForTransfer({
+        fromTeamId: transfer.from_team_id,
+        season,
+        teamLeagueById,
+        careerRows,
+      });
+      if (sellingLeague != null && sellingLeague !== league.id) continue;
+      if (sellingLeague == null && !careerRows.some((row) => row.leagueId === league.id && row.season === season && row.minutes > 0)) {
+        continue;
       }
+      const row = pickCareerRowForLeagueSeason(careerRows, league.id, season);
+      if (!row) continue;
+      chosenLeague = league.id;
+      chosenSeason = season;
+      chosenRow = row;
+      break;
     }
-    if (chosenLeague == null || chosenSeason == null || !extraIds.has(chosenLeague)) continue;
+    if (chosenLeague == null || chosenSeason == null || !chosenRow || !extraIds.has(chosenLeague)) continue;
     const key = `${transfer.api_player_id}:${date}:${fee}`;
     if (seen.has(key)) continue;
     seen.add(key);
 
     const sliceFor = (season: number): SeasonStatSlice | null => {
-      const row = seasons.get(season);
-      if (!row || row.minutes <= 0) return null;
+      const row = pickCareerRowForLeagueSeason(careerRows, chosenLeague!, season);
+      if (!row) return null;
       return {
         season,
         minutes: row.minutes,
-        rating: row.rating == null ? null : asNumber(row.rating),
+        rating: row.rating,
         goals: row.goals,
         assists: row.assists,
-        teamPlayed: row.team_played,
+        teamPlayed: row.teamPlayed,
       };
     };
-    const current = seasons.get(chosenSeason);
-    const standing =
-      current?.team_id != null
-        ? standingByKey.get(`${chosenLeague}:${chosenSeason}:${current.team_id}`)
-        : undefined;
+    const standing = standingByKey.get(`${chosenLeague}:${chosenSeason}:${chosenRow.teamId}`);
     const birth =
       player.birth_date instanceof Date
         ? player.birth_date.toISOString().slice(0, 10)
@@ -518,7 +584,7 @@ async function buildSamples(): Promise<FeeSample[]> {
       positionGroup: player.position_group,
       standingRank: standing?.standing_rank ?? null,
       leagueTeamCount: standing?.team_count ?? null,
-      teamPlayed: standing?.played ?? current?.team_played ?? null,
+      teamPlayed: standing?.played ?? chosenRow.teamPlayed ?? null,
       teamPoints: standing?.points ?? null,
       slices: [sliceFor(chosenSeason), sliceFor(chosenSeason - 1), sliceFor(chosenSeason - 2)],
     });
@@ -549,7 +615,8 @@ export async function runLeagueCalibration(extraEnabled: boolean): Promise<Calib
   });
   const synced = extraCounts.every((row) => row.players >= 200 && row.teams >= 10);
   const notes = [
-    "Strengths are fitted only on API-Football fee-paying transfers whose last completed season before the transfer was in that league.",
+    "Strengths are fitted on API-Football fee-paying transfers using career-season rows from the selling domestic league in the last completed season before the transfer.",
+    "A league is marked complete only with n>=40 and cross-validated median absolute percent error better than the 0.85 prior; otherwise the prior is kept.",
     "The v1.2 coefficients and the published top-5 strengths stay fixed.",
     `Small samples shrink toward the prior ${PRIOR_STRENGTH} with k=${SHRINK_K}.`,
   ];
@@ -602,12 +669,14 @@ export async function runLeagueCalibration(extraEnabled: boolean): Promise<Calib
       shrinkStrength(fitLeagueStrength(train), train.length),
     );
     const before = crossValidate(leagueSamples, () => PRIOR_STRENGTH);
+    const fitStatus = leagueFitStatus(leagueSamples.length, after.mdape, before.mdape);
+    const publishedStrength = fitStatus === "complete" ? shrunk : PRIOR_STRENGTH;
     leagues.push({
       leagueId: league.id,
       league: league.name,
       n: leagueSamples.length,
       fittedStrength: fitted,
-      shrunkStrength: Math.round(shrunk * 1000) / 1000,
+      shrunkStrength: Math.round(publishedStrength * 1000) / 1000,
       ciLow: ci.low,
       ciHigh: ci.high,
       priorStrength: PRIOR_STRENGTH,
@@ -616,19 +685,21 @@ export async function runLeagueCalibration(extraEnabled: boolean): Promise<Calib
       cvMdapePct: after.mdape,
       priorCvR2Log: before.r2,
       priorCvMdapePct: before.mdape,
+      fitStatus,
     });
     await sql(
       `insert into league_strength_fit (
-         league_id, fitted_strength, shrunk_strength, ci_low, ci_high, sample_n, updated_at
-       ) values ($1, $2, $3, $4, $5, $6, now())
+         league_id, fitted_strength, shrunk_strength, ci_low, ci_high, sample_n, fit_status, updated_at
+       ) values ($1, $2, $3, $4, $5, $6, $7, now())
        on conflict (league_id) do update set
          fitted_strength = excluded.fitted_strength,
          shrunk_strength = excluded.shrunk_strength,
          ci_low = excluded.ci_low,
          ci_high = excluded.ci_high,
          sample_n = excluded.sample_n,
+         fit_status = excluded.fit_status,
          updated_at = now()`,
-      [league.id, fitted ?? PRIOR_STRENGTH, shrunk, ci.low, ci.high, leagueSamples.length],
+      [league.id, fitted ?? PRIOR_STRENGTH, publishedStrength, ci.low, ci.high, leagueSamples.length, fitStatus],
     );
   }
   await loadCalibratedLeagueStrengths();
@@ -657,8 +728,38 @@ export async function runLeagueCalibration(extraEnabled: boolean): Promise<Calib
   await writeReport(report);
   console.log(
     `[calibration] complete: fees=${samples.length}, ` +
-      leagues.map((row) => `${row.league} n=${row.n} strength=${row.shrunkStrength}`).join("; "),
+      leagues.map((row) => `${row.league} n=${row.n} strength=${row.shrunkStrength} ${row.fitStatus}`).join("; "),
   );
+  return report;
+}
+
+export async function runLeagueCalibrationAfterDailySync(
+  extraEnabled: boolean,
+): Promise<CalibrationReport | null> {
+  const rows = await sql<{
+    last_sync_completed_at: string | Date | null;
+    last_calibration_at: string | Date | null;
+  }>(
+    "select last_sync_completed_at, last_calibration_at from universe_sync_state where singleton = true",
+  ).catch(() => []);
+  const syncAt = rows[0]?.last_sync_completed_at
+    ? new Date(rows[0].last_sync_completed_at).getTime()
+    : Number.NaN;
+  const calibratedAt = rows[0]?.last_calibration_at
+    ? new Date(rows[0].last_calibration_at).getTime()
+    : Number.NaN;
+  if (!Number.isFinite(syncAt)) {
+    return readCalibrationReport();
+  }
+  if (Number.isFinite(calibratedAt) && calibratedAt >= syncAt) {
+    return readCalibrationReport();
+  }
+  const report = await runLeagueCalibration(extraEnabled);
+  if (report.status === "complete" || report.status === "waiting-for-transfers" || report.status === "waiting-for-sync") {
+    await sql(
+      "update universe_sync_state set last_calibration_at = now(), updated_at = now() where singleton = true",
+    ).catch(() => undefined);
+  }
   return report;
 }
 
@@ -681,6 +782,8 @@ export function calibrationSummary(report: CalibrationReport | null): Record<str
       ciHigh: row.ciHigh,
       cvR2Log: row.cvR2Log,
       cvMdapePct: row.cvMdapePct,
+      priorCvMdapePct: row.priorCvMdapePct,
+      fitStatus: row.fitStatus,
     })),
   };
 }

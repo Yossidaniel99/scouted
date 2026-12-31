@@ -1,9 +1,7 @@
+import { countedApiFootballFetch } from "./api-football-client";
 import {
   canSpendApiFootball,
-  noteApiFootballHeaders,
-  recordApiFootballRequest,
   remainingApiFootballBudget,
-  waitForApiFootballSlot,
 } from "./api-football-usage";
 import {
   LEGACY_API_IDS,
@@ -37,7 +35,6 @@ import { getNewsFeed } from "./news";
 import { buildSeasonBaseline, evaluatePlayerDaily, MODEL_META, stepDailyPrice, MODEL_ROLLOUT_DAYS, type PriceReset, type RecentFormInput, type SeasonStatSlice, type SourcedNewsInput } from "./valuation";
 import { loadPriorSeasonStatsIfNeeded } from "./prior-seasons";
 import { repairDisplayedQuotesFromHistory } from "./quote-repair";
-import { envUrl, fetchWithTimeout } from "./external-fetch";
 import { apiFootballKey } from "./football";
 import { PLAYERS, type Player as LegacyPlayer } from "./players";
 import { mapPool, sleep } from "./pool";
@@ -147,22 +144,12 @@ type ApiInjuryItem = {
   team?: { id?: number; name?: string };
 };
 
-function apiBaseUrl(): string {
-  return envUrl("API_FOOTBALL_BASE_URL", "https://v3.football.api-sports.io").replace(/\/+$/, "");
-}
-
 async function apiGet<T>(path: string): Promise<ApiEnvelope<T> | null> {
   const key = apiFootballKey();
   if (!key) return null;
   if (!(await canSpendApiFootball(1))) return null;
-  await waitForApiFootballSlot();
-  await recordApiFootballRequest();
-  const response = await fetchWithTimeout(
-    `${apiBaseUrl()}${path}`,
-    { headers: { "x-apisports-key": key } },
-    18_000,
-  );
-  noteApiFootballHeaders(response.headers);
+  const response = await countedApiFootballFetch(path, 18_000);
+  if (!response) return null;
   if (!response.ok) {
     throw new Error(`API-Football ${path} HTTP ${response.status}`);
   }
@@ -1226,6 +1213,77 @@ export async function syncPricesFromPriceHistory(): Promise<void> {
   `);
 }
 
+const SYNC_STEPS = [
+  "started",
+  "seasons",
+  "standings",
+  "squads",
+  "prior_seasons",
+  "fixtures",
+  "injuries",
+  "valuations",
+  "complete",
+] as const;
+
+type SyncStep = (typeof SYNC_STEPS)[number];
+
+export type UniverseSyncState = {
+  last_squad_sync_at: string | Date | null;
+  last_standings_sync_at: string | Date | null;
+  last_fixtures_sync_at: string | Date | null;
+  last_injuries_sync_at: string | Date | null;
+  sync_run_started_at: string | Date | null;
+  sync_run_step: string | null;
+  last_sync_completed_at: string | Date | null;
+  last_calibration_at: string | Date | null;
+};
+
+function syncStepIndex(step: string | null | undefined): number {
+  if (!step) return -1;
+  return SYNC_STEPS.indexOf(step as SyncStep);
+}
+
+function syncStepDone(current: string | null | undefined, step: SyncStep): boolean {
+  return syncStepIndex(current) >= syncStepIndex(step);
+}
+
+export async function readUniverseSyncState(): Promise<UniverseSyncState | null> {
+  const rows = await sql<UniverseSyncState>(
+    `select last_squad_sync_at, last_standings_sync_at, last_fixtures_sync_at, last_injuries_sync_at,
+            sync_run_started_at, sync_run_step, last_sync_completed_at, last_calibration_at
+     from universe_sync_state where singleton = true`,
+  ).catch(() => []);
+  return rows[0] ?? null;
+}
+
+async function markSyncStep(step: SyncStep, started = false): Promise<void> {
+  if (started) {
+    await sql(
+      `update universe_sync_state
+       set sync_run_started_at = now(), sync_run_step = $1, updated_at = now()
+       where singleton = true`,
+      [step],
+    );
+    return;
+  }
+  await sql(
+    `update universe_sync_state
+     set sync_run_step = $1, updated_at = now()
+     where singleton = true`,
+    [step],
+  );
+}
+
+async function finishSyncRun(): Promise<void> {
+  await sql(
+    `update universe_sync_state
+     set sync_run_step = 'complete',
+         last_sync_completed_at = now(),
+         updated_at = now()
+     where singleton = true`,
+  );
+}
+
 export async function runUniverseSync(options?: {
   forceSquads?: boolean;
   maxFixtureCalls?: number;
@@ -1249,15 +1307,62 @@ export async function runUniverseSync(options?: {
     };
   }
 
-  await resolveLeagueSeasons();
-  const standingsTeams = await syncStandings();
-  const squads = await syncSquadsAndSeasonStats(options?.forceSquads ?? false);
-  await syncPriorSeasonStatsForUniverse();
-  const fixtures = await syncFixturesAndMatchStats(
-    options?.maxFixtureCalls ?? DEFAULT_MAX_FIXTURE_CALLS,
-  );
-  const injuriesSynced = await syncInjuries();
-  await publishDailyValuations();
+  const previous = await readUniverseSyncState();
+  const resume =
+    Boolean(previous?.sync_run_step) && previous?.sync_run_step !== "complete";
+  const completedStep = resume ? previous?.sync_run_step ?? null : null;
+  if (!resume) {
+    await markSyncStep("started", true);
+  } else {
+    console.log(`[universe] resuming interrupted sync from step ${completedStep}`);
+  }
+
+  if (!syncStepDone(completedStep, "seasons")) {
+    await resolveLeagueSeasons();
+    await markSyncStep("seasons");
+  }
+  let standingsTeams = 0;
+  if (!syncStepDone(completedStep, "standings")) {
+    standingsTeams = await syncStandings();
+    await markSyncStep("standings");
+  }
+  let squads = { skipped: true, upserted: 0, completedAllLeagues: true };
+  if (!syncStepDone(completedStep, "squads")) {
+    squads = await syncSquadsAndSeasonStats(options?.forceSquads ?? false);
+    await markSyncStep("squads");
+  }
+  if (!syncStepDone(completedStep, "prior_seasons")) {
+    const priorUpserted = await syncPriorSeasonStatsForUniverse();
+    console.log(`[universe] prior-season stats upserted ${priorUpserted} rows across ${SYNC_LEAGUES.length} leagues`);
+    await markSyncStep("prior_seasons");
+  }
+  let fixtures = { fixturesSynced: 0, playerStatsFetched: 0, pendingRemaining: 0 };
+  if (!syncStepDone(completedStep, "fixtures")) {
+    fixtures = await syncFixturesAndMatchStats(
+      options?.maxFixtureCalls ?? DEFAULT_MAX_FIXTURE_CALLS,
+    );
+    await markSyncStep("fixtures");
+  } else {
+    const pendingCountRows = await sql<{ cnt: string | number }>(
+      "select count(*) as cnt from fixtures where status in ('FT', 'AET', 'PEN') and players_fetched = false",
+    );
+    fixtures.pendingRemaining = asNumber(pendingCountRows[0]?.cnt ?? 0);
+    if (fixtures.pendingRemaining > 0) {
+      fixtures = await syncFixturesAndMatchStats(
+        options?.maxFixtureCalls ?? DEFAULT_MAX_FIXTURE_CALLS,
+      );
+    }
+  }
+  let injuriesSynced = 0;
+  if (!syncStepDone(completedStep, "injuries")) {
+    injuriesSynced = await syncInjuries();
+    await markSyncStep("injuries");
+  }
+  if (!syncStepDone(completedStep, "valuations")) {
+    await publishDailyValuations();
+    await markSyncStep("valuations");
+  }
+  await finishSyncRun();
 
   console.log(
     `[universe] sync complete: teams=${standingsTeams}, squads=${squads.upserted} (skipped=${squads.skipped}), fixtures=${fixtures.fixturesSynced}, matchStats=${fixtures.playerStatsFetched} (pending=${fixtures.pendingRemaining}), injuries=${injuriesSynced}`,

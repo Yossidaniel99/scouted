@@ -11,6 +11,9 @@ import { CAREER_BACKFILL_DAILY_OPS_RESERVE, careerBackfillBudget } from "@/lib/c
 import { ensureRefreshLoop } from "@/lib/refresh";
 import { extraLeaguesEnabled } from "@/lib/extra-leagues-flag";
 import { calibrationSummary, readCalibrationReport } from "@/lib/league-calibration";
+import { healthStatusFromFixturesSync } from "@/lib/refresh-decision";
+import { providerApiFootballUsage } from "@/lib/api-football-usage";
+import { readUniverseSyncState } from "@/lib/universe-sync";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,8 +21,21 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   ensureRefreshLoop();
   const url = new URL(request.url);
+  let healthStatus: "ok" | "degraded" = "degraded";
+  try {
+    const syncStateForHealth = await readUniverseSyncState();
+    healthStatus = healthStatusFromFixturesSync(
+      syncStateForHealth?.last_fixtures_sync_at
+        ? syncStateForHealth.last_fixtures_sync_at instanceof Date
+          ? syncStateForHealth.last_fixtures_sync_at.toISOString()
+          : String(syncStateForHealth.last_fixtures_sync_at)
+        : null,
+    );
+  } catch {
+    healthStatus = "degraded";
+  }
   if (url.searchParams.get("details") !== "1") {
-    return new Response("ok", {
+    return new Response(healthStatus, {
       status: 200,
       headers: { "cache-control": "no-store" },
     });
@@ -116,7 +132,7 @@ export async function GET(request: Request) {
 
     return Response.json(
       {
-        status: "ok",
+        status: healthStatus,
         showMedia: isMediaEnabled(),
         valuation,
         players: {
@@ -145,6 +161,7 @@ export async function GET(request: Request) {
           globalReserve: API_FOOTBALL_RESERVE,
           requestsToday: apiUsed,
           remainingBudget: apiRemaining,
+          provider: providerApiFootballUsage(),
         },
         careerBackfill: {
           ...careerProgress,

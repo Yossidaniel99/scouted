@@ -11,22 +11,19 @@ import { mostRecentSlot, nextSlot } from "./schedule";
 import { readSnapshot } from "./snapshots";
 import {
   publishDailyValuations,
+  readUniverseSyncState,
   runUniverseSync,
   seedLegacyPlayersIfNeeded,
 } from "./universe-sync";
 import { careerBackfillProgress, startCareerBackfillDrain } from "./career-backfill";
-import { SYNC_LEAGUES } from "./club-meta";
+import { SYNC_LEAGUES, visibleLeagues } from "./club-meta";
 import { extraLeaguesEnabled } from "./extra-leagues-flag";
-import { runLeagueCalibration } from "./league-calibration";
+import { runLeagueCalibrationAfterDailySync } from "./league-calibration";
 import { rebuildCareerValuesFromStoredStats } from "./career-store";
 import { loadPriorSeasonStatsIfNeeded } from "./prior-seasons";
 import { repairDisplayedQuotesFromHistory } from "./quote-repair";
 import { runCompetitionMaintenance } from "./bots";
-
-type RefreshDecision = {
-  needed: boolean;
-  reason: string;
-};
+import { decideRefresh, type RefreshDecision } from "./refresh-decision";
 
 type RefreshLoopState = {
   started: boolean;
@@ -51,8 +48,14 @@ function state(): RefreshLoopState {
   return globalState.scoutedRefresh;
 }
 
+function isoOrNull(value: string | Date | null | undefined): string | null {
+  if (!value) return null;
+  return value instanceof Date ? value.toISOString() : String(value);
+}
+
 export async function refreshDecision(now = new Date()): Promise<RefreshDecision> {
-  const [football, news, refreshState, universeCountRows, unvaluedRows, universeLeagueRows] = await Promise.all([
+  const visibleIds = visibleLeagues(extraLeaguesEnabled()).map((league) => league.id);
+  const [football, news, refreshState, universeCountRows, unvaluedRows, universeLeagueRows, syncState] = await Promise.all([
     readSnapshot("football"),
     readSnapshot("news"),
     readRefreshState(),
@@ -60,56 +63,36 @@ export async function refreshDecision(now = new Date()): Promise<RefreshDecision
       "select count(*) as cnt from players where active = true and api_player_id is not null",
     ).catch(() => [{ cnt: 0 }]),
     sql<{ cnt: string | number }>(
-      "select count(*) as cnt from players where active = true and price_valued = false",
+      `select count(*) as cnt from players
+       where active = true and price_valued = false
+         and league_id = any($1::int[])`,
+      [visibleIds],
     ).catch(() => [{ cnt: 0 }]),
     sql<{ league_id: number }>(
       "select distinct league_id from players where active = true and league_id is not null",
     ).catch(() => []),
+    readUniverseSyncState(),
   ]);
 
-  if (apiFootballKey() && asNumber(universeCountRows[0]?.cnt ?? 0) < 500) {
-    return { needed: true, reason: "universe-missing" };
-  }
-  if (apiFootballKey()) {
-    const covered = new Set(universeLeagueRows.map((row) => row.league_id));
-    if (SYNC_LEAGUES.some((league) => !covered.has(league.id))) {
-      return { needed: true, reason: "universe-missing" };
-    }
-  }
-  if (asNumber(unvaluedRows[0]?.cnt ?? 0) > 0) {
-    return { needed: true, reason: "valuations-missing" };
-  }
-  if (!football || !news) {
-    return { needed: true, reason: "missing-snapshot" };
-  }
-  const snapshotTimes = [football.fetchedAt, news.fetchedAt]
-    .map((value) => Date.parse(value))
-    .filter((value) => Number.isFinite(value));
-  const lastSuccess = refreshState.lastSuccessAt
-    ? Date.parse(refreshState.lastSuccessAt)
-    : snapshotTimes.length > 0
-      ? Math.min(...snapshotTimes)
-      : Number.NaN;
-  if (!Number.isFinite(lastSuccess)) {
-    return { needed: true, reason: "never-succeeded" };
-  }
-  if (apiFootballKey()) {
-    const feed = football.payload as Partial<FootballFeed> | null;
-    if (!feed?.apiFootballKeyPresent || !feed.apiFootballUpdatedAt) {
-      return { needed: true, reason: "api-football-missing" };
-    }
-  }
-  const slot = mostRecentSlot(now);
-  if (lastSuccess < slot.getTime()) {
-    return { needed: true, reason: "missed-slot" };
-  }
-  const postMatchAt = refreshState.nextPostMatchAt
-    ? Date.parse(refreshState.nextPostMatchAt)
-    : Number.NaN;
-  if (Number.isFinite(postMatchAt) && now.getTime() >= postMatchAt && lastSuccess < postMatchAt) {
-    return { needed: true, reason: "post-match" };
-  }
-  return { needed: false, reason: "current" };
+  const feed = football?.payload as Partial<FootballFeed> | null;
+  return decideRefresh({
+    now,
+    apiFootballKeyPresent: Boolean(apiFootballKey()),
+    universeCount: asNumber(universeCountRows[0]?.cnt ?? 0),
+    coveredLeagueIds: universeLeagueRows.map((row) => row.league_id),
+    requiredLeagueIds: SYNC_LEAGUES.map((league) => league.id),
+    unvaluedVisibleCount: asNumber(unvaluedRows[0]?.cnt ?? 0),
+    footballFetchedAt: football?.fetchedAt ?? null,
+    newsFetchedAt: news?.fetchedAt ?? null,
+    lastSuccessAt: refreshState.lastSuccessAt,
+    apiFootballSnapshotReady: Boolean(feed?.apiFootballKeyPresent && feed.apiFootballUpdatedAt),
+    nextPostMatchAt: refreshState.nextPostMatchAt,
+    lastFixturesSyncAt: isoOrNull(syncState?.last_fixtures_sync_at),
+    lastSquadSyncAt: isoOrNull(syncState?.last_squad_sync_at),
+    lastInjuriesSyncAt: isoOrNull(syncState?.last_injuries_sync_at),
+    lastStandingsSyncAt: isoOrNull(syncState?.last_standings_sync_at),
+    syncRunStep: syncState?.sync_run_step ?? null,
+  });
 }
 
 export function ensureRefreshLoop(): void {
@@ -166,6 +149,13 @@ async function bootRefreshLoop(): Promise<void> {
   }
   await runCareerMaintenance("boot");
   await runCompetitionMaintenance("boot");
+  try {
+    await runLeagueCalibrationAfterDailySync(extraLeaguesEnabled());
+  } catch (error) {
+    console.warn(
+      `[calibration] failed (boot): ${error instanceof Error ? error.message : "unknown error"}`,
+    );
+  }
   await armNextWake();
 }
 
@@ -228,6 +218,13 @@ async function onWake(): Promise<void> {
   }
   await runCareerMaintenance("wake");
   await runCompetitionMaintenance("wake");
+  try {
+    await runLeagueCalibrationAfterDailySync(extraLeaguesEnabled());
+  } catch (error) {
+    console.warn(
+      `[calibration] failed (wake): ${error instanceof Error ? error.message : "unknown error"}`,
+    );
+  }
   await armNextWake();
 }
 
@@ -271,15 +268,6 @@ async function runCareerMaintenance(reason: string): Promise<void> {
   } catch (error) {
     console.warn(
       `[career] backfill failed (${reason}): ${
-        error instanceof Error ? error.message : "unknown error"
-      }`,
-    );
-  }
-  try {
-    await runLeagueCalibration(extraLeaguesEnabled());
-  } catch (error) {
-    console.warn(
-      `[calibration] failed (${reason}): ${
         error instanceof Error ? error.message : "unknown error"
       }`,
     );
@@ -330,6 +318,7 @@ export async function runRefresh(reason: string): Promise<void> {
 
       const valuationsOnly = decision.reason === "valuations-missing";
       const universeOnly = decision.reason === "universe-missing";
+      const fullSync = !valuationsOnly;
       const [newsResult, universeResult, legacyFootballResult] = await Promise.allSettled([
         news && !valuationsOnly ? refreshNewsFeed() : Promise.resolve(null),
         football && !valuationsOnly && apiFootballKey() ? runUniverseSync() : Promise.resolve(null),
@@ -368,6 +357,17 @@ export async function runRefresh(reason: string): Promise<void> {
           "[price-history] recording failed: " +
             (error instanceof Error ? error.message : "unknown error"),
         );
+      }
+      if (fullSync && !newsFailed && !footballFailed) {
+        try {
+          await runLeagueCalibrationAfterDailySync(extraLeaguesEnabled());
+        } catch (error) {
+          console.warn(
+            `[calibration] failed after daily sync: ${
+              error instanceof Error ? error.message : "unknown error"
+            }`,
+          );
+        }
       }
       await runCareerMaintenance(`refresh:${reason}`);
       await runCompetitionMaintenance(`refresh:${reason}`);
