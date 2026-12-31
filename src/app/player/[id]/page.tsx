@@ -18,6 +18,7 @@ import { getHolding } from "@/lib/portfolio";
 import { getBuyLimits } from "@/lib/lineup-store";
 import { postResetHistory, sharePriceChartSeries } from "@/lib/quote-change";
 import { ensureRefreshLoop } from "@/lib/refresh";
+import { injuryAvailabilityLabel } from "@/lib/injury-label";
 
 export const dynamic = "force-dynamic";
 
@@ -297,7 +298,9 @@ export default async function PlayerPage({
           <strong style={{ color: "#ff7b7b" }}>Injury / availability report</strong>
           <div style={{ marginTop: 4, fontSize: 14 }}>
             {player.injuryReason ?? "Listed as unavailable"}
-            {player.injuryDate ? ` · reported ${player.injuryDate}` : ""}
+            {injuryAvailabilityLabel(player.injuryDate)
+              ? ` · ${injuryAvailabilityLabel(player.injuryDate)}`
+              : ""}
           </div>
           <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
             Availability report

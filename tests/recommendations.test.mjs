@@ -10,6 +10,8 @@ const { rebuildRecommendations, readRecommendationBoard, readFitsXi } = await im
 );
 const { STARTING_CASH } = await import("../src/lib/format.ts");
 const { executeTrade } = await import("../src/lib/trade.ts");
+const { injuryAvailabilityLabel } = await import("../src/lib/injury-label.ts");
+const { riserWindowFromHistory } = await import("../src/lib/recommendations.ts");
 
 async function insertPlayer(input) {
   await sql(
@@ -53,6 +55,25 @@ async function insertHuman(nickname) {
   );
   return Number(rows[0].id);
 }
+
+test("injury labels use fixture semantics and never call a future date reported", () => {
+  assert.equal(
+    injuryAvailabilityLabel("2027-01-02", "2026-12-31"),
+    "expected to miss match on 2 Jan",
+  );
+  assert.doesNotMatch(injuryAvailabilityLabel("2027-01-02", "2026-12-31") ?? "", /reported/);
+});
+
+test("riser windows use the stored history span rather than a hardcoded 7 days", () => {
+  const window = riserWindowFromHistory([
+    { date: "2026-12-30", price: 1.09, origin: "reset" },
+    { date: "2026-12-31", price: 1.15, origin: "daily" },
+  ]);
+  assert.ok(window);
+  assert.equal(window.days, 2);
+  assert.equal(window.fromDate, "2026-12-30");
+  assert.equal(window.toDate, "2026-12-31");
+});
 
 test("recommendations use stored form, 7-day rises, and model targets only", async () => {
   await insertPlayer({
@@ -121,11 +142,24 @@ test("recommendations use stored form, 7-day rises, and model targets only", asy
   await sql(
     `insert into price_history (player_id, price_date, price, change_pct, factors, origin)
      values
-       ('riser', '2026-12-24', 13.7, 0, '{}'::jsonb, 'daily'),
+       ('riser', '2026-12-30', 13.7, 0, '{}'::jsonb, 'daily'),
        ('riser', '2026-12-31', 15, 9.5, '{}'::jsonb, 'daily')
      on conflict do nothing`,
   );
+  await insertPlayer({
+    id: "hurtform",
+    age: 24,
+    pos: "MF",
+    price: 20,
+    rating: 8.1,
+    games: 5,
+    recentMinutes: 400,
+    formOk: true,
+    minutes: 900,
+  });
+  await sql("update players set injured = true, injury_reason = 'Hamstring', injury_date = '2027-01-02' where id = 'hurtform'");
 
+  await sql("update players set price_updated_at = '2026-12-30T22:30:00Z' where id = 'younggap'");
   const written = await rebuildRecommendations();
   assert.ok(written >= 3);
   const board = await readRecommendationBoard();
@@ -136,11 +170,21 @@ test("recommendations use stored form, 7-day rises, and model targets only", asy
   assert.match(board.inForm.find((card) => card.playerId === "formstar")?.reason ?? "", /4 of last 5/);
   assert.ok(board.risers.some((card) => card.playerId === "riser"));
   assert.equal(board.risers.some((card) => card.playerId === "faller"), false);
-  assert.match(board.risers.find((card) => card.playerId === "riser")?.reason ?? "", /7 days/);
+  assert.match(board.risers.find((card) => card.playerId === "riser")?.reason ?? "", /over 2 days, 30 Dec–31 Dec/);
+  assert.doesNotMatch(board.risers.find((card) => card.playerId === "riser")?.reason ?? "", /7 days/);
+  assert.equal(board.inForm.some((card) => card.playerId === "hurtform"), false);
+  // A stored recommendation must also disappear if the player becomes injured before the next rebuild.
+  await sql("update players set injured = true, injury_reason = 'Suspended' where id in ('formstar', 'younggap', 'riser')");
+  const changedAvailability = await readRecommendationBoard();
+  assert.equal(changedAvailability.inForm.some((card) => card.playerId === "formstar"), false);
+  assert.equal(changedAvailability.youngModel.some((card) => card.playerId === "younggap"), false);
+  assert.match(changedAvailability.risers.find((card) => card.playerId === "riser")?.availability ?? "", /Suspended/);
+  await sql("update players set injured = false, injury_reason = null where id in ('formstar', 'younggap', 'riser')");
   assert.ok(board.youngModel.some((card) => card.playerId === "younggap"));
   assert.equal(board.youngModel.some((card) => card.playerId === "youngflat"), false);
   assert.equal(board.youngModel.some((card) => card.playerId === "youngshort"), false);
   assert.match(board.youngModel.find((card) => card.playerId === "younggap")?.reason ?? "", /model target/);
+  assert.match(board.youngModel.find((card) => card.playerId === "younggap")?.reason ?? "", /as of 31 Dec/);
   assert.doesNotMatch(JSON.stringify(board), /guarantee|financial advice|sure thing/i);
 
   const started = Date.now();

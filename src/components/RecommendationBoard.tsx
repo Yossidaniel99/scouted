@@ -27,6 +27,9 @@ function Card({ card }: { card: RecommendationCard }) {
       <p className="muted" style={{ margin: 0, fontSize: 13, lineHeight: 1.45 }}>
         {card.reason}
       </p>
+      {card.availability && (
+        <p style={{ margin: 0, fontSize: 12, color: "#ff7b7b" }}>{card.availability}</p>
+      )}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <Link href={`/player/${card.playerId}`} className="lime-btn">
           Buy {card.shortName}
@@ -85,7 +88,7 @@ export function RecommendationBoardView({
       <Section
         title={TITLES.risers}
         cards={board.risers.slice(0, take)}
-        empty="No 7-day price rises in stored history yet."
+        empty="No stored price rises across at least 2 days of history yet."
       />
       <Section
         title={TITLES.young_model}

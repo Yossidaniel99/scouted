@@ -570,7 +570,12 @@ export function stepDailyPrice(
   const minAllowed = base * (1 - capFrac);
   const maxAllowed = base * (1 + capFrac);
   const clamped = clamp(rawNext, minAllowed, maxAllowed);
-  const dailyPrice = round2(Math.max(0.5, clamped));
+  // Round toward the previous price so a 2-decimal tick cannot print past ±6%.
+  // Example: 1.09 capped at +6% is 1.1554; rounding up to 1.16 is +6.42%.
+  let dailyPrice = round2(Math.max(0.5, clamped));
+  if (dailyPrice > maxAllowed + 1e-9) dailyPrice = Math.floor(maxAllowed * 100 + 1e-9) / 100;
+  if (dailyPrice < minAllowed - 1e-9) dailyPrice = Math.ceil(minAllowed * 100 - 1e-9) / 100;
+  dailyPrice = Math.max(0.5, dailyPrice);
   const capped = rawNext < minAllowed - 0.0001 || rawNext > maxAllowed + 0.0001;
   const changePct = round2(((dailyPrice - base) / base) * 100);
   return {

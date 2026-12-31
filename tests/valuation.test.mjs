@@ -101,6 +101,11 @@ test("stepDailyPrice moves to target and caps daily move at ±6%", () => {
   const hugeDown = stepDailyPrice(100, 20);
   assert.equal(hugeDown.dailyPrice, 94);
   assert.equal(hugeDown.capped, true);
+
+  const rounded = stepDailyPrice(1.09, 2.21);
+  assert.equal(rounded.dailyPrice, 1.15);
+  assert.ok(Math.abs(rounded.changePct) <= 6);
+  assert.equal(rounded.capped, true);
 });
 
 test("evaluatePlayerDaily opens new players at T and applies the same daily cap to legacy players", () => {
