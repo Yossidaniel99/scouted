@@ -3,7 +3,6 @@ import { notFound } from "next/navigation";
 import { SeasonBoardList } from "@/components/SeasonBoardList";
 import { getSessionUser } from "@/lib/auth";
 import { readFriendLeague } from "@/lib/friend-leagues";
-import { ensureCompetitionState } from "@/lib/seasons";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +16,6 @@ export default async function FriendLeaguePage({
   const { id } = await params;
   const leagueId = Number(id);
   if (!Number.isInteger(leagueId)) notFound();
-  await ensureCompetitionState().catch(() => undefined);
   const league = await readFriendLeague(leagueId, user.id);
   if (!league) notFound();
   return (

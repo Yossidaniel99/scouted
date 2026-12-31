@@ -29,6 +29,7 @@ export type TradeResult = {
   sharesOwned: number;
   price: number;
   total: number;
+  realizedPnl?: number;
   idempotentReplay?: boolean;
 };
 
@@ -334,8 +335,16 @@ export async function executeTrade(input: {
       [input.userId],
     );
 
-    return { cash, sharesOwned: nextShares, price, total };
+    return {
+      cash,
+      sharesOwned: nextShares,
+      price,
+      total,
+      realizedPnl: input.side === "sell" ? roundCash((price - currentAvg) * shares) : 0,
+    };
   });
   invalidateMarketCache();
+  const { scheduleStandingsRefresh } = await import("./standings-refresh");
+  scheduleStandingsRefresh("trade");
   return result;
 }

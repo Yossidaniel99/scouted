@@ -1,6 +1,21 @@
 import { zonedLocalToUtc } from "./schedule";
 
 const TIME_ZONE = "Asia/Jerusalem";
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+] as const;
+const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 
 type WallDate = { year: number; month: number; day: number; weekday: number };
 
@@ -40,6 +55,17 @@ function addDays(year: number, month: number, day: number, delta: number) {
   };
 }
 
+/** ISO-8601 week key for a calendar date, e.g. 2026-W53. Week starts Monday. */
+export function isoWeekKey(year: number, month: number, day: number): string {
+  const date = new Date(Date.UTC(year, month - 1, day));
+  const dayNum = date.getUTCDay() || 7;
+  date.setUTCDate(date.getUTCDate() + 4 - dayNum);
+  const isoYear = date.getUTCFullYear();
+  const yearStart = Date.UTC(isoYear, 0, 1);
+  const week = Math.ceil(((date.getTime() - yearStart) / 86400000 + 1) / 7);
+  return `${isoYear}-W${String(week).padStart(2, "0")}`;
+}
+
 export type SeasonWindow = {
   kind: "weekly" | "monthly";
   periodKey: string;
@@ -53,7 +79,7 @@ export function weeklyWindow(now = new Date()): SeasonWindow {
   const nextMonday = addDays(monday.year, monday.month, monday.day, 7);
   const startsAt = zonedLocalToUtc(monday.year, monday.month, monday.day, 0, 0);
   const endsAt = zonedLocalToUtc(nextMonday.year, nextMonday.month, nextMonday.day, 0, 0);
-  const periodKey = `${monday.year}-W${String(monday.month).padStart(2, "0")}-${String(monday.day).padStart(2, "0")}`;
+  const periodKey = isoWeekKey(monday.year, monday.month, monday.day);
   return { kind: "weekly", periodKey, startsAt, endsAt };
 }
 
@@ -66,6 +92,15 @@ export function monthlyWindow(now = new Date()): SeasonWindow {
   return { kind: "monthly", periodKey, startsAt, endsAt };
 }
 
+export function seasonLabel(kind: "weekly" | "monthly", startsAt: string | Date): string {
+  const date = startsAt instanceof Date ? startsAt : new Date(startsAt);
+  const wall = wallDate(date);
+  if (kind === "weekly") {
+    return `Week of ${wall.day} ${MONTHS_SHORT[wall.month - 1]}`;
+  }
+  return `${MONTHS[wall.month - 1]} ${wall.year}`;
+}
+
 export function seasonReturnPct(input: {
   startValue: number;
   startBonusNet: number;
@@ -73,8 +108,7 @@ export function seasonReturnPct(input: {
   liveBonusNet: number;
 }): number {
   const startEquity = input.startValue - input.startBonusNet;
-  const bonusDuringSeason = input.liveBonusNet - input.startBonusNet;
-  const liveEquity = input.liveValue - bonusDuringSeason;
+  const liveEquity = input.liveValue - input.liveBonusNet;
   if (!(startEquity > 0)) return 0;
   return Math.round(((liveEquity - startEquity) / startEquity) * 10000) / 100;
 }

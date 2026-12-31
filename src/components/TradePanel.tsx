@@ -21,6 +21,7 @@ import {
   roundShares,
   sharesFromEuroAmount,
 } from "@/lib/trade-math";
+import { celebrate } from "@/components/CelebrationHost";
 
 type SizeMode = "amount" | "shares";
 
@@ -151,6 +152,8 @@ export function TradePanel({
         setSharesInput("0");
         setAmountEuros("0");
       }
+      if (data.profitableSell) celebrate("Profitable sell");
+      if (data.personalBest) celebrate("New personal best");
       router.refresh();
     } finally {
       setBusy(false);

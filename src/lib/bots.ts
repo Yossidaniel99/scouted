@@ -351,11 +351,19 @@ export async function runCompetitionMaintenance(reason: string): Promise<void> {
     );
   }
   try {
-    const { ensureCompetitionState } = await import("./seasons");
-    await ensureCompetitionState();
+    const { refreshStandingsNow } = await import("./standings-refresh");
+    await refreshStandingsNow(reason);
   } catch (error) {
     console.warn(
       `[seasons] update failed (${reason}): ${error instanceof Error ? error.message : "unknown error"}`,
+    );
+  }
+  try {
+    const { runEngagementMaintenance } = await import("./notifications");
+    await runEngagementMaintenance();
+  } catch (error) {
+    console.warn(
+      `[engage] update failed (${reason}): ${error instanceof Error ? error.message : "unknown error"}`,
     );
   }
 }

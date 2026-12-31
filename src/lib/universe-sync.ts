@@ -2169,6 +2169,8 @@ async function publishDailyValuationsNow(
   try {
     const { refreshPortfolioValues } = await import("./portfolio");
     await refreshPortfolioValues();
+    const { scheduleStandingsRefresh } = await import("./standings-refresh");
+    scheduleStandingsRefresh("valuation");
   } catch (error) {
     console.warn(
       "[valuation] portfolio value refresh failed:",

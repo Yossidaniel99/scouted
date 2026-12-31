@@ -62,7 +62,10 @@ export default async function HomePage() {
             </div>
             <div className="muted">Cash <Money coins={user.cash} /></div>
             <GuestSaveBanner show={user.isGuest} />
-            <Link href="/market" className="lime-btn">
+            <Link href="/scout" className="lime-btn">
+              Daily scout
+            </Link>
+            <Link href="/market" className="ghost-btn">
               Open the market
             </Link>
           </div>

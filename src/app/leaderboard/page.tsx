@@ -16,14 +16,16 @@ import { ensureRefreshLoop } from "@/lib/refresh";
 import { CompetitionNav } from "@/components/CompetitionNav";
 import { SeasonBoardList } from "@/components/SeasonBoardList";
 import { SeasonResultBanner } from "@/components/SeasonResultBanner";
+import { seasonLabel } from "@/lib/season-calendar";
 import {
-  ensureCompetitionState,
   readDivisionBoard,
   readOpenSeason,
+  readPreviewDivision,
   readSeasonBoard,
   readUnseenSeasonResult,
   readUserDivision,
 } from "@/lib/seasons";
+import { standingsAreReady } from "@/lib/standings";
 
 export const dynamic = "force-dynamic";
 
@@ -64,17 +66,23 @@ export default async function LeaderboardPage({
   const boardKind = first(sp.board);
 
   await seedBotsIfNeeded().catch(() => undefined);
-  const { standingsAreReady } = await import("@/lib/standings");
-  if (!(await standingsAreReady().catch(() => false))) {
-    await ensureCompetitionState().catch(() => undefined);
-  }
+  const boardsReady = await standingsAreReady().catch(() => false);
 
   const user = await getSessionUser();
   const unseen = user ? await readUnseenSeasonResult(user.id).catch(() => null) : null;
+  const unseenBanner = unseen ? (
+    <SeasonResultBanner
+      seasonId={unseen.id}
+      kind={unseen.kind}
+      periodKey={unseen.periodKey}
+      startsAt={unseen.startsAt}
+    />
+  ) : null;
 
   if (boardKind === "weekly" || boardKind === "monthly") {
     const season = await readOpenSeason(boardKind);
     const seasonBoard = season ? await readSeasonBoard(season.id, page, 50) : { rows: [], total: 0 };
+    const label = season ? seasonLabel(season.kind, season.startsAt) : null;
     return (
       <div style={{ display: "grid", gap: 14, paddingTop: 8 }}>
         <div>
@@ -83,20 +91,29 @@ export default async function LeaderboardPage({
           </h1>
           <p className="muted" style={{ margin: "6px 0 0", lineHeight: 1.5 }}>
             Ranked by % return this {boardKind === "weekly" ? "week" : "month"}. Bonus cash is excluded.
-            {season ? ` Period ${season.periodKey}.` : ""}
+            {label ? ` ${label}.` : ""}
           </p>
         </div>
-        {unseen && (
-          <SeasonResultBanner seasonId={unseen.id} kind={unseen.kind} periodKey={unseen.periodKey} />
-        )}
+        {unseenBanner}
         <CompetitionNav current={boardKind} />
-        <SeasonBoardList rows={seasonBoard.rows} viewerNickname={user?.nickname} />
+        {season && (
+          <Link href={`/seasons/${season.id}`} className="chip" style={{ width: "fit-content" }}>
+            Open {label} board
+          </Link>
+        )}
+        {!boardsReady && seasonBoard.rows.length === 0 ? (
+          <p className="muted">Boards are updating. Check back in a moment.</p>
+        ) : (
+          <SeasonBoardList rows={seasonBoard.rows} viewerNickname={user?.nickname} />
+        )}
       </div>
     );
   }
 
   if (boardKind === "division") {
-    const division = user ? await readUserDivision(user.id) : null;
+    const ownDivision = user ? await readUserDivision(user.id) : null;
+    const preview = ownDivision ? null : await readPreviewDivision();
+    const division = ownDivision ?? preview;
     const rows = division ? await readDivisionBoard(division.divisionId) : [];
     return (
       <div style={{ display: "grid", gap: 14, paddingTop: 8 }}>
@@ -106,19 +123,27 @@ export default async function LeaderboardPage({
             Monthly groups of about 50. Top scouts promote, bottom scouts relegate. Bots are labeled.
           </p>
         </div>
-        {unseen && (
-          <SeasonResultBanner seasonId={unseen.id} kind={unseen.kind} periodKey={unseen.periodKey} />
-        )}
+        {unseenBanner}
         <CompetitionNav current="division" />
-        {division ? (
+        {ownDivision ? (
           <div className="card" style={{ padding: 16 }}>
-            <strong>{division.name}</strong>
+            <strong>{ownDivision.name}</strong>
             <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
-              Rank #{division.rank ?? "—"} of {division.size}
+              Rank #{ownDivision.rank ?? "—"} of {ownDivision.size}
+            </div>
+          </div>
+        ) : preview ? (
+          <div className="card" style={{ padding: 16 }}>
+            <strong>{preview.name}</strong>
+            <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
+              Public preview of the top division · {preview.size} scouts
+              {user ? "" : " · sign in to see your own group"}
             </div>
           </div>
         ) : (
-          <p className="muted">Sign in to see your division.</p>
+          <p className="muted">
+            {boardsReady ? "Divisions open with the monthly season." : "Boards are updating. Check back in a moment."}
+          </p>
         )}
         <SeasonBoardList rows={rows} viewerNickname={user?.nickname} />
       </div>
@@ -145,10 +170,11 @@ export default async function LeaderboardPage({
         </p>
       </div>
 
-      {unseen && (
-        <SeasonResultBanner seasonId={unseen.id} kind={unseen.kind} periodKey={unseen.periodKey} />
-      )}
+      {unseenBanner}
       <CompetitionNav current="all" />
+      {!boardsReady && board.rows.length === 0 ? (
+        <p className="muted">Boards are updating. Check back in a moment.</p>
+      ) : null}
 
       <IndexPanel index={board.index} compact />
 

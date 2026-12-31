@@ -1,15 +1,12 @@
 import { getSessionUser, hitRateLimit } from "@/lib/auth";
 import { createFriendLeague, joinFriendLeague, leaveFriendLeague, LeagueError, listFriendLeagues } from "@/lib/friend-leagues";
 import { isTrustedBrowserWrite, jsonError, readJsonBody } from "@/lib/http";
-import { ensureCompetitionState } from "@/lib/seasons";
-
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   const user = await getSessionUser();
   if (!user) return jsonError("Sign in to see friend leagues", 401);
-  await ensureCompetitionState().catch(() => undefined);
   return Response.json(
     { leagues: await listFriendLeagues(user.id) },
     { headers: { "cache-control": "no-store" } },

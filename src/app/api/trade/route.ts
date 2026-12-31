@@ -36,7 +36,18 @@ export async function POST(request: Request) {
       shares,
       idempotencyKey,
     });
-    return Response.json(result, { headers: { "cache-control": "no-store" } });
+    const { recordPeak } = await import("@/lib/notifications");
+    const { sql } = await import("@/lib/db");
+    const valueRows = await sql<{ portfolio_value: string | number | null; cash: string | number }>(
+      "select portfolio_value, cash from users where id = $1",
+      [user.id],
+    );
+    const totalValue = Number(valueRows[0]?.portfolio_value ?? valueRows[0]?.cash ?? result.cash);
+    const personalBest = await recordPeak(user.id, totalValue).catch(() => false);
+    return Response.json(
+      { ...result, personalBest, profitableSell: side === "sell" && (result.realizedPnl ?? 0) > 0 },
+      { headers: { "cache-control": "no-store" } },
+    );
   } catch (error) {
     if (error instanceof TradeError) return jsonError(error.message, error.status);
     throw error;

@@ -24,14 +24,18 @@ This repo includes `render.yaml` for the web service (Starter) and the Postgres 
 - Start command: `npm start`
 - Health check path: `/healthz`
 - Required env: `DATABASE_URL`
-- Optional env: `API_FOOTBALL_KEY`, `API_FOOTBALL_DAILY_CAP`, `CAREER_BACKFILL_SECRET`, `BOTS_ENABLED` (default true; set `false` to hide labeled bot traders and skip their scheduled trades), `EXTRA_LEAGUES_ENABLED`, `LEAGUE_CALIBRATION_SECRET`
+- Optional env: `API_FOOTBALL_KEY`, `API_FOOTBALL_DAILY_CAP`, `CAREER_BACKFILL_SECRET`, `BOTS_ENABLED` (default true; set `false` to hide labeled bot traders and skip their scheduled trades), `EXTRA_LEAGUES_ENABLED`, `LEAGUE_CALIBRATION_SECRET`, `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY`, `WEB_PUSH_SUBJECT`
 - Optional social sign-in: `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `AUTH_TWITTER_ID`, `AUTH_TWITTER_SECRET`, `AUTH_FACEBOOK_ID`, `AUTH_FACEBOOK_SECRET`. See `docs/oauth-setup.md`.
 - Public site URL: `SITE_URL` (defaults to `https://exchangexi.com`).
 - Render sets `PORT`. The app listens on `0.0.0.0:$PORT`.
 
 `npm start` applies `migrations/*.sql` before the server starts. `API_FOOTBALL_KEY` can be left empty.
 
-Weekly and monthly seasons rank scouts by % return and ignore bonus cash. Friend leagues use invite codes, and monthly divisions of about 50 promote and relegate at season end. Leaderboard pages read precomputed standings.
+Weekly and monthly seasons rank scouts by % return and ignore bonus cash. Friend leagues use invite codes, and monthly divisions of about 50 promote and relegate at season end. Leaderboard pages read precomputed standings. Standings rebuild on boot and after trades or valuations, never on a GET.
+
+Daily scout reveals three real football players aged 21 or under once per user per day. A login streak credits small bonus cash through `cash_ledger` (`bonus`), which stays out of season and leaderboard return. The notification bell lists price moves, stored match events, season results, and streak reminders.
+
+The site is an installable PWA. Web push stays off until `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY`, and `WEB_PUSH_SUBJECT` are set.
 
 The leaderboard includes about 300 labeled computer bots and the Exchange XI Index benchmark. Bots start with 10 play coins (€10M), trade only after launch through the same trade function as humans, respect the same XI slots and 20% cap, and never move prices. Each bot trades 1–2 times per Asia/Jerusalem day; later rounds on the same day log `attempted=0 filled=0` with `daily-quota` skips. They are marked BOT everywhere and are not counted as human users.
 

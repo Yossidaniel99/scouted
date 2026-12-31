@@ -32,6 +32,7 @@ type StandingRow = {
 };
 
 export async function rebuildTraderStandings(): Promise<number> {
+  const started = Date.now();
   const { refreshPortfolioValues } = await import("./portfolio");
   await refreshPortfolioValues();
   const rows = await sql<{
@@ -180,6 +181,7 @@ export async function rebuildTraderStandings(): Promise<number> {
       [new Date().toISOString()],
     );
   });
+  console.log(`[standings] refreshed ${traders.length} traders in ${Date.now() - started}ms`);
   return traders.length;
 }
 
