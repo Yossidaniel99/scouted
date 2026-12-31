@@ -198,6 +198,24 @@ async function bootRefreshLoop(): Promise<void> {
         (error instanceof Error ? error.message : "unknown error"),
     );
   }
+  try {
+    const { runPriceRealignmentOnce } = await import("./price-realignment");
+    const realignment = await runPriceRealignmentOnce();
+    if (realignment.status === "done") {
+      console.log("[realign] completed", JSON.stringify({
+        realigned: realignment.realigned,
+        up: realignment.up,
+        down: realignment.down,
+        skippedHumanHeld: realignment.skippedHumanHeld?.length ?? 0,
+      }));
+    } else if (realignment.status === "skipped-lock") {
+      console.warn("[realign] skipped: background lock busy; will retry on next boot");
+    }
+  } catch (error) {
+    console.error(
+      "[realign] failed: " + (error instanceof Error ? error.message : "unknown error"),
+    );
+  }
   await armNextWake();
   // Keep the first post-deploy page reads off the boot maintenance queue.
   setTimeout(() => {

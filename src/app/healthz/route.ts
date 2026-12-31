@@ -30,9 +30,19 @@ export async function GET(request: Request) {
   ensureRefreshLoop();
   const url = new URL(request.url);
   if (url.searchParams.get("simulate") === "1") {
+    const { socialApiToken, socialRequestAuthorized } = await import("@/lib/social/auth");
+    if (!socialApiToken()) {
+      return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
+    }
+    if (!socialRequestAuthorized(request)) {
+      return new Response("Forbidden", { status: 403, headers: { "cache-control": "no-store" } });
+    }
     try {
       const { cachedNextDailyMoveSimulation } = await import("@/lib/price-move-simulation");
-      return Response.json(await cachedNextDailyMoveSimulation(), {
+      const { readRealignmentReport } = await import("@/lib/price-realignment");
+      const simulation = await cachedNextDailyMoveSimulation();
+      const realignment = await readRealignmentReport().catch(() => null);
+      return Response.json({ ...simulation, realignment }, {
         headers: { "cache-control": "no-store" },
       });
     } catch (error) {
