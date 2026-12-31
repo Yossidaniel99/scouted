@@ -37,7 +37,7 @@ export function AppShell({
             minHeight: 48,
           }}
         >
-          <Link href="/" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <Link href="/" style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
             <span
               aria-hidden
               style={{
@@ -50,13 +50,16 @@ export function AppShell({
                 placeItems: "center",
                 fontWeight: 800,
                 fontSize: 11,
+                flex: "0 0 auto",
               }}
             >
               XI
             </span>
-            <strong style={{ letterSpacing: "-0.03em", fontSize: 18 }}>Exchange XI</strong>
+            <strong className="xi-brand" style={{ letterSpacing: "-0.03em", fontSize: 18 }}>
+              Exchange XI
+            </strong>
           </Link>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
             <nav
               className="desktop-nav"
               style={{ display: "none", gap: 14, color: "var(--muted)", fontSize: 14 }}
@@ -92,9 +95,10 @@ export function AppShell({
                 style={{ color: "var(--gold)", borderColor: "#3a3320", gap: 8 }}
               >
                 <UserAvatar src={user.avatarUrl} name={user.displayName} size={22} />
-                <span title={playMoneyTitle(user.cash)}>
-                  {formatPlayMoney(user.cash)} · {user.displayName}
+                <span className="xi-cash" title={playMoneyTitle(user.cash)}>
+                  {formatPlayMoney(user.cash)}
                 </span>
+                <span className="xi-name">{user.displayName}</span>
               </Link>
             ) : (
               <Link href="/signin" className="chip" data-active="true">

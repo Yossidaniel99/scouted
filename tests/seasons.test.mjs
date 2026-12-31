@@ -43,6 +43,15 @@ test("season return ignores bonus cash added after the snapshot", () => {
     }),
     10,
   );
+  assert.equal(
+    seasonReturnPct({
+      startValue: 10.1,
+      startBonusNet: 0.1,
+      liveValue: 10.1,
+      liveBonusNet: 0.1,
+    }),
+    0,
+  );
 });
 
 async function insertHuman(nickname) {

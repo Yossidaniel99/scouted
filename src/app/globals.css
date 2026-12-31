@@ -485,6 +485,22 @@ select {
   }
 }
 
+.xi-brand {
+  white-space: nowrap;
+}
+
+.xi-name {
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 420px) {
+  .xi-name {
+    display: none;
+  }
+}
+
 .xi-bell strong {
   min-width: 18px;
   height: 18px;

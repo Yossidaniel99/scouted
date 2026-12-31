@@ -108,8 +108,7 @@ export function seasonReturnPct(input: {
   liveBonusNet: number;
 }): number {
   const startEquity = input.startValue - input.startBonusNet;
-  const bonusDuringSeason = input.liveBonusNet - input.startBonusNet;
-  const liveEquity = input.liveValue - bonusDuringSeason;
+  const liveEquity = input.liveValue - input.liveBonusNet;
   if (!(startEquity > 0)) return 0;
   return Math.round(((liveEquity - startEquity) / startEquity) * 10000) / 100;
 }

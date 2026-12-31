@@ -43,8 +43,13 @@ export async function revealDailyScout(
   let ids = existing[0]?.player_ids ?? [];
   let alreadyRevealed = ids.length === 3;
   if (!alreadyRevealed) {
-    const pool = await sql<{ id: string }>(
-      `select id
+    const pool = await sql<{
+      id: string;
+      season_minutes: number | null;
+      season_appearances: number | null;
+      recent_avg_rating: string | number | null;
+    }>(
+      `select id, season_minutes, season_appearances, recent_avg_rating
        from players
        where active = true
          and price_valued = true
@@ -52,14 +57,20 @@ export async function revealDailyScout(
          and merged_into is null
          and age between 15 and 21
          and league_id = any($1::int[])
-         and (season_minutes > 0 or recent_avg_rating is not null or season_appearances > 0)
        order by id asc`,
       [visibleLeagues(extraLeaguesEnabled()).map((league) => league.id)],
     );
-    if (pool.length < 3) {
-      throw new Error("Daily scout needs three priced football players aged 21 or under with stored stats");
+    const withStats = pool.filter(
+      (row) =>
+        (row.season_minutes ?? 0) > 0 ||
+        (row.season_appearances ?? 0) > 0 ||
+        row.recent_avg_rating != null,
+    );
+    const source = withStats.length >= 3 ? withStats : pool;
+    if (source.length < 3) {
+      throw new Error("Daily scout needs three priced football players aged 21 or under");
     }
-    const ranked = [...pool].sort((a, b) => {
+    const ranked = [...source].sort((a, b) => {
       const left = hashSeed(`${userId}:${dayKey}:${a.id}`);
       const right = hashSeed(`${userId}:${dayKey}:${b.id}`);
       return left - right || a.id.localeCompare(b.id);
