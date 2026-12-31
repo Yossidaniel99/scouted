@@ -242,10 +242,24 @@ export function leagueStrengthFor(leagueId: number | null): number {
  * Missing seasons are dropped and the remaining weights are renormalized.
  * Minutes share uses each season's own team matches, so a partial current season stays comparable.
  */
+/** League matches a team must have played before a 0-minute current season counts as unused. */
+export const UNUSED_CURRENT_SEASON_MIN_TEAM_MATCHES = 6;
+
 export function buildSeasonBaseline(slices: Array<SeasonStatSlice | null | undefined>): SeasonBaseline | null {
   const used: Array<{ slice: SeasonStatSlice; weight: number }> = [];
+  const current = slices[0];
+  // A recorded current season with 0 minutes is real evidence of not playing,
+  // but only after the team has played enough matches. Early in the season
+  // everyone can still be on 0, so those zeros stay dropped and older seasons
+  // keep their renormalized weights. A missing current slice is not a recorded zero.
+  const keepUnusedCurrent =
+    !!current &&
+    current.minutes <= 0 &&
+    current.teamPlayed != null &&
+    current.teamPlayed >= UNUSED_CURRENT_SEASON_MIN_TEAM_MATCHES;
   slices.forEach((slice, i) => {
-    if (!slice || slice.minutes <= 0) return;
+    if (!slice) return;
+    if (slice.minutes <= 0 && !(i === 0 && keepUnusedCurrent)) return;
     const weight = SEASON_BASELINE_WEIGHTS[i] ?? 0;
     if (weight <= 0) return;
     used.push({ slice, weight });

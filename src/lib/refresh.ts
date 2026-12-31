@@ -190,8 +190,10 @@ async function bootRefreshLoop(): Promise<void> {
     );
     scheduleRetry();
   }
+  let bootValuationOk = false;
   try {
     await publishDailyValuations();
+    bootValuationOk = true;
   } catch (error) {
     console.error(
       "[price-history] recording failed: " +
@@ -199,8 +201,24 @@ async function bootRefreshLoop(): Promise<void> {
     );
   }
   try {
-    const { runPriceRealignmentOnce } = await import("./price-realignment");
+    const { runPriceRealignmentOnce, runCorrectedTargetRealignmentOnce } = await import("./price-realignment");
     const realignment = await runPriceRealignmentOnce();
+    const corrected = bootValuationOk
+      ? await runCorrectedTargetRealignmentOnce()
+      : { key: "price_realign_corrected_targets_v1", status: "skipped-lock" as const };
+    if (!bootValuationOk) {
+      console.warn("[realign] corrected-targets deferred until valuations succeed");
+    }
+    if (corrected.status === "done") {
+      console.log("[realign] corrected-targets completed", JSON.stringify({
+        realigned: corrected.realigned,
+        up: corrected.up,
+        down: corrected.down,
+        skippedHumanHeld: corrected.skippedHumanHeld ?? [],
+      }));
+    } else if (corrected.status === "skipped-lock") {
+      console.warn("[realign] corrected-targets skipped: background lock busy; will retry on next boot");
+    }
     if (realignment.status === "done") {
       console.log("[realign] completed", JSON.stringify({
         realigned: realignment.realigned,
