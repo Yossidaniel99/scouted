@@ -22,9 +22,15 @@ function jerusalemDate(now = new Date()): string {
   return now.toLocaleDateString("en-CA", { timeZone: "Asia/Jerusalem" });
 }
 
+let botsSeedDone = false;
+
 export async function seedBotsIfNeeded(): Promise<{ created: number; total: number }> {
+  if (botsSeedDone) {
+    return { created: 0, total: await countBots() };
+  }
   if (!botsEnabled()) {
     const total = await countBots();
+    botsSeedDone = true;
     return { created: 0, total };
   }
 
@@ -104,6 +110,7 @@ export async function seedBotsIfNeeded(): Promise<{ created: number; total: numb
     );
   }
 
+  botsSeedDone = true;
   return { created, total: await countBots() };
 }
 

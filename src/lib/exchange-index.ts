@@ -6,6 +6,7 @@ function visibleLeagueIds(): number[] {
   return visibleLeagues(extraLeaguesEnabled()).map((league) => league.id);
 }
 import { round2 } from "./format";
+import { invalidateMarketCache, readMarketCache, writeMarketCache } from "./market-cache";
 
 export const INDEX_METHOD = "equal_weight_chain";
 export const INDEX_REBASE_LEVEL = 100;
@@ -153,6 +154,7 @@ async function writeIndexPoint(
 }
 
 export async function rebuildIndexHistory(): Promise<IndexSnapshot> {
+  invalidateMarketCache();
   const dates = await historyDates();
   if (dates.length === 0) {
     const live = await loadLivePrices();
@@ -163,12 +165,19 @@ export async function rebuildIndexHistory(): Promise<IndexSnapshot> {
   }
 
   await withTransaction(async (tx) => {
+    await tx.query("select pg_advisory_xact_lock(7272746)");
     await tx.query("delete from index_history");
     let prevPrices = await queryPricesForDate(tx, dates[0]!);
     let level = INDEX_REBASE_LEVEL;
     await tx.query(
       `insert into index_history (index_date, level, daily_return_pct, constituent_count, method)
-       values ($1::date, $2, 0, $3, $4)`,
+       values ($1::date, $2, 0, $3, $4)
+       on conflict (index_date) do update set
+         level = excluded.level,
+         daily_return_pct = excluded.daily_return_pct,
+         constituent_count = excluded.constituent_count,
+         method = excluded.method,
+         recorded_at = now()`,
       [dates[0], level, prevPrices.size, INDEX_METHOD],
     );
     for (let i = 1; i < dates.length; i += 1) {
@@ -177,7 +186,13 @@ export async function rebuildIndexHistory(): Promise<IndexSnapshot> {
       level = step.level;
       await tx.query(
         `insert into index_history (index_date, level, daily_return_pct, constituent_count, method)
-         values ($1::date, $2, $3, $4, $5)`,
+         values ($1::date, $2, $3, $4, $5)
+         on conflict (index_date) do update set
+           level = excluded.level,
+           daily_return_pct = excluded.daily_return_pct,
+           constituent_count = excluded.constituent_count,
+           method = excluded.method,
+           recorded_at = now()`,
         [dates[i], level, step.dailyReturnPct, step.count, INDEX_METHOD],
       );
       prevPrices = currPrices;
@@ -188,6 +203,7 @@ export async function rebuildIndexHistory(): Promise<IndexSnapshot> {
 }
 
 export async function refreshIndexHistory(): Promise<IndexSnapshot> {
+  invalidateMarketCache();
   const existing = await sql<{ cnt: string | number }>(
     "select count(*) as cnt from index_history",
   ).catch(() => [{ cnt: 0 }]);
@@ -261,6 +277,8 @@ async function loadPricesForDate(date: string): Promise<PriceMap> {
 }
 
 export async function readIndexSnapshot(): Promise<IndexSnapshot> {
+  const cached = readMarketCache<IndexSnapshot>("index-snapshot");
+  if (cached) return cached;
   const rows = await sql<{
     index_date: string | Date;
     level: string | number;
@@ -313,14 +331,14 @@ export async function readIndexSnapshot(): Promise<IndexSnapshot> {
     });
   }
 
-  return {
+  return writeMarketCache("index-snapshot", {
     level: round2(level),
     rebaseDate: series[0]!.date,
     latestDate,
     returnPct: indexReturnPct(INDEX_REBASE_LEVEL, level),
     series: chartSeries,
     method: INDEX_METHOD,
-  };
+  }, 15_000);
 }
 
 export async function indexLevelOnOrBefore(date: string): Promise<number | null> {
@@ -350,9 +368,17 @@ export async function userVsIndex(input: {
 } | null> {
   const snapshot = await readIndexSnapshot();
   if (!snapshot.rebaseDate) return null;
-  const startDate = laterDate(dateOnly(input.startedAt), await indexBaselineDate());
-  const startLevel = (await indexLevelOnOrBefore(startDate)) ?? INDEX_REBASE_LEVEL;
-  const indexRet = indexReturnPct(startLevel, snapshot.level);
+  const startDate = laterDate(dateOnly(input.startedAt), snapshot.rebaseDate);
+  // Rebase-day members share the published index baseline of 100, not the
+  // already-moved level stored later that same day.
+  const startLevel =
+    startDate <= snapshot.rebaseDate
+      ? INDEX_REBASE_LEVEL
+      : ((await indexLevelOnOrBefore(startDate)) ?? INDEX_REBASE_LEVEL);
+  const indexRet =
+    startDate <= snapshot.rebaseDate
+      ? snapshot.returnPct
+      : indexReturnPct(startLevel, snapshot.level);
   const compared = vsIndex(input.userReturnPct, indexRet);
   return {
     indexReturnPct: indexRet,

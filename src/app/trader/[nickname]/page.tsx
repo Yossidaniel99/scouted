@@ -7,7 +7,6 @@ import { TraderAvatar } from "@/components/TraderAvatar";
 import { VsIndexCard } from "@/components/VsIndexCard";
 import { BOT_BADGE_EXPLANATION } from "@/lib/bots-enabled";
 import { seedBotsIfNeeded } from "@/lib/bots";
-import { ensureIndexHistory } from "@/lib/exchange-index";
 import { formatPct, formatShares, STARTING_CASH } from "@/lib/format";
 import { getPublicTrader } from "@/lib/portfolio";
 
@@ -20,7 +19,6 @@ export default async function TraderProfilePage({
 }) {
   const { nickname } = await params;
   await seedBotsIfNeeded().catch(() => undefined);
-  await ensureIndexHistory().catch(() => undefined);
   const trader = await getPublicTrader(decodeURIComponent(nickname));
   if (!trader) notFound();
 

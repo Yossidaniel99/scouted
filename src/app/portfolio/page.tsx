@@ -10,7 +10,6 @@ import { enabledOAuthProviders } from "@/lib/oauth-providers";
 import { formatPct } from "@/lib/market";
 import { formatPlayMoney, formatShares, STARTING_CASH } from "@/lib/format";
 import { Money } from "@/components/Money";
-import { ensureIndexHistory } from "@/lib/exchange-index";
 import { getPortfolio } from "@/lib/portfolio";
 
 export default async function PortfolioPage() {
@@ -27,7 +26,6 @@ export default async function PortfolioPage() {
     );
   }
 
-  await ensureIndexHistory().catch(() => undefined);
   const portfolio = await getPortfolio(user.id);
   if (!portfolio) {
     return <p>Could not load this portfolio.</p>;

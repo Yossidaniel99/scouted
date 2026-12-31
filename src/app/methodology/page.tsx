@@ -1,12 +1,12 @@
 import Link from "next/link";
 import { MODEL_COEF, MODEL_META } from "@/lib/valuation";
-import { ensureIndexHistory, INDEX_METHOD } from "@/lib/exchange-index";
+import { INDEX_METHOD, readIndexSnapshot } from "@/lib/exchange-index";
 import { formatPct } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 
 export default async function MethodologyPage() {
-  const index = await ensureIndexHistory();
+  const index = await readIndexSnapshot();
   return (
     <div style={{ display: "grid", gap: 16, paddingTop: 8 }}>
       <Link href="/market" className="muted" style={{ fontSize: 13 }}>
