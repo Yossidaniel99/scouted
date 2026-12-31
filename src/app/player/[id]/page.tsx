@@ -10,7 +10,7 @@ import { formatPlayMoney, formatPct } from "@/lib/format";
 import { getMergedPlayerRedirect, getPlayerDetailById } from "@/lib/market-db";
 import { isVisibleLeague } from "@/lib/club-meta";
 import { extraLeaguesEnabled } from "@/lib/extra-leagues-flag";
-import type { DailyValuationResult } from "@/lib/valuation";
+import { MODEL_META, type DailyValuationResult } from "@/lib/valuation";
 import { isMediaEnabled } from "@/lib/media-flag";
 import { formatPlayerAge } from "@/lib/player-age";
 import { getNewsFeed, newsForPlayer } from "@/lib/news";
@@ -263,8 +263,11 @@ export default async function PlayerPage({
             <StatTile label="Model Target (T)" value={formatPlayMoney(breakdown.targetPrice)} />
           </div>
           <div className="muted" style={{ fontSize: 12, lineHeight: 1.5 }}>
-            Model {breakdown.modelVersion} · T = V × P(form) × N(news) · daily price moves
-            to T, capped at ±6%/day{breakdown.capped ? " (cap applied today)" : ""}.
+            Model {breakdown.modelVersion} · T = V × P(form) × N(news) ·{" "}
+            {breakdown.dailyGapFraction == null ? "from the next daily price update, " : ""}
+            daily price closes {Math.round((breakdown.dailyGapFraction ?? MODEL_META.dailyGapFraction) * 100)}% of the
+            remaining gap to T (and snaps to T when under {MODEL_META.dailySnapGapPct}% remains), capped at
+            ±{MODEL_META.dailyMoveCapPct}%/day{breakdown.capped ? " (cap applied today)" : ""}.
             No demand factor, no simulated drift.
           </div>
         </div>

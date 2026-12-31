@@ -89,10 +89,11 @@ test("formFactor is capped at ±10% and newsFactor decays with 3-day half-life c
   assert.ok(Math.abs(news.detail.deltaPct - 1.0) < 0.05, `Expected ~1.0% after 3-day half-life, got ${news.detail.deltaPct}`);
 });
 
-test("stepDailyPrice moves to target and caps daily move at ±6%", () => {
+test("stepDailyPrice moves toward target and caps daily move at ±6%", () => {
   const mild = stepDailyPrice(100, 104);
-  assert.equal(mild.dailyPrice, 104);
+  assert.equal(mild.dailyPrice, 101.2);
   assert.equal(mild.capped, false);
+  assert.equal(stepDailyPrice(100, 104, { legacy: true }).dailyPrice, 104);
 
   const hugeUp = stepDailyPrice(100, 200);
   assert.equal(hugeUp.dailyPrice, 106);

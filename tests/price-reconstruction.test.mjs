@@ -78,7 +78,7 @@ test("reconstruction respects the ±6% daily cap and the rounding fix", () => {
     const prev = result.points[i - 1].price;
     const next = result.points[i].price;
     // Rescaled points keep 4 decimals; the capped step must still land on the same price.
-    const stepped = stepDailyPrice(prev, next);
+    const stepped = stepDailyPrice(prev, next, { legacy: true });
     assert.ok(Math.abs(stepped.dailyPrice - next) <= 0.0101, `${prev} -> ${next}, stepped ${stepped.dailyPrice}`);
   }
 });

@@ -32,7 +32,7 @@ import { extraLeaguesEnabled } from "./extra-leagues-flag";
 import { loadCalibratedLeagueStrengths } from "./league-calibration";
 import { asNumber, sql, withTransaction } from "./db";
 import { getNewsFeed } from "./news";
-import { buildSeasonBaseline, evaluatePlayerDaily, MODEL_META, stepDailyPrice, MODEL_ROLLOUT_DAYS, type PriceReset, type RecentFormInput, type SeasonStatSlice, type SourcedNewsInput } from "./valuation";
+import { buildSeasonBaseline, evaluatePlayerDaily, MODEL_META, stepDailyPrice, usesLegacyDailyMove, MODEL_ROLLOUT_DAYS, type PriceReset, type RecentFormInput, type SeasonStatSlice, type SourcedNewsInput } from "./valuation";
 import { loadPriorSeasonStatsIfNeeded } from "./prior-seasons";
 import { repairDisplayedQuotesFromHistory } from "./quote-repair";
 import { dayKeyInZone } from "./day-key";
@@ -1868,6 +1868,7 @@ async function publishDailyValuationsNow(
               ? asNumber(p.current_price)
               : null;
 
+    const legacyDailyMove = usesLegacyDailyMove(asOfDate, today?.factors, today != null);
     const evalRes = evaluatePlayerDaily({
       modelInput: {
         age: resolvePlayerAge({
@@ -1919,6 +1920,7 @@ async function publishDailyValuationsNow(
       newsItems: newsByPid.get(p.id) ?? [],
       prevPrice,
       asOfDate,
+      legacyDailyMove,
     });
 
     const prelaunchReset = (process.env.PRELAUNCH_RESET_ON_MODEL_CHANGE ?? "true").toLowerCase() !== "false";
@@ -1966,7 +1968,7 @@ async function publishDailyValuationsNow(
       const progress = Math.min(1, days / MODEL_ROLLOUT_DAYS);
       const phasedTarget = Math.round((rolloutFrom + (evalRes.targetPrice - rolloutFrom) * progress) * 100) / 100;
       const fromPrice = prevPrice ?? asNumber(p.current_price);
-      const stepped = stepDailyPrice(fromPrice, phasedTarget);
+      const stepped = stepDailyPrice(fromPrice, phasedTarget, { legacy: legacyDailyMove });
       evalRes.dailyPrice = stepped.dailyPrice;
       evalRes.rawNextPrice = stepped.rawNextPrice;
       evalRes.capped = stepped.capped;

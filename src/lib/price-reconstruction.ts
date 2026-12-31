@@ -112,7 +112,8 @@ export function reconcileSeriesToJoinPrice(
 }
 
 /**
- * Replay the current daily valuation model over point-in-time inputs.
+ * Replay the daily valuation model over point-in-time inputs, using the
+ * original direct-to-target daily step so reconstructed history is unchanged.
  * Missing inputs must already have been carried forward by the caller.
  * The first day opens at the model target, matching a first live valuation.
  */
@@ -131,6 +132,7 @@ export function reconstructDailySeries(input: {
       newsItems: day.newsItems ?? [],
       prevPrice,
       asOfDate: day.date,
+      legacyDailyMove: true,
     });
     const price = evalRes.dailyPrice;
     points.push({
