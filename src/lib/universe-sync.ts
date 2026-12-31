@@ -1578,6 +1578,18 @@ async function publishDailyValuationsNow(
 ): Promise<{ valued: number }> {
   await seedLegacyPlayersIfNeeded();
   try {
+    const { reconcileClubsFromLatestFixtures } = await import("./club-assignment");
+    const clubs = await reconcileClubsFromLatestFixtures();
+    if (clubs.corrected > 0) {
+      await sql(
+        "insert into game_meta (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value",
+        ["club_assignment_from_latest_fixture_v1", JSON.stringify({ corrected: clubs.corrected, examples: clubs.examples.slice(0, 12), at: new Date().toISOString() })],
+      ).catch(() => undefined);
+    }
+  } catch (error) {
+    console.warn("[club] reconciliation failed:", error instanceof Error ? error.message : String(error));
+  }
+  try {
     const repaired = await repairInvalidPlayerAges(asOfDate);
     if (repaired.repaired > 0) {
       console.log(
