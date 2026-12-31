@@ -8,6 +8,8 @@ import { VsIndexCard } from "@/components/VsIndexCard";
 import { BOT_BADGE_EXPLANATION } from "@/lib/bots-enabled";
 import { formatPct, formatShares, STARTING_CASH } from "@/lib/format";
 import { getPublicTrader } from "@/lib/portfolio";
+import { sql } from "@/lib/db";
+import { readTraderBadges } from "@/lib/seasons";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +21,11 @@ export default async function TraderProfilePage({
   const { nickname } = await params;
   const trader = await getPublicTrader(decodeURIComponent(nickname));
   if (!trader) notFound();
+  const idRows = await sql<{ id: string | number }>(
+    "select id from users where nickname_normalized = $1 limit 1",
+    [trader.nickname.toLowerCase()],
+  );
+  const badges = idRows[0] ? await readTraderBadges(Number(idRows[0].id)).catch(() => []) : [];
 
   return (
     <div style={{ display: "grid", gap: 16, paddingTop: 8 }}>
@@ -69,6 +76,19 @@ export default async function TraderProfilePage({
           Cash <Money coins={trader.cash} /> · Shares <Money coins={trader.holdingsValue} />
         </div>
       </div>
+
+      {badges.length > 0 && (
+        <section className="card" style={{ padding: 16, display: "grid", gap: 8 }}>
+          <strong>Trophies</strong>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {badges.map((badge) => (
+              <span key={`${badge.badgeKey}-${badge.awardedAt}`} className="chip" data-active="true">
+                🏆 {badge.label}
+              </span>
+            ))}
+          </div>
+        </section>
+      )}
 
       <VsIndexCard vsIndex={trader.vsIndex} title={trader.isBot ? "Bot vs Index" : "You vs Index"} />
 

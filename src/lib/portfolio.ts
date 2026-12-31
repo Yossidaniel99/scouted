@@ -4,7 +4,7 @@ import { round2, round6, STARTING_CASH } from "./format";
 import { seedLegacyPlayersIfNeeded } from "./universe-sync";
 import { botsEnabled } from "./bots-enabled";
 import { personaLabel } from "./bot-roster";
-import { userVsIndex, type IndexSnapshot, readIndexSnapshot } from "./exchange-index";
+import { userVsIndex, type IndexSnapshot } from "./exchange-index";
 import type { PositionGroup } from "./club-meta";
 import {
   assignLineup,
@@ -277,20 +277,6 @@ export async function getPortfolio(userId: number): Promise<PortfolioView | null
   };
 }
 
-type RankedTrader = {
-  id: number;
-  nickname: string;
-  displayName: string;
-  isBot: boolean;
-  persona: string | null;
-  avatarSeed: string | null;
-  photoUpdatedAt: string | Date | null;
-  createdAt: string;
-  totalValue: number;
-  pnl: number;
-  pnlPct: number;
-};
-
 export async function refreshPortfolioValues(userId?: number): Promise<void> {
   if (userId != null) {
     await sql(
@@ -323,72 +309,6 @@ export async function refreshPortfolioValues(userId?: number): Promise<void> {
   invalidateMarketCache();
 }
 
-async function loadRankedTraders(sort: LeaderboardSort): Promise<RankedTrader[]> {
-  const cacheKey = `leaderboard-ranked:${sort}:${botsEnabled() ? "bots" : "nobots"}`;
-  const cached = readMarketCache<RankedTrader[]>(cacheKey);
-  if (cached) return cached;
-  const includeBots = botsEnabled();
-  const rows = await sql<{
-    id: string | number;
-    nickname: string;
-    display_name: string | null;
-    is_bot: boolean;
-    bot_persona: string | null;
-    avatar_seed: string | null;
-    created_at: string | Date;
-    photo_updated_at: string | Date | null;
-    total_value: string | number;
-  }>(
-    `select
-       u.id,
-       u.nickname,
-       u.display_name,
-       u.is_bot,
-       u.bot_persona,
-       u.avatar_seed,
-       u.created_at,
-       p.updated_at as photo_updated_at,
-       coalesce(
-         u.portfolio_value,
-         round((u.cash + coalesce(sum(h.shares * pl.current_price), 0))::numeric, 6)
-       ) as total_value
-     from users u
-     left join holdings h on h.user_id = u.id and u.portfolio_value is null
-     left join players pl on pl.id = h.player_id
-     left join profile_photos p on p.user_id = u.id
-     where (u.is_house = false or u.is_bot = true)
-       and u.deleted_at is null
-     group by u.id, u.nickname, u.display_name, u.is_bot, u.bot_persona, u.avatar_seed, u.cash, u.created_at, u.portfolio_value, p.updated_at`,
-  );
-
-  const traders = rows
-    .filter((row) => includeBots || !row.is_bot)
-    .map((row) => {
-      const totalValue = round6(asNumber(row.total_value));
-      const pnl = round6(totalValue - STARTING_CASH);
-      return {
-        id: asNumber(row.id),
-        nickname: row.nickname,
-        displayName: row.is_bot ? row.nickname : row.display_name || row.nickname,
-        isBot: row.is_bot,
-        persona: row.bot_persona,
-        avatarSeed: row.avatar_seed,
-        photoUpdatedAt: row.photo_updated_at,
-        createdAt: iso(row.created_at),
-        totalValue,
-        pnl,
-        pnlPct: round2((pnl / STARTING_CASH) * 100),
-      };
-    });
-
-  traders.sort((a, b) => {
-    const primary = sort === "return" ? b.pnlPct - a.pnlPct : b.totalValue - a.totalValue;
-    if (primary !== 0) return primary;
-    return a.createdAt.localeCompare(b.createdAt) || a.nickname.localeCompare(b.nickname);
-  });
-  return writeMarketCache(cacheKey, traders, 15_000);
-}
-
 export async function getLeaderboard(options?: {
   filter?: LeaderboardFilter;
   sort?: LeaderboardSort;
@@ -397,71 +317,14 @@ export async function getLeaderboard(options?: {
   viewerNickname?: string | null;
 }): Promise<LeaderboardView> {
   await seedLegacyPlayersIfNeeded();
-  const filter = options?.filter ?? "all";
-  const sort = options?.sort ?? "value";
-  const pageSize = options?.pageSize ?? 50;
-  const page = Math.max(1, options?.page ?? 1);
-  const ranked = await loadRankedTraders(sort);
-
-  const humans = ranked.filter((row) => !row.isBot);
-  const humanRankByName = new Map(humans.map((row, index) => [row.nickname, index + 1]));
-
-  const filtered =
-    filter === "humans"
-      ? ranked.filter((row) => !row.isBot)
-      : filter === "bots"
-        ? ranked.filter((row) => row.isBot)
-        : ranked;
-
-  const start = (page - 1) * pageSize;
-  const slice = filtered.slice(start, start + pageSize);
-  const rows: LeaderboardRow[] = slice.map((row, index) => ({
-    rank: start + index + 1,
-    humanRank: row.isBot ? null : (humanRankByName.get(row.nickname) ?? null),
-    nickname: row.nickname,
-    displayName: row.displayName,
-    avatarUrl: row.isBot
-      ? null
-      : avatarUrlFor(row.id, row.photoUpdatedAt ?? row.displayName),
-    totalValue: row.totalValue,
-    pnl: row.pnl,
-    pnlPct: row.pnlPct,
-    isBot: row.isBot,
-    persona: row.persona,
-    personaLabel: row.isBot ? personaLabel(row.persona) : null,
-    avatarSeed: row.avatarSeed,
-  }));
-
-  let viewer: LeaderboardView["viewer"] = null;
-  if (options?.viewerNickname) {
-    const overallIndex = ranked.findIndex((row) => row.nickname === options.viewerNickname);
-    const humanIndex = humans.findIndex((row) => row.nickname === options.viewerNickname);
-    if (overallIndex >= 0 && humanIndex >= 0) {
-      const me = ranked[overallIndex]!;
-      const next = overallIndex > 0 ? ranked[overallIndex - 1]! : null;
-      viewer = {
-        nickname: me.nickname,
-        rank: overallIndex + 1,
-        humanRank: humanIndex + 1,
-        totalValue: me.totalValue,
-        gapToNext: next ? round6(next.totalValue - me.totalValue) : null,
-        nextNickname: next?.nickname ?? null,
-        nextIsBot: next?.isBot ?? false,
-      };
-    }
+  const { standingsAreReady, readLeaderboardFromStandings } = await import("./standings");
+  const { ensureCompetitionState } = await import("./seasons");
+  if (!(await standingsAreReady())) {
+    await ensureCompetitionState();
   }
-
-  return {
-    rows,
-    total: filtered.length,
-    page,
-    pageSize,
-    filter,
-    sort,
-    index: await readIndexSnapshot(),
-    viewer,
-  };
+  return readLeaderboardFromStandings(options);
 }
+
 
 export async function getPublicTrader(nickname: string): Promise<PublicTraderView | null> {
   await seedLegacyPlayersIfNeeded();
@@ -495,19 +358,21 @@ export async function getPublicTrader(nickname: string): Promise<PublicTraderVie
   if (user.is_bot && !botsEnabled()) return null;
 
   const userId = asNumber(user.id);
-  const [holdings, trades, ranked] = await Promise.all([
+  const [holdings, trades] = await Promise.all([
     loadHoldings(userId),
     loadTrades(userId, 40),
-    loadRankedTraders("value"),
   ]);
   const cash = asNumber(user.cash);
   const holdingsValue = round6(holdings.reduce((sum, row) => sum + row.value, 0));
   const totalValue = round6(cash + holdingsValue);
   const pnl = round6(totalValue - STARTING_CASH);
   const pnlPct = round2((pnl / STARTING_CASH) * 100);
-  const rankIndex = ranked.findIndex((row) => row.nickname === user.nickname);
-  const humans = ranked.filter((row) => !row.isBot);
-  const humanIndex = humans.findIndex((row) => row.nickname === user.nickname);
+  const { standingsAreReady, readStandingRank } = await import("./standings");
+  const { ensureCompetitionState } = await import("./seasons");
+  if (!(await standingsAreReady())) {
+    await ensureCompetitionState();
+  }
+  const standing = await readStandingRank(user.nickname);
 
   return writeMarketCache(cacheKey, {
     nickname: user.nickname,
@@ -528,8 +393,8 @@ export async function getPublicTrader(nickname: string): Promise<PublicTraderVie
     holdings,
     trades,
     vsIndex: await userVsIndex({ startedAt: user.created_at, userReturnPct: pnlPct }),
-    rank: rankIndex >= 0 ? rankIndex + 1 : null,
-    humanRank: user.is_bot ? null : humanIndex >= 0 ? humanIndex + 1 : null,
+    rank: standing.rank,
+    humanRank: standing.humanRank,
     formation: parseFormation(user.formation),
     lineup: assignLineup(holdings, parseFormation(user.formation)),
   }, 15_000);

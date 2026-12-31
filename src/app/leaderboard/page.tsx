@@ -13,6 +13,17 @@ import {
   type LeaderboardSort,
 } from "@/lib/portfolio";
 import { ensureRefreshLoop } from "@/lib/refresh";
+import { CompetitionNav } from "@/components/CompetitionNav";
+import { SeasonBoardList } from "@/components/SeasonBoardList";
+import { SeasonResultBanner } from "@/components/SeasonResultBanner";
+import {
+  ensureCompetitionState,
+  readDivisionBoard,
+  readOpenSeason,
+  readSeasonBoard,
+  readUnseenSeasonResult,
+  readUserDivision,
+} from "@/lib/seasons";
 
 export const dynamic = "force-dynamic";
 
@@ -50,10 +61,70 @@ export default async function LeaderboardPage({
   const sort = parseSort(first(sp.sort));
   const pageRaw = Number(first(sp.page));
   const page = Number.isInteger(pageRaw) && pageRaw > 0 ? pageRaw : 1;
+  const boardKind = first(sp.board);
 
   await seedBotsIfNeeded().catch(() => undefined);
+  const { standingsAreReady } = await import("@/lib/standings");
+  if (!(await standingsAreReady().catch(() => false))) {
+    await ensureCompetitionState().catch(() => undefined);
+  }
 
   const user = await getSessionUser();
+  const unseen = user ? await readUnseenSeasonResult(user.id).catch(() => null) : null;
+
+  if (boardKind === "weekly" || boardKind === "monthly") {
+    const season = await readOpenSeason(boardKind);
+    const seasonBoard = season ? await readSeasonBoard(season.id, page, 50) : { rows: [], total: 0 };
+    return (
+      <div style={{ display: "grid", gap: 14, paddingTop: 8 }}>
+        <div>
+          <h1 style={{ margin: 0, letterSpacing: "-0.04em" }}>
+            {boardKind === "weekly" ? "Weekly season" : "Monthly season"}
+          </h1>
+          <p className="muted" style={{ margin: "6px 0 0", lineHeight: 1.5 }}>
+            Ranked by % return this {boardKind === "weekly" ? "week" : "month"}. Bonus cash is excluded.
+            {season ? ` Period ${season.periodKey}.` : ""}
+          </p>
+        </div>
+        {unseen && (
+          <SeasonResultBanner seasonId={unseen.id} kind={unseen.kind} periodKey={unseen.periodKey} />
+        )}
+        <CompetitionNav current={boardKind} />
+        <SeasonBoardList rows={seasonBoard.rows} viewerNickname={user?.nickname} />
+      </div>
+    );
+  }
+
+  if (boardKind === "division") {
+    const division = user ? await readUserDivision(user.id) : null;
+    const rows = division ? await readDivisionBoard(division.divisionId) : [];
+    return (
+      <div style={{ display: "grid", gap: 14, paddingTop: 8 }}>
+        <div>
+          <h1 style={{ margin: 0, letterSpacing: "-0.04em" }}>Division</h1>
+          <p className="muted" style={{ margin: "6px 0 0", lineHeight: 1.5 }}>
+            Monthly groups of about 50. Top scouts promote, bottom scouts relegate. Bots are labeled.
+          </p>
+        </div>
+        {unseen && (
+          <SeasonResultBanner seasonId={unseen.id} kind={unseen.kind} periodKey={unseen.periodKey} />
+        )}
+        <CompetitionNav current="division" />
+        {division ? (
+          <div className="card" style={{ padding: 16 }}>
+            <strong>{division.name}</strong>
+            <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
+              Rank #{division.rank ?? "—"} of {division.size}
+            </div>
+          </div>
+        ) : (
+          <p className="muted">Sign in to see your division.</p>
+        )}
+        <SeasonBoardList rows={rows} viewerNickname={user?.nickname} />
+      </div>
+    );
+  }
+
   const board = await getLeaderboard({
     filter,
     sort,
@@ -73,6 +144,11 @@ export default async function LeaderboardPage({
           Humans and labeled bots share this board. Bots are computer rivals, not people.
         </p>
       </div>
+
+      {unseen && (
+        <SeasonResultBanner seasonId={unseen.id} kind={unseen.kind} periodKey={unseen.periodKey} />
+      )}
+      <CompetitionNav current="all" />
 
       <IndexPanel index={board.index} compact />
 
