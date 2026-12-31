@@ -48,20 +48,103 @@ export function historyChangeFields(points: readonly QuoteHistoryPoint[]): Histo
 }
 
 const CHANGE_SQL = `
-with chart as (
-  select
-    player_id,
-    price_date,
-    price::float8 as price,
-    origin,
-    is_reset,
-    bool_or(origin = 'model_reconstruction') over (partition by player_id) as has_recon,
-    max(price_date) over (partition by player_id) as last_date,
-    min(price_date) over (partition by player_id) as first_date,
-    count(*) over (partition by player_id) as n
-  from merged_quote_history
-  where price > 0
-    and ($1::text is null or player_id = $1)
+with targets as materialized (
+  select pl.id as player_id,
+         coalesce(
+           (select h.price_date
+            from price_history h
+            where h.player_id = pl.id
+              and (h.origin = 'reset'
+                   or (jsonb_typeof(h.factors) = 'object' and h.factors ? 'reset'))
+            order by h.price_date desc
+            limit 1),
+           (select h.price_date
+            from price_history h
+            where h.player_id = pl.id
+            order by h.price_date asc
+            limit 1)
+         ) as join_date
+  from players pl
+  where pl.id = any($1::text[])
+),
+bounds as materialized (
+  select t.player_id, t.join_date,
+         exists (
+           select 1 from price_reconstruction r
+           where r.player_id = t.player_id
+             and (t.join_date is null or r.price_date < t.join_date)
+             and r.price > 0
+         ) as has_recon,
+         greatest(
+           (select h.price_date from price_history h
+            where h.player_id = t.player_id and h.price_date >= t.join_date and h.price > 0
+            order by h.price_date desc limit 1),
+           (select r.price_date from price_reconstruction r
+            where r.player_id = t.player_id
+              and (t.join_date is null or r.price_date < t.join_date)
+              and r.price > 0
+            order by r.price_date desc limit 1)
+         ) as last_date
+  from targets t
+),
+selected as materialized (
+  select distinct on (b.player_id, s.price_date)
+         b.player_id, s.price_date, s.price::float8 as price, s.origin, s.is_reset,
+         b.has_recon, b.last_date
+  from bounds b
+  cross join lateral (
+    (select h.price_date, h.price, h.origin,
+            (h.origin = 'reset' or (jsonb_typeof(h.factors) = 'object' and h.factors ? 'reset')) as is_reset
+     from price_history h
+     where h.player_id = b.player_id and h.price_date >= b.join_date and h.price > 0
+     order by h.price_date desc limit 14)
+    union all
+    (select r.price_date, r.price, 'model_reconstruction'::text, false
+     from price_reconstruction r
+     where r.player_id = b.player_id
+       and (b.join_date is null or r.price_date < b.join_date) and r.price > 0
+     order by r.price_date desc limit 14)
+    union all
+    (select h.price_date, h.price, h.origin,
+            (h.origin = 'reset' or (jsonb_typeof(h.factors) = 'object' and h.factors ? 'reset'))
+     from price_history h
+     where h.player_id = b.player_id and h.price_date >= b.join_date and h.price > 0
+       and not (h.origin = 'reset' or (jsonb_typeof(h.factors) = 'object' and h.factors ? 'reset'))
+     order by h.price_date desc limit 8)
+    union all
+    (select h.price_date, h.price, h.origin,
+            (h.origin = 'reset' or (jsonb_typeof(h.factors) = 'object' and h.factors ? 'reset'))
+     from price_history h
+     where h.player_id = b.player_id and h.price_date >= b.join_date and h.price > 0
+     order by h.price_date asc limit 1)
+    union all
+    (select r.price_date, r.price, 'model_reconstruction'::text, false
+     from price_reconstruction r
+     where r.player_id = b.player_id
+       and (b.join_date is null or r.price_date < b.join_date) and r.price > 0
+     order by r.price_date asc limit 1)
+    union all
+    (select h.price_date, h.price, h.origin,
+            (h.origin = 'reset' or (jsonb_typeof(h.factors) = 'object' and h.factors ? 'reset'))
+     from price_history h
+     where h.player_id = b.player_id and h.price_date >= b.join_date and h.price > 0
+       and h.price_date <= b.last_date - 30
+     order by h.price_date desc limit 1)
+    union all
+    (select r.price_date, r.price, 'model_reconstruction'::text, false
+     from price_reconstruction r
+     where r.player_id = b.player_id
+       and (b.join_date is null or r.price_date < b.join_date) and r.price > 0
+       and r.price_date <= b.last_date - 30
+     order by r.price_date desc limit 1)
+  ) s (price_date, price, origin, is_reset)
+  order by b.player_id, s.price_date
+),
+chart as materialized (
+  select selected.*,
+         min(price_date) over (partition by player_id) as first_date,
+         count(*) over (partition by player_id) as n
+  from selected
 ),
 last_pts as (
   select distinct on (player_id)
@@ -249,7 +332,20 @@ where p.id = c.id
 
 /** Recompute stored 7d/30d fields, weekly %, daily % and spark in Postgres. */
 export async function refreshHistoryChangeFields(playerId?: string | null): Promise<number> {
-  await sql(CHANGE_SQL, [playerId ?? null]);
+  if (playerId != null) {
+    await sql(CHANGE_SQL, [[playerId]]);
+  } else {
+    let cursor: string | null = null;
+    for (;;) {
+      const batch: { id: string }[] = await sql<{ id: string }>(
+        "select id from players where ($1::text is null or id > $1) order by id limit 500",
+        [cursor],
+      );
+      if (batch.length === 0) break;
+      cursor = batch[batch.length - 1]!.id;
+      await sql(CHANGE_SQL, [batch.map((player) => player.id)]);
+    }
+  }
   const rows = await sql<{ cnt: string | number }>(
     `select count(*) as cnt from players
      where ($1::text is null or id = $1)`,
