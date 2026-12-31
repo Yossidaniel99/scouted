@@ -5,4 +5,4 @@ export function botsEnabled(): boolean {
 }
 
 export const BOT_BADGE_EXPLANATION =
-  "BOT — a computer-controlled rival, not a real person. It started with 10,000 play coins and trades at the same published prices and limits as human scouts. Bot trades do not move prices.";
+  "BOT — a computer-controlled rival, not a real person. It started with €10B play money (10,000 coins at €1M per coin) and trades at the same published prices and limits as human scouts. Bot trades do not move prices.";

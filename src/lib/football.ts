@@ -1,10 +1,8 @@
 import { sql } from "./db";
+import { countedApiFootballFetch } from "./api-football-client";
 import {
   canSpendApiFootball,
-  noteApiFootballHeaders,
-  recordApiFootballRequest,
   remainingApiFootballBudget,
-  waitForApiFootballSlot,
 } from "./api-football-usage";
 import { foldName, readCache, writeCache } from "./cache";
 import { envUrl, fetchWithTimeout } from "./external-fetch";
@@ -1406,13 +1404,9 @@ async function apiGet<T>(path: string): Promise<T> {
     if (!(await canSpendApiFootball(1))) {
       throw new Error("API-Football daily request cap reached");
     }
-    await waitForApiFootballSlot();
-    await recordApiFootballRequest();
     try {
-      const response = await fetchWithTimeout(apiFootballBase() + path, {
-        headers: { "x-apisports-key": key },
-      });
-      noteApiFootballHeaders(response.headers);
+      const response = await countedApiFootballFetch(path);
+      if (!response) throw new Error("API-Football daily request cap reached");
       if (response.status === 429) {
         lastError = new Error("HTTP 429");
         await sleep(1500 * (attempt + 1));
@@ -1454,10 +1448,6 @@ function sportsDbBase(): string {
     "THESPORTSDB_BASE_URL",
     "https://www.thesportsdb.com/api/v1/json/123",
   );
-}
-
-function apiFootballBase(): string {
-  return envUrl("API_FOOTBALL_BASE_URL", "https://v3.football.api-sports.io");
 }
 
 type SportsEvent = {

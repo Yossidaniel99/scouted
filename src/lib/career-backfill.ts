@@ -1,9 +1,7 @@
+import { countedApiFootballFetch } from "./api-football-client";
 import {
   canSpendApiFootball,
-  noteApiFootballHeaders,
-  recordApiFootballRequest,
   remainingApiFootballBudget,
-  waitForApiFootballSlot,
 } from "./api-football-usage";
 import {
   careerBackfillBudget,
@@ -14,7 +12,6 @@ import { rebuildCareerValuesForPlayer } from "./career-store";
 import { parseTransferFeeMillions } from "./career-value";
 import { TRADEABLE_LEAGUE_BY_ID } from "./club-meta";
 import { asNumber, sql, withAdvisoryLock } from "./db";
-import { envUrl, fetchWithTimeout } from "./external-fetch";
 import { apiFootballKey } from "./football";
 import { sleep } from "./pool";
 
@@ -59,10 +56,6 @@ type StandingLeague = {
   };
 };
 
-function apiBaseUrl(): string {
-  return envUrl("API_FOOTBALL_BASE_URL", "https://v3.football.api-sports.io").replace(/\/+$/, "");
-}
-
 async function backfillGet<T>(path: string, budgetLeft: { n: number }): Promise<ApiEnvelope<T> | null> {
   const key = apiFootballKey();
   if (!key) return null;
@@ -70,16 +63,10 @@ async function backfillGet<T>(path: string, budgetLeft: { n: number }): Promise<
   for (let attempt = 0; attempt < 4; attempt += 1) {
     if (budgetLeft.n < 1) return null;
     if (!(await canSpendApiFootball(1))) return null;
-    await waitForApiFootballSlot();
-    await recordApiFootballRequest();
     budgetLeft.n -= 1;
     try {
-      const response = await fetchWithTimeout(
-        `${apiBaseUrl()}${path}`,
-        { headers: { "x-apisports-key": key } },
-        18_000,
-      );
-      noteApiFootballHeaders(response.headers);
+      const response = await countedApiFootballFetch(path, 18_000);
+      if (!response) return null;
       if (response.status === 429) {
         lastError = new Error(`API-Football ${path} HTTP 429`);
         await sleep(15_000 * (attempt + 1));

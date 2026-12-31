@@ -45,6 +45,13 @@ export async function copyCurrentSeasonIntoCareerStats(): Promise<void> {
       league_name = excluded.league_name,
       team_name = excluded.team_name,
       fetched_at = now()
+    where player_career_season_stats.appearances is distinct from excluded.appearances
+       or player_career_season_stats.minutes is distinct from excluded.minutes
+       or player_career_season_stats.rating is distinct from excluded.rating
+       or player_career_season_stats.goals is distinct from excluded.goals
+       or player_career_season_stats.assists is distinct from excluded.assists
+       or player_career_season_stats.league_name is distinct from excluded.league_name
+       or player_career_season_stats.team_name is distinct from excluded.team_name
   `, [CURRENT_SEASON]);
 }
 

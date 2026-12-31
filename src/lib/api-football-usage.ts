@@ -20,6 +20,7 @@ function usableLimit(): number {
 }
 
 let headerRemaining: number | null = null;
+let headerLimit: number | null = null;
 let headerDate = "";
 let minuteLimit: number | null = null;
 let minuteRemaining: number | null = null;
@@ -40,10 +41,12 @@ function readHeaderNumber(headers: Headers, name: string): number | null {
 
 export function noteApiFootballHeaders(headers: Headers): void {
   const remaining = readHeaderNumber(headers, "x-ratelimit-requests-remaining");
+  const limit = readHeaderNumber(headers, "x-ratelimit-requests-limit");
   if (remaining != null) {
     headerRemaining = remaining;
     headerDate = utcDate();
   }
+  if (limit != null && limit > 0) headerLimit = limit;
   const nextMinuteLimit = readHeaderNumber(headers, "x-ratelimit-limit");
   const nextMinuteRemaining = readHeaderNumber(headers, "x-ratelimit-remaining");
   if (nextMinuteLimit != null && nextMinuteLimit > 0) minuteLimit = nextMinuteLimit;
@@ -84,6 +87,40 @@ export async function waitForApiFootballSlot(): Promise<void> {
 
 function providerRemaining(): number | null {
   return headerDate === utcDate() ? headerRemaining : null;
+}
+
+export function providerApiFootballUsage(): {
+  limit: number | null;
+  remaining: number | null;
+  used: number | null;
+} {
+  if (headerDate !== utcDate()) {
+    return { limit: headerLimit, remaining: null, used: null };
+  }
+  const used =
+    headerLimit != null && headerRemaining != null
+      ? Math.max(0, headerLimit - headerRemaining)
+      : null;
+  return { limit: headerLimit, remaining: headerRemaining, used };
+}
+
+/** Raise the stored daily count when the provider reports more usage than we recorded. */
+export async function reconcileApiFootballUsageFromHeaders(headers: Headers): Promise<void> {
+  noteApiFootballHeaders(headers);
+  const usage = providerApiFootballUsage();
+  if (usage.used == null || usage.used <= 0) return;
+  try {
+    await sql(
+      `insert into api_football_usage (usage_date, request_count, updated_at)
+         values ($1::date, $2, now())
+         on conflict (usage_date) do update
+         set request_count = greatest(api_football_usage.request_count, excluded.request_count),
+             updated_at = now()`,
+      [utcDate(), usage.used],
+    );
+  } catch {
+    // Usage table may be unavailable during boot migrations.
+  }
 }
 
 export async function apiFootballRequestsToday(): Promise<number> {
