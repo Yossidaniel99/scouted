@@ -112,15 +112,50 @@ export function renderDailyMovers(
     "Up " + pctPlain(top.changePct) + ". Down " + pctPlain(bottom.changePct) + ". The day's extremes:",
     bottomName + " dropped " + pctPlain(bottom.changePct) + " on " + shortDay(date) + ". Overreaction?",
   ];
+  const upCap = risers.some((row) => row.atDailyCap);
+  const downCap = fallers.some((row) => row.atDailyCap);
+  const cap = top.dailyCapPct ?? bottom.dailyCapPct ?? 6;
+  const upCount = Math.max(top.capCount ?? 0, risers.filter((row) => row.atDailyCap).length);
+  const downCount = Math.max(bottom.capCount ?? 0, fallers.filter((row) => row.atDailyCap).length);
+  const selected: string[] = upCap
+    ? [
+        upCount + (upCount === 1 ? " football player" : " football players") + " hit the daily max +" + cap + "% on " + shortDay(date) + ".",
+        "📈 " + upCount + (upCount === 1 ? " player" : " players") + " hit the daily max +" + cap + "%. Who slipped?",
+        shortDay(date) + ": " + upCount + " hit the daily max +" + cap + "%. See who dropped.",
+      ]
+    : downCap
+      ? [
+          downCount + (downCount === 1 ? " football player" : " football players") + " hit the daily max −" + cap + "% on " + shortDay(date) + ".",
+          shortDay(date) + ": " + downCount + " hit the daily max −" + cap + "%.",
+          downCount + " fell to the daily limit: they hit the daily max −" + cap + "%.",
+        ]
+      : hooks;
   const ctas = ["See every mover →", "Who's next? Open the market →", "Full list →"];
-  const text = [
-    pick(hooks, seed, "hook"),
-    "",
-    "▲ " + moverLine(risers),
-    "▼ " + moverLine(fallers),
-    "",
-    footer(seed, pick(ctas, seed, "cta"), link),
-  ].join("\n");
+  const line = (rows: MoverFact[], max: number) =>
+    rows.map((row) => clipName(row.shortName || row.name, max) + (row.atDailyCap ? "" : " " + pctSigned(row.changePct))).join(" · ");
+  const build = (max: number, showNote: boolean) => {
+    const up = upCap ? "▲ Daily max +" + cap + "%: " + line(risers.filter((r) => r.atDailyCap), max) +
+      (risers.some((r) => !r.atDailyCap) ? " · " + line(risers.filter((r) => !r.atDailyCap), max) : "") : "▲ " + line(risers, max);
+    const down = downCap ? "▼ Daily max −" + cap + "%: " + line(fallers.filter((r) => r.atDailyCap), max) +
+      (fallers.some((r) => !r.atDailyCap) ? " · " + line(fallers.filter((r) => !r.atDailyCap), max) : "") : "▼ " + line(fallers, max);
+    return [
+      pick(selected, seed, "hook"),
+      up,
+      down,
+      ...(showNote && (upCap || downCap) ? ["Ties ranked by gap to model target."] : []),
+      footer(seed, pick(ctas, seed, "cta"), link),
+    ].join("\n");
+  };
+  const text = upCap || downCap
+    ? [build(18, true), build(18, false), build(12, false), build(8, false)].find((value) => tweetFits(value)) ?? build(8, false)
+    : [
+        pick(hooks, seed, "hook"),
+        "",
+        "▲ " + moverLine(risers),
+        "▼ " + moverLine(fallers),
+        "",
+        footer(seed, pick(ctas, seed, "cta"), link),
+      ].join("\n");
   return finish({
     template_id: "daily_movers",
     entity_id: entity,
@@ -138,6 +173,10 @@ export function renderDailyMovers(
         change_pct: row.changePct,
         price: row.price,
         price_date: row.priceDate,
+        ...(row.atDailyCap ? { at_daily_cap: true, daily_cap_pct: row.dailyCapPct, cap_count: row.capCount } : {}),
+        ...(row.modelGapPct !== undefined
+          ? { target_price: row.targetPrice, model_gap_pct: row.modelGapPct, trade_volume_7d: row.volume7d }
+          : {}),
       })),
       fallers: fallers.map((row) => ({
         player_id: row.playerId,
@@ -145,6 +184,10 @@ export function renderDailyMovers(
         change_pct: row.changePct,
         price: row.price,
         price_date: row.priceDate,
+        ...(row.atDailyCap ? { at_daily_cap: true, daily_cap_pct: row.dailyCapPct, cap_count: row.capCount } : {}),
+        ...(row.modelGapPct !== undefined
+          ? { target_price: row.targetPrice, model_gap_pct: row.modelGapPct, trade_volume_7d: row.volume7d }
+          : {}),
       })),
     },
   });
@@ -202,7 +245,8 @@ export function renderIfYouBought(
   dataAsOf: string,
   fact: BoughtFact,
 ): SocialCandidate | null {
-  if (!(fact.fromPrice > 0) || !(fact.toPrice > 0) || !(fact.changePct > 0)) return null;
+  if (fact.includesReconstruction) return null;
+  if (fact.fromPrice < 1 || fact.toPrice < 1 || !(fact.changePct > 0) || fact.changePct > 150) return null;
   const link = playerDeepLink(fact.playerId, "if_you_bought");
   const seed = date + "|" + fact.playerId;
   const name = clipName(fact.name);
@@ -212,15 +256,15 @@ export function renderIfYouBought(
   const span = shortDay(fact.fromDate) + " to " + shortDay(fact.toDate);
   let hooks: string[];
   let detail: string;
-  if (fact.includesReconstruction) {
+  if (fact.liveWindow === "since_launch" || fact.liveWindow === "since_date") {
+    const since = (fact.liveWindow === "since_launch" ? "since launch on " : "since ") + shortDay(fact.fromDate);
     hooks = [
-      name + "'s model price is up " + pct + " in " + days + " days.",
-      "📈 Model price: " + name + " +" + pct + " over " + days + " days.",
-      "Before launch, the model had " + name + " rising " + pct + " in " + days + " days.",
-      days + " days, +" + pct + " in " + name + "'s model price.",
+      name + " is up " + pct + " " + since + ".",
+      "📈 +" + pct + " for " + name + " " + since + ".",
+      "If you'd bought " + name + " on " + shortDay(fact.fromDate) + ": " + pctSigned(fact.changePct) + " " + since + ".",
+      "Did you catch " + name + "? Up " + pct + " " + since + ".",
     ];
-    detail =
-      "Model prices from " + span + ": " + formatPlayMoney(fact.fromPrice) + " → " + formatPlayMoney(fact.toPrice) + ". Part of this window is pre-launch model reconstruction, not trades.";
+    detail = "Play-money price from " + span + ": " + formatPlayMoney(fact.fromPrice) + " → " + formatPlayMoney(fact.toPrice) + ".";
   } else {
     hooks = [
       "If you'd bought " + name + " " + days + " days ago: " + pctSigned(fact.changePct) + ".",
@@ -257,7 +301,8 @@ export function renderIfYouBought(
       to_price: fact.toPrice,
       change_pct: fact.changePct,
       includes_reconstruction: fact.includesReconstruction,
-      price_label: fact.includesReconstruction ? "model_price" : "live_price",
+      price_label: "live_price",
+      ...(fact.liveWindow ? { live_window: fact.liveWindow, launch_date: fact.launchDate } : {}),
     },
   });
 }
@@ -317,37 +362,41 @@ export function renderPostMatch(
   rows: PostMatchFact[],
 ): SocialCandidate | null {
   if (rows.length === 0) return null;
-  const ranked = [...rows].sort((a, b) => Math.abs(b.changePct) - Math.abs(a.changePct));
-  const top = ranked[0]!;
-  if (!Number.isFinite(top.rating) || !(top.minutes > 0) || top.changePct === 0) return null;
+  const top = rows[0]!;
+  if (!Number.isFinite(top.rating) || !(top.minutes > 0) || !Number.isFinite(top.changePct) || !(top.rating > 0)) return null;
   const link = playerDeepLink(top.playerId, "post_match");
   const seed = date + "|" + top.playerId;
   const name = clipName(top.name);
   const rating = top.rating.toFixed(1);
   const move = pctSigned(top.changePct);
-  const up = top.changePct > 0;
-  const hooks = up
-    ? [
-        "⚽ " + name + " was rated " + rating + ". His price moved " + move + " on " + shortDay(top.matchDate) + ".",
-        "Rated " + rating + ": " + name + ". Price move: " + move + ".",
-        name + " put in a " + rating + " performance. His price moved " + move + " on " + shortDay(top.matchDate) + ".",
-        "Match day for " + name + ": rated " + rating + ", price " + move + ".",
-      ]
-    : [
-        "⚽ " + name + " was rated " + rating + ", but his price moved " + move + " on " + shortDay(top.matchDate) + ".",
-        "Rated " + rating + ", price " + move + ": what happened to " + name + "?",
-        name + " was rated " + rating + ". His price moved " + move + " on " + shortDay(top.matchDate) + ".",
-        "Match day for " + name + ": rated " + rating + ", price " + move + ".",
-      ];
+  const since = top.fromDate ? "since " + shortDay(top.fromDate) : "since the match";
+  const hooks = [
+    "⚽ " + name + " was rated " + rating + ". His price: " + move + " " + since + ".",
+    "Rated " + rating + ": " + name + ". Price " + move + " " + since + ".",
+    name + " put in a " + rating + " performance. Price " + move + " " + since + ".",
+    "Post-match: " + name + ", rated " + rating + ". Price move " + since + ": " + move + ".",
+  ];
   const ctas = ["See the move →", "Overreaction or fair? →", "Open his chart →"];
   const fixture = top.fixtureLabel?.trim();
-  const text = [
+  const contributions = top.goals !== undefined
+    ? " · " + top.goals + (top.goals === 1 ? " goal, " : " goals, ") + (top.assists ?? 0) + (top.assists === 1 ? " assist" : " assists")
+    : "";
+  const prices = top.fromPrice !== undefined
+    ? "\n" + formatPlayMoney(top.fromPrice) + " → " + formatPlayMoney(top.price)
+    : "";
+  const end = footer(seed, pick(ctas, seed, "cta"), link);
+  const make = (label: string | undefined, extra: boolean) => [
     pick(hooks, seed, "hook"),
     "",
-    (fixture ? fixture + " · " : "") + top.minutes + " min played · " + shortDay(top.matchDate) + ".",
+    (label ? label + " · " : "") + top.minutes + " min played" + (extra ? contributions : "") + " · " + shortDay(top.matchDate) + "." + (extra ? prices : ""),
     "",
-    footer(seed, pick(ctas, seed, "cta"), link),
+    end,
   ].join("\n");
+  const text = [
+    make(fixture, true),
+    make(fixture ? clipName(fixture, 36) : undefined, true),
+    make(fixture ? clipName(fixture, 28) : undefined, false),
+  ].find((value) => tweetFits(value)) ?? make(undefined, false);
   return finish({
     template_id: "post_match",
     entity_id: top.playerId,
@@ -366,6 +415,15 @@ export function renderPostMatch(
       match_date: top.matchDate,
       fixture_label: top.fixtureLabel,
       price: top.price,
+      ...(top.fixtureId !== undefined
+        ? {
+            fixture_id: top.fixtureId,
+            goals: top.goals,
+            assists: top.assists,
+            from_price: top.fromPrice,
+            from_date: top.fromDate,
+          }
+        : {}),
     },
   });
 }
@@ -443,6 +501,16 @@ export function renderPoll(date: string, dataAsOf: string, fact: PollFact): Soci
     "Most traded this week: " + name + ". Your call?",
     "Traders have been busy with " + name + " this week. Buy or sell?",
   ];
+  if (fact.isMostTraded === false) {
+    hooks.splice(
+      0,
+      hooks.length,
+      "Buy or sell? " + name + " has been drawing trades this week.",
+      "🗳️ " + name + " saw trades this week. Buy or sell?",
+      "Your call on " + name + ": buy or sell?",
+      "Traders have been busy with " + name + " this week. Buy or sell?",
+    );
+  }
   const text = [
     pick(hooks, seed, "hook"),
     "",
@@ -493,11 +561,21 @@ export function renderMilestone(
           "Most held right now: " + name + ", with " + n + " traders.",
           n + " traders have " + name + " in their squad.",
         ];
+  if (fact.isMostHeld === false && n > 1) {
+    hooks.splice(
+      0,
+      hooks.length,
+      n + " traders hold " + name + ". Are you one of them?",
+      "👥 " + name + " is in " + n + " traders' portfolios.",
+      n + " traders have " + name + " in their squad.",
+    );
+  }
   const ctas = ["See his price →", "Join them? →", "Open his page →"];
   const text = [
     pick(hooks, seed, "hook"),
     "",
-    "Price " + formatPlayMoney(fact.price) + ".",
+    (fact.botHolders ? fact.botHolders + " of them " + (fact.botHolders === 1 ? "is a bot" : "are bots") + " · " : "") +
+      "Price " + formatPlayMoney(fact.price) + ".",
     "",
     footer(seed, pick(ctas, seed, "cta"), link),
   ].join("\n");
@@ -514,6 +592,7 @@ export function renderMilestone(
       player_id: fact.playerId,
       name: fact.name,
       holders: fact.holders,
+      ...(fact.botHolders !== undefined ? { bot_holders: fact.botHolders, human_holders: fact.holders - fact.botHolders } : {}),
       price: fact.price,
     },
   });
@@ -537,10 +616,32 @@ export function renderMarketStat(
           "The market recorded " + n + " human trades on " + shortDay(date) + ".",
           shortDay(date) + " tally: " + n + " trades by human traders.",
         ];
+  const botTrades = fact.botTrades ?? 0;
+  if (fact.botTrades !== undefined) {
+    hooks.splice(
+      0,
+      hooks.length,
+      ...(n === 1
+        ? ["1 trade on " + shortDay(date) + ".", "A single trade on " + shortDay(date) + "."]
+        : [
+            "📊 " + n + " trades on " + shortDay(date) + ".",
+            n + " trades on " + shortDay(date) + ". Were you in?",
+            "The market recorded " + n + " trades on " + shortDay(date) + ".",
+            shortDay(date) + " tally: " + n + " football trades.",
+          ]),
+    );
+  }
   const ctas = ["See what's moving →", "Open the market →", "Check the movers →"];
   const text = [
     pick(hooks, seed, "hook"),
     "",
+    ...(fact.botTrades !== undefined
+      ? [
+          (n - botTrades) + " by human traders, " + botTrades + " by bots" +
+            (fact.playersTraded ? ", across " + fact.playersTraded + (fact.playersTraded === 1 ? " football player." : " football players.") : "."),
+          "",
+        ]
+      : []),
     footer(seed, pick(ctas, seed, "cta"), link),
   ].join("\n");
   return finish({
@@ -555,7 +656,10 @@ export function renderMarketStat(
     source_facts: {
       date: fact.date,
       trades_today: fact.tradesToday,
-      bots_excluded: true,
+      bots_excluded: fact.botTrades === undefined,
+      ...(fact.botTrades !== undefined
+        ? { bot_trades: botTrades, human_trades: n - botTrades, players_traded: fact.playersTraded }
+        : {}),
     },
   });
 }

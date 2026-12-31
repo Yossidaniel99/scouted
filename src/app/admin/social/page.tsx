@@ -1,6 +1,7 @@
+import { cookies } from "next/headers";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { socialApiToken, socialTokenMatches } from "@/lib/social/auth";
+import { SOCIAL_PREVIEW_COOKIE, socialApiToken, socialPreviewCookieMatches } from "@/lib/social/auth";
 import { listSocialCandidates } from "@/lib/social/candidates";
 import { todayJerusalem } from "@/lib/social/dates";
 import { twitterWeightedLength } from "@/lib/social/tweet";
@@ -19,8 +20,9 @@ export default async function AdminSocialPage({
 }) {
   if (!socialApiToken()) notFound();
   const params = await searchParams;
-  const token = Array.isArray(params.token) ? params.token[0] : params.token;
-  if (!socialTokenMatches(token)) notFound();
+  if (params.token !== undefined) notFound();
+  const cookie = (await cookies()).get(SOCIAL_PREVIEW_COOKIE)?.value;
+  if (!socialPreviewCookieMatches(cookie)) notFound();
   const dateParam = Array.isArray(params.date) ? params.date[0] : params.date;
   const date = dateParam || todayJerusalem();
   const payload = await listSocialCandidates(date);
@@ -48,7 +50,7 @@ export default async function AdminSocialPage({
             </div>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src={item.image_url + "&token=" + encodeURIComponent(token ?? "")}
+              src={new URL(item.image_url).pathname + new URL(item.image_url).search}
               referrerPolicy="no-referrer"
               alt={`${item.template_id} card`}
               width={1200}

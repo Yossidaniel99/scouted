@@ -64,6 +64,12 @@ export type MoverFact = {
   changePct: number;
   price: number;
   priceDate: string;
+  atDailyCap?: boolean;
+  dailyCapPct?: number;
+  capCount?: number;
+  targetPrice?: number | null;
+  modelGapPct?: number;
+  volume7d?: number;
 };
 
 export type FormFact = {
@@ -91,6 +97,8 @@ export type BoughtFact = {
   toPrice: number;
   changePct: number;
   includesReconstruction: boolean;
+  liveWindow?: "since_launch" | "30d" | "since_date";
+  launchDate?: string;
 };
 
 export type WonderkidFact = {
@@ -114,6 +122,11 @@ export type PostMatchFact = {
   matchDate: string;
   fixtureLabel: string;
   price: number;
+  fixtureId?: number;
+  goals?: number;
+  assists?: number;
+  fromPrice?: number;
+  fromDate?: string;
 };
 
 export type LeaderboardFact = {
@@ -136,6 +149,7 @@ export type PollFact = {
   volume7d: number;
   price: number;
   changePct: number;
+  isMostTraded?: boolean;
 };
 
 export type MilestoneFact = {
@@ -144,11 +158,15 @@ export type MilestoneFact = {
   shortName: string;
   holders: number;
   price: number;
+  botHolders?: number;
+  isMostHeld?: boolean;
 };
 
 export type MarketStatFact = {
   tradesToday: number;
   date: string;
+  botTrades?: number;
+  playersTraded?: number;
 };
 
 export type SocialFacts = {
@@ -163,6 +181,7 @@ export type SocialFacts = {
   poll: PollFact | null;
   milestone: MilestoneFact | null;
   marketStat: MarketStatFact | null;
+  diagnostics?: Record<string, string>;
 };
 
 export type PlayerCardModel = {
@@ -180,6 +199,7 @@ export type PlayerCardModel = {
   changePct: number;
   avgRating: number | null;
   spark: number[];
+  sparkLabel?: string;
 };
 
 export type MoversCardModel = {
@@ -203,6 +223,7 @@ export type MarketCardModel = {
   templateId: "market_stat";
   date: string;
   tradesToday: number;
+  botTrades?: number;
 };
 
 export type SocialCardModel =

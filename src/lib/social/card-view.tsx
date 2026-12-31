@@ -167,10 +167,15 @@ function PlayerCard({
             </div>
           </div>
           {spark ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={spark} width={560} height={150} alt="" />
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <div style={{ display: "flex", color: MUTED, fontSize: 16 }}>Last 30 days</div>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={spark} width={560} height={150} alt="" />
+            </div>
           ) : (
-            <div style={{ display: "flex", color: MUTED, fontSize: 16 }}>Price path unavailable</div>
+            <div style={{ display: "flex", color: MUTED, fontSize: 18 }}>
+              {model.spark.length >= 2 ? "Price range over the last 30 days: under 1%" : "Price history unavailable"}
+            </div>
           )}
         </div>
       </div>
@@ -289,6 +294,11 @@ function MarketCard({ model }: { model: MarketCardModel }) {
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <div style={{ display: "flex", color: MUTED, fontSize: 24 }}>Trades today</div>
         <div style={{ display: "flex", fontSize: 96, fontWeight: 800, color: LIME }}>{model.tradesToday}</div>
+        {model.botTrades ? (
+          <div style={{ display: "flex", color: MUTED, fontSize: 24 }}>
+            {model.tradesToday - model.botTrades} by human traders · {model.botTrades} by bots
+          </div>
+        ) : null}
         <div style={{ display: "flex", fontSize: 28 }}>Free play-money football market</div>
       </div>
       <div style={{ display: "flex", color: MUTED, fontSize: 20 }}>{model.date}</div>
