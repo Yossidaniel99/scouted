@@ -1,5 +1,6 @@
 import { asNumber, sql } from "./db";
-import { SYNC_LEAGUES } from "./club-meta";
+import { MLS_LEAGUE_ID, SYNC_LEAGUES } from "./club-meta";
+import { fetchPlayerLineups, knownCount, resolveLineups } from "./player-lineups";
 import { europeanSeasonYear } from "./league-season";
 
 const SYNC_LEAGUE_IDS = SYNC_LEAGUES.map((league) => league.id);
@@ -23,6 +24,8 @@ type LatestClubRow = {
   api_team_id: number | null;
   league_id: number | null;
   season_minutes: number | null;
+  season_lineups: number | null;
+  api_player_id: number;
   latest_team_id: number;
   team_name: string;
   team_short: string;
@@ -36,7 +39,9 @@ type LatestClubRow = {
  * When league syncs disagree, the club on the player's latest finished fixture
  * in the current season wins. Tie-break: match date, then fixture id, then team id.
  * Fixtures before the current season are ignored so a summer transfer is not
- * pulled back to last season's club.
+ * pulled back to last season's club. The latest fixture is chosen across all
+ * leagues, so an older fixture in a synced league cannot override a newer one
+ * outside the synced leagues.
  */
 export async function reconcileClubsFromLatestFixtures(now = new Date()): Promise<{
   corrected: number;
@@ -49,16 +54,16 @@ export async function reconcileClubsFromLatestFixtures(now = new Date()): Promis
     "with latest as (" +
       " select distinct on (s.api_player_id) s.api_player_id, s.api_team_id" +
       " from player_match_stats s" +
-      " join teams t on t.api_team_id = s.api_team_id" +
+      " join fixtures f on f.api_fixture_id = s.api_fixture_id" +
       " where s.api_player_id is not null" +
       " and s.api_team_id is not null" +
       " and s.match_date >= $1::date" +
-      " and t.league_id = any($2::int[])" +
+      " and f.status in ('FT', 'AET', 'PEN')" +
       " order by s.api_player_id, s.match_date desc, s.api_fixture_id desc, s.api_team_id desc" +
     ")" +
     " select p.id," +
       " coalesce(p.short_name, p.name) as name," +
-      " p.club, p.league, p.api_team_id, p.league_id, p.season_minutes," +
+      " p.club, p.league, p.api_team_id, p.league_id, p.season_minutes, p.season_lineups, p.api_player_id," +
       " latest.api_team_id as latest_team_id," +
       " t.name as team_name, t.short_name as team_short, t.color as team_color," +
       " t.logo_url as team_logo, t.league_id as team_league_id, t.league_name as team_league_name" +
@@ -68,6 +73,7 @@ export async function reconcileClubsFromLatestFixtures(now = new Date()): Promis
     " where p.merged_into is null" +
       " and p.api_player_id is not null" +
       " and (p.api_team_id is distinct from latest.api_team_id or p.league_id is distinct from t.league_id)" +
+    " and (t.league_id = any($2::int[]) or p.league_id = any($2::int[]))" +
     " order by p.id",
     [seasonStart, SYNC_LEAGUE_IDS],
   );
@@ -75,11 +81,31 @@ export async function reconcileClubsFromLatestFixtures(now = new Date()): Promis
   const examples: ClubCorrection[] = [];
   for (const row of rows) {
     const stats = await statsForTeam(row.id, row.latest_team_id, row.team_league_id, season, seasonStart);
+    const input = {
+      playerId: row.id,
+      teamId: Number(row.latest_team_id),
+      leagueId: Number(row.team_league_id),
+      season,
+      appearances: stats.appearances,
+      minutes: stats.minutes,
+    };
+    let lineups = await resolveLineups(input);
+    const sameClub =
+      row.api_team_id != null && Number(row.api_team_id) === Number(row.latest_team_id) &&
+      Number(row.league_id) === Number(row.team_league_id);
+    if (lineups == null && sameClub && Number(row.season_lineups) > 0) {
+      lineups = knownCount(row.season_lineups);
+    }
+    if (lineups == null && process.env.API_FOOTBALL_KEY?.trim()) {
+      await fetchPlayerLineups(Number(row.api_player_id), season);
+      lineups = await resolveLineups(input);
+    }
     await sql(
       "update players set club = $2, club_short = $3, club_color = $4," +
         " club_logo_url = coalesce($5, club_logo_url), api_team_id = $6, league_id = $7, league = $8," +
         " season_appearances = $9, season_lineups = $10, season_minutes = $11, season_rating = $12," +
-        " season_goals = $13, season_assists = $14, stats_updated_at = now()" +
+        " season_goals = $13, season_assists = $14, stats_updated_at = now()," +
+        " active = case when $7::int = $15::int then false else active end" +
         " where id = $1 and merged_into is null",
       [
         row.id,
@@ -91,11 +117,12 @@ export async function reconcileClubsFromLatestFixtures(now = new Date()): Promis
         row.team_league_id,
         row.team_league_name,
         stats.appearances,
-        stats.lineups,
+        lineups,
         stats.minutes,
         stats.rating,
         stats.goals,
         stats.assists,
+        MLS_LEAGUE_ID,
       ],
     );
     examples.push({
@@ -125,7 +152,6 @@ async function statsForTeam(
   seasonStart: string,
 ): Promise<{
   appearances: number;
-  lineups: number;
   minutes: number;
   rating: number | null;
   goals: number;
@@ -151,7 +177,6 @@ async function statsForTeam(
     const rating = career[0].rating == null ? null : asNumber(career[0].rating);
     return {
       appearances: asNumber(career[0].appearances),
-      lineups: 0,
       minutes: asNumber(career[0].minutes),
       rating: rating != null && rating > 0 ? rating : null,
       goals: asNumber(career[0].goals),
@@ -183,7 +208,6 @@ async function statsForTeam(
     const rating = career[0].rating == null ? null : asNumber(career[0].rating);
     return {
       appearances: asNumber(career[0].appearances),
-      lineups: 0,
       minutes: asNumber(career[0].minutes),
       rating: rating != null && rating > 0 ? rating : null,
       goals: asNumber(career[0].goals),
@@ -193,7 +217,6 @@ async function statsForTeam(
   const rating = row?.rating == null ? null : Math.round(asNumber(row.rating) * 100) / 100;
   return {
     appearances: asNumber(row?.appearances ?? 0),
-    lineups: 0,
     minutes: loggedMinutes,
     rating: rating != null && rating > 0 ? rating : null,
     goals: asNumber(row?.goals ?? 0),

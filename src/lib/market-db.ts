@@ -45,7 +45,7 @@ export type DbPlayerRow = {
   is_legacy_48: boolean;
   price_valued: boolean;
   season_appearances: number;
-  season_lineups: number;
+  season_lineups: number | null;
   season_minutes: number;
   season_rating: string | number | null;
   season_goals: number;
@@ -130,7 +130,7 @@ export type PlayerDetail = {
     injuryDate: string | null;
     season: {
       appearances: number;
-      lineups: number;
+      lineups: number | null;
       minutes: number;
       rating: number | null;
       goals: number;
@@ -545,7 +545,7 @@ export async function getPlayerDetailById(id: string): Promise<PlayerDetail | nu
       injuryDate,
       season: {
         appearances: row.season_appearances,
-        lineups: row.season_lineups,
+        lineups: row.season_lineups == null ? null : asNumber(row.season_lineups),
         minutes: row.season_minutes,
         rating: row.season_rating == null ? null : asNumber(row.season_rating),
         goals: row.season_goals,
