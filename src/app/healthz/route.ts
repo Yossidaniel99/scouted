@@ -10,6 +10,7 @@ import { careerBackfillProgress, careerBackfillRuntime } from "@/lib/career-back
 import { CAREER_BACKFILL_DAILY_OPS_RESERVE, careerBackfillBudget } from "@/lib/career-backfill-budget";
 import { ensureRefreshLoop } from "@/lib/refresh";
 import { extraLeaguesEnabled } from "@/lib/extra-leagues-flag";
+import { SYNC_LEAGUES, visibleLeagues } from "@/lib/club-meta";
 import { calibrationSummary, readCalibrationReport } from "@/lib/league-calibration";
 import { healthStatusFromFixturesSync } from "@/lib/refresh-decision";
 import { providerApiFootballUsage } from "@/lib/api-football-usage";
@@ -56,12 +57,13 @@ export async function GET(request: Request) {
       careerProgress,
     ] = await Promise.all([
       sql<{ league: string; league_id: number | null; cnt: string | number }>(
-        "select league, league_id, count(*) as cnt from players where active = true group by league, league_id order by cnt desc",
+        "select league, league_id, count(*) as cnt from players where active = true and league_id = any($1::int[]) group by league, league_id order by cnt desc",
+        [visibleLeagues(extraLeaguesEnabled()).map((league) => league.id)],
       ),
       sql<{ active: boolean; price_valued: boolean; cnt: string | number }>(
         "select active, price_valued, count(*) as cnt from players group by active, price_valued",
       ),
-      sql<{ cnt: string | number }>("select count(*) as cnt from teams"),
+      sql<{ cnt: string | number }>("select count(*) as cnt from teams where active = true"),
       sql<{
         total: string | number;
         finished: string | number;
@@ -74,7 +76,10 @@ export async function GET(request: Request) {
           count(*) filter (where players_fetched = true) as fetched,
           count(*) filter (where status in ('FT', 'AET', 'PEN') and players_fetched = false) as pending
         from fixtures
-      `),
+        where league_id = any($1::int[])
+      `,
+        [SYNC_LEAGUES.map((league) => league.id)],
+      ),
       sql<{ cnt: string | number }>("select count(*) as cnt from player_match_stats"),
       sql<{ cnt: string | number }>("select count(*) as cnt from player_injuries"),
       sql<{
@@ -117,6 +122,9 @@ export async function GET(request: Request) {
     };
 
     const mem = process.memoryUsage();
+    const visibleLeagueIds = new Set(
+      visibleLeagues(extraLeaguesEnabled()).map((league) => league.id),
+    );
     const activePlayers = statusCounts
       .filter((r) => r.active)
       .reduce((s, r) => s + asNumber(r.cnt), 0);
@@ -141,11 +149,13 @@ export async function GET(request: Request) {
           inactive: inactivePlayers,
           valued: valuedPlayers,
           unvalued: unvaluedPlayers,
-          byLeague: leagueCounts.map((r) => ({
-            leagueId: r.league_id,
-            league: r.league,
-            count: asNumber(r.cnt),
-          })),
+          byLeague: leagueCounts
+            .filter((r) => r.league_id != null && visibleLeagueIds.has(r.league_id))
+            .map((r) => ({
+              leagueId: r.league_id,
+              league: r.league,
+              count: asNumber(r.cnt),
+            })),
         },
         teams: asNumber(teamCount[0]?.cnt ?? 0),
         fixtures: {

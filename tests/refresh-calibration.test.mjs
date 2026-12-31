@@ -24,8 +24,8 @@ function baseInput(now) {
     now,
     apiFootballKeyPresent: true,
     universeCount: 6650,
-    coveredLeagueIds: [39, 140, 135, 78, 61, 94, 40, 88, 144, 253],
-    requiredLeagueIds: [39, 140, 135, 78, 61, 94, 40, 88, 144, 253],
+    coveredLeagueIds: [39, 140, 135, 78, 61, 94, 40, 88, 144],
+    requiredLeagueIds: [39, 140, 135, 78, 61, 94, 40, 88, 144],
     unvaluedVisibleCount: 0,
     footballFetchedAt: afterSlot,
     newsFetchedAt: afterSlot,
@@ -102,6 +102,23 @@ test("visible unpriced players still request a valuations publish", () => {
     unvaluedVisibleCount: 3,
   });
   assert.equal(decision.reason, "valuations-missing");
+});
+
+test("enabling extra leagues prices them immediately and does not loop once valued", () => {
+  const now = new Date("2026-12-31T08:00:00Z");
+  const pending = decideRefresh({
+    ...baseInput(now),
+    unvaluedVisibleCount: 2548,
+  });
+  assert.equal(pending.needed, true);
+  assert.equal(pending.reason, "valuations-missing");
+
+  const settled = decideRefresh({
+    ...baseInput(now),
+    unvaluedVisibleCount: 0,
+  });
+  assert.equal(settled.needed, false);
+  assert.equal(settled.reason, "current");
 });
 
 test("health is degraded when fixtures sync is older than 14 hours", () => {

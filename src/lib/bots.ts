@@ -239,12 +239,16 @@ export async function runBotTradingRound(reason: string): Promise<{
   let attempted = 0;
   let filled = 0;
   let skipped = 0;
+  let skippedQuota = 0;
+  let skippedNoTrade = 0;
+  let skippedError = 0;
   const priceBefore = new Map(market.map((row) => [row.id, row.price]));
 
   for (const bot of bots) {
     const params = parseParams(bot.bot_params, bot.nickname, bot.bot_persona);
     if (asNumber(bot.bot_trades_today) >= params.dailyTradeLimit) {
       skipped += 1;
+      skippedQuota += 1;
       continue;
     }
     const decision = chooseBotTrade({
@@ -256,6 +260,7 @@ export async function runBotTradingRound(reason: string): Promise<{
     });
     if (!decision) {
       skipped += 1;
+      skippedNoTrade += 1;
       continue;
     }
     attempted += 1;
@@ -276,6 +281,7 @@ export async function runBotTradingRound(reason: string): Promise<{
       filled += 1;
     } catch (error) {
       skipped += 1;
+      skippedError += 1;
       if (!(error instanceof TradeError)) {
         console.warn(
           `[bots] trade failed for ${bot.nickname}: ${
@@ -296,8 +302,13 @@ export async function runBotTradingRound(reason: string): Promise<{
     }
   }
 
+  const quotaNote =
+    skippedQuota === bots.length
+      ? "; all bots already used their 1-2 trades for this Asia/Jerusalem day"
+      : "";
   console.log(
-    `[bots] round (${reason}): attempted=${attempted} filled=${filled} skipped=${skipped}`,
+    `[bots] round (${reason}): attempted=${attempted} filled=${filled} skipped=${skipped}` +
+      ` (daily-quota=${skippedQuota}, no-trade=${skippedNoTrade}, errors=${skippedError}${quotaNote})`,
   );
   return { attempted, filled, skipped };
 }

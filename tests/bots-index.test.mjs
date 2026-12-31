@@ -12,7 +12,7 @@ const {
   INDEX_REBASE_LEVEL,
 } = await import("../src/lib/exchange-index.ts");
 const { chooseBotTrade } = await import("../src/lib/bot-strategy.ts");
-const { buildBotHandles, TARGET_BOT_COUNT } = await import("../src/lib/bot-roster.ts");
+const { buildBotHandles, buildBotParams, TARGET_BOT_COUNT } = await import("../src/lib/bot-roster.ts");
 const { botsEnabled } = await import("../src/lib/bots-enabled.ts");
 
 test("equal-weight index chains average price relatives and rebases at 100", () => {
@@ -42,6 +42,14 @@ test("equal-weight index chains average price relatives and rebases at 100", () 
   assert.equal(indexReturnPct(100, 105), 5);
   assert.deepEqual(vsIndex(7.5, 5), { deltaPct: 2.5, beating: true });
   assert.deepEqual(vsIndex(3, 5), { deltaPct: -2, beating: false });
+});
+
+test("each bot is limited to 1 or 2 trades per Asia/Jerusalem day", () => {
+  const handles = buildBotHandles(12);
+  for (const handle of handles) {
+    const params = buildBotParams(handle, "value");
+    assert.ok(params.dailyTradeLimit === 1 || params.dailyTradeLimit === 2);
+  }
 });
 
 test("bot roster has about 300 original handles within nickname rules", () => {

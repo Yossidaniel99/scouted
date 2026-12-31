@@ -11,6 +11,7 @@ import { formatDataUpdatedAt } from "@/lib/market";
 import { getHomeHighlights } from "@/lib/market-db";
 import { isMediaEnabled } from "@/lib/media-flag";
 import { extraLeaguesEnabled } from "@/lib/extra-leagues-flag";
+import { universeLabel } from "@/lib/club-meta";
 import { ensureRefreshLoop } from "@/lib/refresh";
 import { readRefreshState } from "@/lib/refresh-state";
 
@@ -47,7 +48,7 @@ export default async function HomePage() {
           The stock market for football players.
         </h1>
         <p className="muted" style={{ margin: 0, fontSize: 17, lineHeight: 1.45 }}>
-          Track every squad player across {extraLeaguesEnabled() ? "Europe's top leagues + MLS" : "Europe's top 5 leagues"} with live
+          Track every squad player across {universeLabel(extraLeaguesEnabled())} with live
           match ratings, stats, and injury reports. Trade play-money
           shares against the house. Prices are Exchange XI value in play-money euros.
         </p>

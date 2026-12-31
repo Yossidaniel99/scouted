@@ -148,6 +148,10 @@ export function decideRefresh(input: RefreshDecisionInput): RefreshDecision {
   if (input.apiFootballKeyPresent && !input.apiFootballSnapshotReady) {
     return { needed: true, reason: "api-football-missing" };
   }
+  // Visible unpriced players, including extra leagues just after the flag is
+  // turned on, republish valuations immediately. The caller counts only the
+  // currently visible universe, so the next decision is current once those
+  // players are priced.
   if (input.unvaluedVisibleCount > 0) {
     return { needed: true, reason: "valuations-missing" };
   }

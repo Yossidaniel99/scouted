@@ -20,10 +20,6 @@ type ApiLeagueItem = {
   seasons?: ApiSeason[];
 };
 
-function dateOnly(now: Date): string {
-  return now.toISOString().slice(0, 10);
-}
-
 /** European seasons are named for the year they start (July–June). */
 export function europeanSeasonYear(now = new Date()): number {
   const year = now.getUTCFullYear();
@@ -31,20 +27,9 @@ export function europeanSeasonYear(now = new Date()): number {
   return month >= 7 ? year : year - 1;
 }
 
-/**
- * MLS has used a calendar-year season through 2026. The 2027 sprint season
- * starts on 2027-02-19, so January and early February 2027 still belong to 2026
- * until API-Football marks 2027 as started.
- */
-export function calendarSeasonYear(now = new Date()): number {
-  const year = now.getUTCFullYear();
-  const today = dateOnly(now);
-  if (year === 2027 && today < "2027-02-19") return 2026;
-  return year;
-}
-
 export function heuristicSeasonYear(league: TopLeague, now = new Date()): number {
-  return league.calendar === "calendar" ? calendarSeasonYear(now) : europeanSeasonYear(now);
+  void league;
+  return europeanSeasonYear(now);
 }
 
 export function pickSeasonFromApi(

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { PGlite } from "@electric-sql/pglite";
+import { readdir, readFile } from "node:fs/promises";
 import {
   EXTRA_LEAGUES,
   TOP_5_LEAGUES,
@@ -8,11 +10,11 @@ import {
 } from "../src/lib/club-meta.ts";
 import { extraLeaguesEnabled } from "../src/lib/extra-leagues-flag.ts";
 import {
-  calendarSeasonYear,
   europeanSeasonYear,
   heuristicSeasonYear,
   pickSeasonFromApi,
 } from "../src/lib/league-season.ts";
+import { setCalibratedLeagueStrengths } from "../src/lib/valuation.ts";
 import {
   fitLeagueStrength,
   lastCompletedSeasonBefore,
@@ -24,22 +26,24 @@ import { computeExchangeXIValue, leagueStrengthFor } from "../src/lib/valuation.
 test("extra leagues stay out of the visible universe unless the flag is on", () => {
   assert.equal(extraLeaguesEnabled(), false);
   assert.equal(visibleLeagues(false).length, 5);
-  assert.equal(visibleLeagues(true).length, 10);
+  assert.equal(visibleLeagues(true).length, 9);
   assert.equal(universeLabel(false), "Top 5 European leagues");
+  assert.equal(
+    universeLabel(true),
+    "9 leagues: top 5 + Portugal, Netherlands, Belgium, English Championship",
+  );
   assert.deepEqual(
     EXTRA_LEAGUES.map((league) => league.id).sort((a, b) => a - b),
-    [40, 88, 94, 144, 253],
+    [40, 88, 94, 144],
   );
+  assert.equal(EXTRA_LEAGUES.some((league) => league.id === 253), false);
   assert.equal(TOP_5_LEAGUES.length, 5);
 });
 
-test("MLS uses the completed 2026 season until the 2027 sprint starts", () => {
-  assert.equal(calendarSeasonYear(new Date("2026-12-30T12:00:00Z")), 2026);
-  assert.equal(calendarSeasonYear(new Date("2027-01-15T12:00:00Z")), 2026);
-  assert.equal(calendarSeasonYear(new Date("2027-02-18T12:00:00Z")), 2026);
-  assert.equal(calendarSeasonYear(new Date("2027-02-19T12:00:00Z")), 2027);
-  const mls = EXTRA_LEAGUES.find((league) => league.id === 253);
-  assert.equal(heuristicSeasonYear(mls, new Date("2026-12-30T12:00:00Z")), 2026);
+test("synced leagues use the European season calendar", () => {
+  const championship = EXTRA_LEAGUES.find((league) => league.id === 40);
+  assert.equal(heuristicSeasonYear(championship, new Date("2026-12-30T12:00:00Z")), 2026);
+  assert.equal(heuristicSeasonYear(championship, new Date("2027-02-19T12:00:00Z")), 2026);
 });
 
 test("European leagues stay on the 2026-27 season through December 2026", () => {
@@ -51,8 +55,8 @@ test("European leagues stay on the 2026-27 season through December 2026", () => 
 test("API season picker ignores a future current season that has not started", () => {
   const picked = pickSeasonFromApi(
     [
-      { year: 2026, start: "2026-02-21", end: "2026-12-18", current: false },
-      { year: 2027, start: "2027-02-19", end: "2027-05-31", current: true },
+      { year: 2026, start: "2026-08-07", end: "2027-05-16", current: false },
+      { year: 2027, start: "2027-08-06", end: "2028-05-15", current: true },
     ],
     "2026-12-30",
     2026,
@@ -73,6 +77,22 @@ test("top-5 strengths stay published and extra leagues start from the 0.85 prior
   assert.equal(leagueStrengthFor(61), 0.92);
   assert.equal(leagueStrengthFor(94), 0.85);
   assert.equal(leagueStrengthFor(253), 0.85);
+});
+
+test("complete extra-league fits replace the 0.85 prior", () => {
+  setCalibratedLeagueStrengths([
+    { leagueId: 94, strength: 0.761 },
+    { leagueId: 40, strength: 0.775 },
+    { leagueId: 88, strength: 0.774 },
+    { leagueId: 144, strength: 0.783 },
+    { leagueId: 253, strength: 0.7 },
+  ]);
+  assert.equal(leagueStrengthFor(94), 0.761);
+  assert.equal(leagueStrengthFor(40), 0.775);
+  assert.equal(leagueStrengthFor(88), 0.774);
+  assert.equal(leagueStrengthFor(144), 0.783);
+  assert.equal(leagueStrengthFor(253), 0.85);
+  setCalibratedLeagueStrengths([]);
 });
 
 test("shrinkage pulls a small fee sample toward the prior", () => {
@@ -100,8 +120,8 @@ test("a forward well below the Premier League ceiling is cheaper in a weaker lea
   const pl = computeExchangeXIValue({ ...base, leagueId: 39 }).modelValue;
   const weaker = computeExchangeXIValue({
     ...base,
-    leagueId: 253,
-    leagueTeamCount: 30,
+    leagueId: 144,
+    leagueTeamCount: 18,
     leagueStrengthOverride: 0.7,
   }).modelValue;
   assert.ok(pl > 20 && pl < 40, `Expected PL value around 20-40, got ${pl}`);
@@ -157,4 +177,51 @@ test("strength fit recovers a weaker synthetic league", () => {
   });
   const fitted = fitLeagueStrength(samples);
   assert.ok(fitted != null && Math.abs(fitted - 0.72) <= 0.03, `fitted ${fitted}`);
+});
+
+test("MLS removal migration refunds holdings and marks players and teams inactive", async () => {
+  const db = new PGlite();
+  try {
+    const files = (await readdir("migrations")).filter((file) => file.endsWith(".sql")).sort();
+    for (const file of files.filter((name) => name < "019_remove_mls.sql")) {
+      await db.exec(await readFile(`migrations/${file}`, "utf8"));
+    }
+    await db.query(`
+      insert into teams (api_team_id, name, short_name, color, league_id, league_name)
+      values (1600, 'Test MLS FC', 'MLS', '#000000', 253, 'MLS')
+    `);
+    await db.query(`
+      insert into players (
+        id, api_player_id, name, short_name, initials, position, position_group,
+        club, club_short, club_color, league_id, league, active, current_price, prev_price, search_text
+      ) values (
+        'mls-player', 900001, 'MLS Player', 'MLS', 'MP', 'ST', 'FW',
+        'Test MLS FC', 'MLS', '#000000', 253, 'MLS', true, 10, 10, 'mls player'
+      )
+    `);
+    const user = await db.query(
+      "insert into users (nickname, nickname_normalized, cash) values ('MlsHolder', 'mlsholder', 1000) returning id",
+    );
+    await db.query(
+      "insert into holdings (user_id, player_id, shares, avg_cost) values ($1, 'mls-player', 4, 12.5)",
+      [user.rows[0].id],
+    );
+
+    const migration = await readFile("migrations/019_remove_mls.sql", "utf8");
+    await db.exec(migration);
+    await db.exec(migration);
+
+    const player = await db.query("select active from players where id = 'mls-player'");
+    const team = await db.query("select active from teams where api_team_id = 1600");
+    const cash = await db.query("select cash from users where nickname_normalized = 'mlsholder'");
+    const holdings = await db.query("select count(*)::int as cnt from holdings where player_id = 'mls-player'");
+    const note = await db.query("select value from game_meta where key = 'mls_holdings_refund'");
+    assert.equal(player.rows[0].active, false);
+    assert.equal(team.rows[0].active, false);
+    assert.equal(Number(cash.rows[0].cash), 1050);
+    assert.equal(holdings.rows[0].cnt, 0);
+    assert.match(String(note.rows[0].value), /avg_cost/);
+  } finally {
+    await db.close();
+  }
 });
