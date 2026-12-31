@@ -1,4 +1,6 @@
-import { asNumber, sql, withRefreshLock } from "./db";
+import { asNumber, sql } from "./db";
+import { runOutsideBackgroundJob, withBackgroundJob } from "./job-lock";
+import { yieldIfHeapHigh } from "./memory";
 import { apiFootballKey, refreshFootballFeed, type FootballFeed } from "./football";
 import { refreshNewsFeed } from "./news";
 import {
@@ -15,9 +17,8 @@ import {
   runUniverseSync,
   seedLegacyPlayersIfNeeded,
 } from "./universe-sync";
-import { careerBackfillProgress, startCareerBackfillDrain } from "./career-backfill";
+import { careerBackfillProgress } from "./career-backfill";
 import { reconstructionProgress } from "./price-reconstruction-store";
-import { startPriceReconstructionDrain } from "./price-reconstruction-backfill";
 import { SYNC_LEAGUES, visibleLeagues } from "./club-meta";
 import { extraLeaguesEnabled } from "./extra-leagues-flag";
 import { runLeagueCalibrationAfterDailySync } from "./league-calibration";
@@ -121,6 +122,25 @@ function scheduleRetry(delay = RETRY_DELAY_MS): void {
 }
 
 async function bootRefreshLoop(): Promise<void> {
+  // Slim after startup without delaying refreshes or recommendation rebuilds.
+  runOutsideBackgroundJob(() => {
+    void (async () => {
+      try {
+        const { shrinkStoredReconstruction, vacuumReconstructionStorage } = await import(
+          "./reconstruction-slim"
+        );
+        const deleted = await shrinkStoredReconstruction();
+        if (deleted > 0) {
+          console.log(`[storage] slimmed ${deleted} daily reconstruction rows`);
+          await vacuumReconstructionStorage();
+        }
+      } catch (error) {
+        console.warn(
+          `[storage] reconstruction slim failed: ${error instanceof Error ? error.message : "unknown error"}`,
+        );
+      }
+    })();
+  });
   try {
     await seedLegacyPlayersIfNeeded();
   } catch (error) {
@@ -181,7 +201,7 @@ async function bootRefreshLoop(): Promise<void> {
   await armNextWake();
   // Keep the first post-deploy page reads off the boot maintenance queue.
   setTimeout(() => {
-    void (async () => {
+    void withBackgroundJob("boot-maintenance", async () => {
       await runCareerMaintenance("boot");
       await runCompetitionMaintenance("boot");
       try {
@@ -191,7 +211,7 @@ async function bootRefreshLoop(): Promise<void> {
           `[calibration] failed (boot): ${error instanceof Error ? error.message : "unknown error"}`,
         );
       }
-    })();
+    });
   }, 2500);
 }
 
@@ -260,15 +280,17 @@ async function onWake(): Promise<void> {
     );
     scheduleRetry();
   }
-  await runCareerMaintenance("wake");
-  await runCompetitionMaintenance("wake");
-  try {
-    await runLeagueCalibrationAfterDailySync(extraLeaguesEnabled());
-  } catch (error) {
-    console.warn(
-      `[calibration] failed (wake): ${error instanceof Error ? error.message : "unknown error"}`,
-    );
-  }
+  await withBackgroundJob("wake-maintenance", async () => {
+    await runCareerMaintenance("wake");
+    await runCompetitionMaintenance("wake");
+    try {
+      await runLeagueCalibrationAfterDailySync(extraLeaguesEnabled());
+    } catch (error) {
+      console.warn(
+        `[calibration] failed (wake): ${error instanceof Error ? error.message : "unknown error"}`,
+      );
+    }
+  });
   await armNextWake();
 }
 
@@ -307,7 +329,9 @@ async function runCareerMaintenance(reason: string): Promise<void> {
       console.log(
         `[career] starting backfill drain (${reason}): pending=${progress.pending}, complete=${progress.complete}/${progress.total}`,
       );
-      startCareerBackfillDrain(reason);
+      const { startCareerBackfillDrain } = await import("./career-backfill");
+      const { runOutsideBackgroundJob } = await import("./job-lock");
+      runOutsideBackgroundJob(() => startCareerBackfillDrain(reason));
     }
   } catch (error) {
     console.warn(
@@ -316,13 +340,16 @@ async function runCareerMaintenance(reason: string): Promise<void> {
       }`,
     );
   }
+  if (await yieldIfHeapHigh(`career:${reason}`)) return;
   try {
     const progress = await reconstructionProgress();
     if (progress.pending > 0 || progress.total === 0 || progress.fixturesPending > 0) {
       console.log(
         `[reconstruction] starting drain (${reason}): players=${progress.pending}/${progress.total}, fixtures=${progress.fixturesPending}`,
       );
-      startPriceReconstructionDrain(reason);
+      const { startPriceReconstructionDrain } = await import("./price-reconstruction-backfill");
+      const { runOutsideBackgroundJob } = await import("./job-lock");
+      runOutsideBackgroundJob(() => startPriceReconstructionDrain(reason));
     }
   } catch (error) {
     console.warn(
@@ -337,7 +364,7 @@ export async function runRefresh(reason: string): Promise<void> {
   const current = state();
   if (current.running) return current.running;
   current.running = (async () => {
-    const acquired = await withRefreshLock(async () => {
+    const job = await withBackgroundJob(`refresh:${reason}`, async () => {
       const decision = await refreshDecision();
       if (!decision.needed) {
         console.log("[refresh] skip; snapshot is current");
@@ -432,8 +459,8 @@ export async function runRefresh(reason: string): Promise<void> {
       await runCompetitionMaintenance(`refresh:${reason}`);
       console.log(`[refresh] done (${reason})`);
     });
-    if (!acquired) {
-      console.log("[refresh] another process holds the refresh lock");
+    if (!job.ran) {
+      console.log("[refresh] another process holds the background lock");
       scheduleRetry(2 * 60 * 1000);
     }
   })().finally(() => {

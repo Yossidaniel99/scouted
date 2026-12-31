@@ -405,7 +405,8 @@ export async function getPlayerDetailById(id: string): Promise<PlayerDetail | nu
   const row = rows[0];
   if (!row) return null;
 
-  const [matchRows, histRows] = await Promise.all([
+  const { readChartSeries } = await import("./chart-series");
+  const [matchRows, chartPoints, resetRows] = await Promise.all([
     row.api_player_id != null
       ? sql<{
           api_fixture_id: number;
@@ -431,6 +432,7 @@ export async function getPlayerDetailById(id: string): Promise<PlayerDetail | nu
           [row.api_player_id],
         )
       : Promise.resolve([]),
+    readChartSeries(row.id),
     sql<{
       price_date: string | Date;
       price: string | number;
@@ -441,22 +443,14 @@ export async function getPlayerDetailById(id: string): Promise<PlayerDetail | nu
       `select price_date, price, change_pct, factors, origin
        from price_history
        where player_id = $1
-       order by price_date desc`,
+         and (
+           origin = 'reset'
+           or (jsonb_typeof(factors) = 'object' and factors ? 'reset')
+         )
+       order by price_date`,
       [row.id],
     ),
   ]);
-  const reconRows = await sql<{
-    price_date: string | Date;
-    price: string | number;
-    change_pct: string | number;
-    factors: unknown;
-  }>(
-    `select price_date, price, change_pct, factors
-     from price_reconstruction
-     where player_id = $1
-     order by price_date desc`,
-    [row.id],
-  ).catch(() => []);
 
   const priorSeasonRows =
     row.api_player_id != null
@@ -475,38 +469,49 @@ export async function getPlayerDetailById(id: string): Promise<PlayerDetail | nu
         ).catch(() => [])
       : [];
 
-  const liveHistory = histRows
-    .map((h) => ({
-      date:
-        h.price_date instanceof Date
-          ? h.price_date.toISOString().slice(0, 10)
-          : String(h.price_date).slice(0, 10),
-      price: asNumber(h.price),
-      changePct: asNumber(h.change_pct),
-      factors: h.factors,
-      origin: h.origin,
-    }))
-    .reverse();
-  const reconstructed = reconRows
-    .map((h) => ({
-      date:
-        h.price_date instanceof Date
-          ? h.price_date.toISOString().slice(0, 10)
-          : String(h.price_date).slice(0, 10),
-      price: asNumber(h.price),
-      changePct: asNumber(h.change_pct),
-      factors: h.factors,
-      origin: "model_reconstruction",
-    }))
-    .reverse();
-  const priceHistory = [...reconstructed, ...liveHistory].sort((a, b) => a.date.localeCompare(b.date));
-  const career = await loadCareerChart(
-    row.id,
-    liveHistory.map((point) => ({
+  const resetByDate = new Map(
+    resetRows.map((h) => [
+      h.price_date instanceof Date
+        ? h.price_date.toISOString().slice(0, 10)
+        : String(h.price_date).slice(0, 10),
+      h,
+    ]),
+  );
+  const priceHistory: PlayerDetail["priceHistory"] = chartPoints.map((point) => {
+    const reset = resetByDate.get(point.date);
+    return {
       date: point.date,
       price: point.price,
+      changePct: reset ? asNumber(reset.change_pct) : 0,
+      factors: reset?.factors ?? {},
       origin: point.origin,
-    })),
+    };
+  });
+  for (const reset of resetRows) {
+    const date =
+      reset.price_date instanceof Date
+        ? reset.price_date.toISOString().slice(0, 10)
+        : String(reset.price_date).slice(0, 10);
+    if (!priceHistory.some((point) => point.date === date)) {
+      priceHistory.push({
+        date,
+        price: asNumber(reset.price),
+        changePct: asNumber(reset.change_pct),
+        factors: reset.factors,
+        origin: reset.origin,
+      });
+    }
+  }
+  priceHistory.sort((a, b) => a.date.localeCompare(b.date));
+  const career = await loadCareerChart(
+    row.id,
+    chartPoints
+      .filter((point) => point.origin !== "model_reconstruction")
+      .map((point) => ({
+        date: point.date,
+        price: point.price,
+        origin: point.origin,
+      })),
   );
 
   const card = toCardItem(row);

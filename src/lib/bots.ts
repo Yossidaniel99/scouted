@@ -328,6 +328,11 @@ export async function runBotTradingRound(reason: string): Promise<{
 }
 
 export async function runCompetitionMaintenance(reason: string): Promise<void> {
+  const { withBackgroundJob } = await import("./job-lock");
+  await withBackgroundJob(`competition:${reason}`, () => runCompetitionMaintenanceUnlocked(reason));
+}
+
+async function runCompetitionMaintenanceUnlocked(reason: string): Promise<void> {
   const { ensureIndexHistory } = await import("./exchange-index");
   try {
     await seedBotsIfNeeded();

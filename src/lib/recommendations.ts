@@ -136,6 +136,12 @@ export function riserWindowFromHistory(points: QuoteHistoryPoint[]): {
 }
 
 export async function rebuildRecommendations(): Promise<number> {
+  const { withBackgroundJob } = await import("./job-lock");
+  const result = await withBackgroundJob("recs", () => rebuildRecommendationsUnlocked());
+  return result.value ?? 0;
+}
+
+async function rebuildRecommendationsUnlocked(): Promise<number> {
   const started = Date.now();
   const leagues = visibleIds();
   const inForm = await sql<{
@@ -281,30 +287,6 @@ export async function rebuildRecommendations(): Promise<number> {
     });
   }
 
-  const pool = await sql<{
-    id: string;
-    position_group: PositionGroup;
-    current_price: string | number;
-    short_name: string;
-    name: string;
-    club: string;
-    age: number | null;
-  }>(
-    `select id, position_group, current_price, short_name, name, club, age
-     from players
-     where active = true
-       and price_valued = true
-       and rebase_pending = false
-       and merged_into is null
-       and league_id = any($1::int[])
-     order by position_group asc,
-              form_rank_ok desc,
-              recent_avg_rating desc nulls last,
-              case when target_price > current_price then (target_price - current_price) / current_price else 0 end desc,
-              current_price desc`,
-    [leagues],
-  );
-
   await withTransaction(async (tx) => {
     // Serialize overlapping rebuilds so neither inserts over the other's rows.
     await tx.query("select pg_advisory_xact_lock(7272747)");
@@ -317,27 +299,33 @@ export async function rebuildRecommendations(): Promise<number> {
       );
     }
     await tx.query("delete from recommendation_fit_pool");
-    const perPosition = new Map<PositionGroup, number>();
-    for (const row of pool) {
-      const next = (perPosition.get(row.position_group) ?? 0) + 1;
-      if (next > FIT_POOL_PER_POSITION) continue;
-      perPosition.set(row.position_group, next);
-      await tx.query(
-        `insert into recommendation_fit_pool (
-           player_id, position_group, current_price, short_name, name, club, age, rank_in_position
-         ) values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [
-          row.id,
-          row.position_group,
-          asNumber(row.current_price),
-          row.short_name,
-          row.name,
-          row.club,
-          row.age,
-          next,
-        ],
-      );
-    }
+    await tx.query(
+      `insert into recommendation_fit_pool (
+         player_id, position_group, current_price, short_name, name, club, age, rank_in_position
+       )
+       select id, position_group, current_price, short_name, name, club, age, rn
+       from (
+         select
+           id, position_group, current_price, short_name, name, club, age,
+           row_number() over (
+             partition by position_group
+             order by form_rank_ok desc,
+                      recent_avg_rating desc nulls last,
+                      case when target_price > current_price
+                           then (target_price - current_price) / current_price
+                           else 0 end desc,
+                      current_price desc
+           ) as rn
+         from players
+         where active = true
+           and price_valued = true
+           and rebase_pending = false
+           and merged_into is null
+           and league_id = any($1::int[])
+       ) ranked
+       where rn <= $2`,
+      [leagues, FIT_POOL_PER_POSITION],
+    );
     await tx.query(
       `insert into recommendation_meta (key, value, updated_at)
        values ('built_at', $1, now())

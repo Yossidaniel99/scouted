@@ -16,19 +16,22 @@ function state(): RefreshState {
 }
 
 export async function refreshStandingsNow(reason: string): Promise<void> {
-  const started = Date.now();
-  try {
-    const { ensureCompetitionState } = await import("./seasons");
-    await ensureCompetitionState();
-    console.log(`[standings] refreshed (${reason}) in ${Date.now() - started}ms`);
-  } catch (error) {
-    console.error(
-      `[standings] refresh failed (${reason}) after ${Date.now() - started}ms: ${
-        error instanceof Error ? error.message : "unknown error"
-      }`,
-    );
-    throw error;
-  }
+  const { withBackgroundJob } = await import("./job-lock");
+  await withBackgroundJob(`standings:${reason}`, async () => {
+    const started = Date.now();
+    try {
+      const { ensureCompetitionState } = await import("./seasons");
+      await ensureCompetitionState();
+      console.log(`[standings] refreshed (${reason}) in ${Date.now() - started}ms`);
+    } catch (error) {
+      console.error(
+        `[standings] refresh failed (${reason}) after ${Date.now() - started}ms: ${
+          error instanceof Error ? error.message : "unknown error"
+        }`,
+      );
+      throw error;
+    }
+  });
 }
 
 /** Queue a background standings rebuild. Never awaited on GET request paths. */

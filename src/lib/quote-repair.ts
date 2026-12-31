@@ -1,9 +1,6 @@
 import { asNumber, sql, withTransaction, type Queryable } from "./db";
 import {
   displayedQuoteFromHistory,
-  lastResetIndex,
-  mergeQuoteHistory,
-  RECONSTRUCTION_ORIGIN,
   type QuoteHistoryPoint,
 } from "./quote-change";
 import { MODEL_META } from "./valuation";
@@ -17,8 +14,15 @@ function dateOnly(value: string | Date): string {
 /**
  * Recompute displayed daily %, weekly %, and spark from stored price history,
  * excluding model-reset steps. Safe to run on boot after a pre-launch reset.
+ * Aggregation stays in Postgres so Node never loads reconstructed history.
  */
 export async function repairDisplayedQuotesFromHistory(): Promise<number> {
+  const { withBackgroundJob } = await import("./job-lock");
+  const job = await withBackgroundJob("quote-repair", () => repairDisplayedQuotesUnlocked());
+  return job.value ?? 0;
+}
+
+async function repairDisplayedQuotesUnlocked(): Promise<number> {
   // Repair first so displayed percentages and sparklines use corrected prices.
   try {
     await repairOverCapDailyMoves();
@@ -28,120 +32,15 @@ export async function repairDisplayedQuotesFromHistory(): Promise<number> {
       error instanceof Error ? error.message : "unknown error",
     );
   }
-  // Load only a small batch of players at a time. A full year of reconstructed
-  // prices for every player exhausts the server's memory.
-  let updated = 0;
-  let cursor: string | null = null;
-  for (;;) {
-    const players: { id: string }[] = await sql<{ id: string }>(
-      "select id from players where ($1::text is null or id > $1) order by id limit 100",
-      [cursor],
-    );
-    if (players.length === 0) break;
-    cursor = players[players.length - 1]!.id;
-    const ids = players.map((player) => player.id);
-    const rows = await sql<{
-      player_id: string;
-      price_date: string | Date;
-      price: string | number;
-      origin: string;
-      factors: unknown;
-    }>(
-      `select player_id, price_date::text as price_date, price, origin,
-              case when jsonb_typeof(factors) = 'object' and factors ? 'reset'
-                   then '{"reset":{}}'::jsonb else null end as factors
-       from price_history
-       where player_id = any($1::text[])
-       order by player_id, price_date`,
-      [ids],
-    );
-    const liveByPlayer = new Map<string, QuoteHistoryPoint[]>();
-    for (const row of rows) {
-      const list = liveByPlayer.get(row.player_id) ?? [];
-      list.push({
-        date: dateOnly(row.price_date),
-        price: asNumber(row.price),
-        origin: row.origin,
-        factors: row.factors,
-      });
-      liveByPlayer.set(row.player_id, list);
-    }
 
-    const joinIds: string[] = [];
-    const joinDates: string[] = [];
-    for (const [playerId, live] of liveByPlayer) {
-      const reset = lastResetIndex(live);
-      joinIds.push(playerId);
-      joinDates.push(live[reset >= 0 ? reset : 0]!.date);
-    }
-    // The sparkline needs at most 14 points; the weekly change needs 8.
-    const reconRows = joinIds.length === 0 ? [] : await sql<{
-      player_id: string;
-      price_date: string | Date;
-      price: string | number;
-    }>(
-      `select j.player_id, r.price_date, r.price
-       from unnest($1::text[], $2::date[]) as j(player_id, join_date)
-       cross join lateral (
-         select price_date::text as price_date, price
-         from price_reconstruction p
-         where p.player_id = j.player_id and p.price_date < j.join_date
-         order by p.price_date desc
-         limit 14
-       ) r
-       order by j.player_id, r.price_date`,
-      [joinIds, joinDates],
-    );
-    const reconByPlayer = new Map<string, QuoteHistoryPoint[]>();
-    for (const row of reconRows) {
-      const list = reconByPlayer.get(row.player_id) ?? [];
-      list.push({
-        date: dateOnly(row.price_date),
-        price: asNumber(row.price),
-        origin: RECONSTRUCTION_ORIGIN,
-      });
-      reconByPlayer.set(row.player_id, list);
-    }
-
-    const values: string[] = [];
-    const args: unknown[] = [];
-    for (const [playerId, live] of liveByPlayer) {
-      const quote = displayedQuoteFromHistory(mergeQuoteHistory(live, reconByPlayer.get(playerId) ?? []));
-      const n = args.length;
-      values.push("($" + (n + 1) + "::text, $" + (n + 2) + "::numeric, $" + (n + 3) + "::numeric, $" + (n + 4) + "::numeric, $" + (n + 5) + "::jsonb)");
-      args.push(playerId, quote.prevPrice, quote.changePct, quote.weekChangePct, JSON.stringify(quote.spark));
-      updated += 1;
-    }
-    if (values.length > 0) {
-      await sql(
-        `update players p
-         set prev_price = v.prev_price,
-             change_pct = v.change_pct,
-             week_change_pct = v.week_change_pct,
-             spark = v.spark
-         from (values ${values.join(", ")}) as v(id, prev_price, change_pct, week_change_pct, spark)
-         where p.id = v.id
-           and (p.prev_price, p.change_pct, p.week_change_pct, p.spark)
-             is distinct from (v.prev_price, v.change_pct, v.week_change_pct, v.spark)`,
-        args,
-      );
-    }
-  }
+  const { refreshDisplayedQuoteFields } = await import("./history-changes");
+  const updated = await refreshDisplayedQuoteFields();
 
   await sql(
     `update price_history
      set change_pct = 0
      where origin = 'reset' and change_pct <> 0`,
   );
-  try {
-    const { refreshHistoryChangeFields } = await import("./history-changes");
-    await refreshHistoryChangeFields();
-  } catch (error) {
-    console.warn(
-      "[quotes] 7d/30d change refresh failed:",
-      error instanceof Error ? error.message : "unknown error",
-    );
-  }
   return updated;
 }
 

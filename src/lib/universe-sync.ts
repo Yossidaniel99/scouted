@@ -2191,6 +2191,16 @@ async function publishDailyValuationsNow(
   }
 
   try {
+    const { refreshDisplayedQuoteFields } = await import("./history-changes");
+    await refreshDisplayedQuoteFields();
+  } catch (error) {
+    console.warn(
+      "[quotes] post-valuation chart refresh failed:",
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+
+  try {
     const { rebuildRecommendations } = await import("./recommendations");
     await rebuildRecommendations();
   } catch (error) {

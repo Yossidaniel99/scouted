@@ -11,7 +11,9 @@ import {
 import { rebuildCareerValuesForPlayer } from "./career-store";
 import { parseTransferFeeMillions } from "./career-value";
 import { TRADEABLE_LEAGUE_BY_ID } from "./club-meta";
-import { asNumber, sql, withAdvisoryLock } from "./db";
+import { asNumber, sql } from "./db";
+import { withBackgroundJob } from "./job-lock";
+import { yieldIfHeapHigh } from "./memory";
 import { apiFootballKey } from "./football";
 import { sleep } from "./pool";
 
@@ -459,8 +461,6 @@ const drainRuntime: DrainRuntime = {
   lastProcessed: 0,
 };
 
-const CAREER_BACKFILL_LOCK = 7272743;
-
 /**
  * Keep taking backfill slices until the queue is done or the daily budget
  * falls to the refresh reserve. Safe to call on boot: a second caller waits
@@ -475,33 +475,60 @@ export function drainCareerBackfill(reason = "drain"): Promise<DrainResult> {
     let spentBudget = 0;
     let processed = 0;
     let remainingBudget = 0;
-    const acquired = await withAdvisoryLock(CAREER_BACKFILL_LOCK, async () => {
-      for (let step = 0; step < 500; step += 1) {
-        const slice = await runCareerBackfillSlice(400);
-        spentBudget += slice.spentBudget;
-        processed += slice.processed;
-        remainingBudget = slice.remainingBudget;
-        const progress = await careerBackfillProgress();
-        if (
-          !shouldContinueCareerDrain({
-            pending: progress.pending,
-            processed: slice.processed,
-            spentBudget: slice.spentBudget,
-          })
-        ) {
-          console.log(
-            `[career] drain stop (${reason}): pending=${progress.pending}, spent=${spentBudget}`,
-          );
-          return;
-        }
+    let finished = false;
+    // Lock each slice separately so a long backfill does not block live refreshes.
+    for (let step = 0; step < 500; step += 1) {
+      let acquired = false;
+      let stop = false;
+      for (let attempt = 0; attempt < 3 && !acquired; attempt += 1) {
+        const job = await withBackgroundJob(`career:${reason}`, async () => {
+            if (await yieldIfHeapHigh(`career:${reason}`)) {
+              console.warn(`[career] drain yielded (${reason}): heap guard`);
+              return true;
+            }
+            const { bulkWritesPaused } = await import("./storage-guard");
+            if (await bulkWritesPaused()) {
+              console.warn(`[career] drain paused (${reason}): database disk guard`);
+              return true;
+            }
+            const slice = await runCareerBackfillSlice(400);
+            spentBudget += slice.spentBudget;
+            processed += slice.processed;
+            remainingBudget = slice.remainingBudget;
+            const progress = await careerBackfillProgress();
+            if (
+              !shouldContinueCareerDrain({
+                pending: progress.pending,
+                processed: slice.processed,
+                spentBudget: slice.spentBudget,
+              })
+            ) {
+              console.log(
+                `[career] drain stop (${reason}): pending=${progress.pending}, spent=${spentBudget}`,
+              );
+              return true;
+            }
+            return false;
+        });
+        acquired = job.ran;
+        stop = job.value === true;
+        if (!acquired && attempt < 2) await new Promise((resolve) => setTimeout(resolve, 2000));
       }
+      if (!acquired) {
+        console.log(`[career] drain skipped (${reason}): another process holds the backfill lock`);
+        finished = true;
+        break;
+      }
+      if (stop) {
+        finished = true;
+        break;
+      }
+    }
+    if (!finished) {
       const progress = await careerBackfillProgress();
       console.log(
         `[career] drain paused (${reason}): step cap reached, pending=${progress.pending}, spent=${spentBudget}`,
       );
-    });
-    if (!acquired) {
-      console.log(`[career] drain skipped (${reason}): another process holds the backfill lock`);
     }
     const progress = await careerBackfillProgress();
     drainRuntime.lastSpentBudget = spentBudget;
