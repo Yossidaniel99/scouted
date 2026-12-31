@@ -67,11 +67,12 @@ export function PriceChart({
 }) {
   const width = 640;
   const [active, setActive] = useState<number | null>(null);
+  const [tooltipLeft, setTooltipLeft] = useState(0);
   if (values.length < 2) return null;
   const min = Math.min(...values);
   const max = Math.max(...values);
   const span = max - min || 1;
-  const padLeft = 52;
+  const padLeft = 64;
   const plotWidth = width - padLeft;
   const coords = values.map((value, index) => {
     const x = padLeft + (index / (values.length - 1)) * plotWidth;
@@ -99,8 +100,16 @@ export function PriceChart({
   const formatValue = (value: number) =>
     valueKind === "play" ? formatPlayMoney(value) : value.toFixed(2);
 
-  const pickIndex = (clientX: number, rect: DOMRect) => {
-    const x = ((clientX - rect.left) / rect.width) * width;
+  // The SVG keeps its aspect ratio, so on wide screens the drawing is letterboxed.
+  // Convert pointer positions through the actual screen transform.
+  const selectPoint = (clientX: number, svg: SVGSVGElement) => {
+    const rect = svg.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const matrix = svg.getScreenCTM();
+    const x =
+      matrix && matrix.a !== 0
+        ? (clientX - matrix.e) / matrix.a
+        : ((clientX - rect.left) / rect.width) * width;
     let best = 0;
     let bestDist = Number.POSITIVE_INFINITY;
     for (let i = 0; i < coords.length; i += 1) {
@@ -110,7 +119,13 @@ export function PriceChart({
         bestDist = dist;
       }
     }
-    return best;
+    const pointX = coords[best]!.x;
+    const screenX =
+      matrix && matrix.a !== 0
+        ? matrix.a * pointX + matrix.e
+        : rect.left + (pointX / width) * rect.width;
+    setActive(best);
+    setTooltipLeft(((screenX - rect.left) / rect.width) * 100);
   };
 
   const activePoint = active != null ? coords[active] : null;
@@ -125,12 +140,12 @@ export function PriceChart({
         height={height}
         role="img"
         aria-label="Price history"
-        style={{ touchAction: "none", cursor: "crosshair" }}
+        style={{ touchAction: "pan-y", cursor: "crosshair" }}
         onPointerMove={(event) => {
-          setActive(pickIndex(event.clientX, event.currentTarget.getBoundingClientRect()));
+          selectPoint(event.clientX, event.currentTarget);
         }}
         onPointerDown={(event) => {
-          setActive(pickIndex(event.clientX, event.currentTarget.getBoundingClientRect()));
+          selectPoint(event.clientX, event.currentTarget);
         }}
         onPointerLeave={(event) => {
           if (event.pointerType === "mouse") setActive(null);
@@ -147,10 +162,10 @@ export function PriceChart({
             <stop offset="100%" stopColor={color} stopOpacity="0" />
           </linearGradient>
         </defs>
-        <text x="4" y="18" fill="var(--muted)" fontSize="11">
+        <text x="4" y="18" fill="var(--muted)" fontSize="15">
           {formatValue(max)}
         </text>
-        <text x="4" y={height - 28} fill="var(--muted)" fontSize="11">
+        <text x="4" y={height - 28} fill="var(--muted)" fontSize="15">
           {formatValue(min)}
         </text>
         {split >= 0 && (
@@ -194,9 +209,9 @@ export function PriceChart({
         <div
           style={{
             position: "absolute",
-            left: `${(activePoint.x / width) * 100}%`,
+            left: `${tooltipLeft}%`,
             top: 8,
-            transform: "translateX(-50%)",
+            transform: tooltipLeft < 25 ? "translateX(0)" : tooltipLeft > 75 ? "translateX(-100%)" : "translateX(-50%)",
             background: "rgba(7,8,11,0.92)",
             border: "1px solid rgba(255,255,255,0.12)",
             borderRadius: 8,

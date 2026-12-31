@@ -7,10 +7,6 @@ alter table players add column if not exists change_7d_to date;
 alter table players add column if not exists change_7d_days integer;
 alter table players add column if not exists change_30d_pct numeric(10, 4);
 
-update players
-set change_7d_pct = week_change_pct
-where change_7d_pct is null;
-
 create index if not exists players_change_7d_idx
   on players (change_7d_pct desc nulls last)
   where active = true

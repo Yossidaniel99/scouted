@@ -74,6 +74,7 @@ export function SharePriceChart({
         ))}
       </div>
       <PriceChart
+        key={range}
         values={visible.map((row) => row.value)}
         labels={[visible[0]?.date ?? "", visible[visible.length - 1]?.date ?? ""]}
         dates={visible.map((row) => row.date)}

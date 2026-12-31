@@ -82,7 +82,7 @@ export async function refreshHistoryChangeFields(): Promise<number> {
        where price_date >= $1::date
        order by player_id, price_date`,
       [since],
-    ).catch(() => []),
+    ),
   ]);
 
   const liveByPlayer = new Map<string, QuoteHistoryPoint[]>();
@@ -142,7 +142,10 @@ export async function refreshHistoryChangeFields(): Promise<number> {
        from (values ${values.join(", ")}) as v(
          id, change_7d_pct, change_7d_from, change_7d_to, change_7d_days, change_30d_pct
        )
-       where p.id = v.id`,
+       where p.id = v.id
+         and (p.change_7d_pct, p.change_7d_from, p.change_7d_to, p.change_7d_days, p.change_30d_pct)
+           is distinct from
+             (v.change_7d_pct, v.change_7d_from, v.change_7d_to, v.change_7d_days, v.change_30d_pct)`,
       args,
     );
   }
