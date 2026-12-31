@@ -17,6 +17,7 @@ import {
   computeShortName,
   nationFlag,
   normalizePosition,
+  MLS_LEAGUE_ID,
   SYNC_LEAGUE_BY_ID,
   SYNC_LEAGUES,
   isVisibleLeague,
@@ -45,7 +46,8 @@ const API_RESERVE = 250;
 const SQUAD_REFRESH_MS = 7 * 24 * 60 * 60 * 1000;
 const DEFAULT_MAX_FIXTURE_CALLS = 400;
 const MIN_COMPLETE_UNIVERSE = 4000;
-const EXTRA_LEAGUE_IDS = new Set([94, 40, 88, 144, 253]);
+const EXTRA_LEAGUE_IDS = new Set([94, 40, 88, 144]);
+const SYNC_LEAGUE_IDS = SYNC_LEAGUES.map((league) => league.id);
 
 const leagueSeasonCache = new Map<number, number>();
 
@@ -173,7 +175,6 @@ const LEGACY_LEAGUE_ID: Record<string, number | null> = {
   Championship: 40,
   Eredivisie: 88,
   "Belgian Pro League": 144,
-  MLS: 253,
 };
 
 /**
@@ -327,8 +328,8 @@ export async function syncStandings(): Promise<number> {
       await sql(
         `insert into teams (
           api_team_id, name, short_name, color, logo_url,
-          league_id, league_name, standing_rank, points, played, goals_diff, form, updated_at
-        ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now())
+          league_id, league_name, standing_rank, points, played, goals_diff, form, active, updated_at
+        ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, true, now())
         on conflict (api_team_id) do update set
           name = excluded.name,
           short_name = excluded.short_name,
@@ -341,6 +342,7 @@ export async function syncStandings(): Promise<number> {
           played = excluded.played,
           goals_diff = excluded.goals_diff,
           form = excluded.form,
+          active = true,
           updated_at = now()`,
         [
           teamId,
@@ -362,8 +364,21 @@ export async function syncStandings(): Promise<number> {
     await sleep(120);
   }
   if (completedAllLeagues && seenTeamIds.length >= 150) {
-    await sql("delete from teams where not (api_team_id = any($1::int[]))", [seenTeamIds]);
+    await sql(
+      `delete from teams
+       where league_id = any($2::int[])
+         and not (api_team_id = any($1::int[]))`,
+      [seenTeamIds, SYNC_LEAGUE_IDS],
+    );
   }
+  await sql(
+    "update teams set active = false where league_id = $1 and active = true",
+    [MLS_LEAGUE_ID],
+  );
+  await sql(
+    "update players set active = false where league_id = $1 and active = true",
+    [MLS_LEAGUE_ID],
+  );
   if (updated > 0) {
     await sql(
       "update universe_sync_state set last_standings_sync_at = now(), updated_at = now() where singleton = true",
@@ -938,9 +953,10 @@ export async function syncFixturesAndMatchStats(
               away_team_id, away_team_name, home_goals, away_goals
        from fixtures
        where status in ('FT', 'AET', 'PEN') and players_fetched = false and match_date is not null
+         and league_id = any($2::int[])
        order by match_date desc, api_fixture_id desc
        limit $1`,
-      [budgetForFixtures],
+      [budgetForFixtures, SYNC_LEAGUE_IDS],
     );
 
     await mapPool(pending, 3, async (fx) => {
@@ -1051,7 +1067,8 @@ export async function syncFixturesAndMatchStats(
   `);
 
   const pendingCountRows = await sql<{ cnt: string | number }>(
-    "select count(*) as cnt from fixtures where status in ('FT', 'AET', 'PEN') and players_fetched = false",
+    "select count(*) as cnt from fixtures where status in ('FT', 'AET', 'PEN') and players_fetched = false and league_id = any($1::int[])",
+    [SYNC_LEAGUE_IDS],
   );
   await sql(
     "update universe_sync_state set last_fixtures_sync_at = now(), updated_at = now() where singleton = true",
@@ -1344,7 +1361,8 @@ export async function runUniverseSync(options?: {
     await markSyncStep("fixtures");
   } else {
     const pendingCountRows = await sql<{ cnt: string | number }>(
-      "select count(*) as cnt from fixtures where status in ('FT', 'AET', 'PEN') and players_fetched = false",
+      "select count(*) as cnt from fixtures where status in ('FT', 'AET', 'PEN') and players_fetched = false and league_id = any($1::int[])",
+      [SYNC_LEAGUE_IDS],
     );
     fixtures.pendingRemaining = asNumber(pendingCountRows[0]?.cnt ?? 0);
     if (fixtures.pendingRemaining > 0) {

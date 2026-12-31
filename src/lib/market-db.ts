@@ -321,11 +321,11 @@ export async function queryMarketPlayers(
     ),
     params.leagueId
       ? sql<{ api_team_id: number; name: string; league_id: number }>(
-          "select api_team_id, name, league_id from teams where league_id = $1 order by name asc",
+          "select api_team_id, name, league_id from teams where league_id = $1 and active = true order by name asc",
           [params.leagueId],
         )
       : sql<{ api_team_id: number; name: string; league_id: number }>(
-          "select api_team_id, name, league_id from teams where league_id = any($1::int[]) order by name asc",
+          "select api_team_id, name, league_id from teams where league_id = any($1::int[]) and active = true order by name asc",
           [visibleIds],
         ),
   ]);

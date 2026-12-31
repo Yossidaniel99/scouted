@@ -31,12 +31,13 @@ export const TOP_5_LEAGUES: readonly TopLeague[] = [
  */
 export const EXTRA_LEAGUE_STRENGTH_PRIOR = 0.85;
 
+export const MLS_LEAGUE_ID = 253;
+
 export const EXTRA_LEAGUES: readonly TopLeague[] = [
   { id: 94, name: "Primeira Liga", shortName: "PLG", country: "Portugal", flag: "🇵🇹", strength: EXTRA_LEAGUE_STRENGTH_PRIOR, teamCount: 18, calendar: "european", floor: 0.6, ceilingScale: 0.75 },
   { id: 40, name: "Championship", shortName: "CH", country: "England", flag: "🏴󠁧󠁢󠁥󠁮󠁧󠁿", strength: EXTRA_LEAGUE_STRENGTH_PRIOR, teamCount: 24, calendar: "european", floor: 0.6, ceilingScale: 0.72 },
   { id: 88, name: "Eredivisie", shortName: "ERE", country: "Netherlands", flag: "🇳🇱", strength: EXTRA_LEAGUE_STRENGTH_PRIOR, teamCount: 18, calendar: "european", floor: 0.55, ceilingScale: 0.7 },
   { id: 144, name: "Belgian Pro League", shortName: "BPL", country: "Belgium", flag: "🇧🇪", strength: EXTRA_LEAGUE_STRENGTH_PRIOR, teamCount: 18, calendar: "european", floor: 0.5, ceilingScale: 0.68 },
-  { id: 253, name: "MLS", shortName: "MLS", country: "USA", flag: "🇺🇸", strength: EXTRA_LEAGUE_STRENGTH_PRIOR, teamCount: 30, calendar: "calendar", floor: 0.5, ceilingScale: 0.65 },
 ] as const;
 
 export const SYNC_LEAGUES: readonly TopLeague[] = [...TOP_5_LEAGUES, ...EXTRA_LEAGUES];
@@ -63,7 +64,9 @@ export function visibleLeagues(extraEnabled: boolean): readonly TopLeague[] {
 }
 
 export function universeLabel(extraEnabled: boolean): string {
-  return extraEnabled ? "Europe's top leagues + MLS" : "Top 5 European leagues";
+  return extraEnabled
+    ? "9 leagues: top 5 + Portugal, Netherlands, Belgium, English Championship"
+    : "Top 5 European leagues";
 }
 
 export function isSyncedLeague(leagueId: number | null | undefined): boolean {

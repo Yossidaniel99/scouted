@@ -353,6 +353,19 @@ export async function loadCalibratedLeagueStrengths(): Promise<void> {
   );
 }
 
+function withoutRemovedLeagues(report: CalibrationReport): CalibrationReport {
+  const extraIds = new Set(EXTRA_LEAGUES.map((league) => league.id));
+  return {
+    ...report,
+    playerCounts: report.playerCounts.filter((row) => extraIds.has(row.leagueId)),
+    leagues: report.leagues.filter((row) => extraIds.has(row.leagueId)),
+    samplePrices: report.samplePrices.map((row) => ({
+      ...row,
+      byLeague: row.byLeague.filter((item) => extraIds.has(item.leagueId)),
+    })),
+  };
+}
+
 export async function readCalibrationReport(): Promise<CalibrationReport | null> {
   const rows = await sql<{ report: CalibrationReport | string }>(
     "select report from league_calibration_report where id = 1",
@@ -361,20 +374,20 @@ export async function readCalibrationReport(): Promise<CalibrationReport | null>
   if (!raw) return null;
   if (typeof raw === "string") {
     try {
-      return JSON.parse(raw) as CalibrationReport;
+      return withoutRemovedLeagues(JSON.parse(raw) as CalibrationReport);
     } catch {
       return null;
     }
   }
-  return raw;
+  return withoutRemovedLeagues(raw);
 }
 
 async function playerCounts(): Promise<CalibrationReport["playerCounts"]> {
   const rows = await sql<{ league_id: number; league: string; players: string | number; teams: string | number }>(
     `select p.league_id, p.league, count(*) as players,
-            (select count(*) from teams t where t.league_id = p.league_id) as teams
+            (select count(*) from teams t where t.league_id = p.league_id and t.active = true) as teams
      from players p
-     where p.api_player_id is not null and p.league_id is not null
+     where p.api_player_id is not null and p.league_id is not null and p.active = true
      group by p.league_id, p.league
      order by p.league_id`,
   );
@@ -388,7 +401,7 @@ async function playerCounts(): Promise<CalibrationReport["playerCounts"]> {
 
 export async function syncExtraLeagueTransfers(): Promise<{ fetched: number; remaining: number }> {
   const teams = await sql<{ api_team_id: number; league_id: number }>(
-    "select api_team_id, league_id from teams where league_id = any($1::int[])",
+    "select api_team_id, league_id from teams where league_id = any($1::int[]) and active = true",
     [EXTRA_LEAGUES.map((league) => league.id)],
   );
   let fetched = 0;
