@@ -6,7 +6,6 @@ import { TraderAvatar } from "@/components/TraderAvatar";
 import { getSessionUser } from "@/lib/auth";
 import { BOT_BADGE_EXPLANATION, botsEnabled } from "@/lib/bots-enabled";
 import { seedBotsIfNeeded } from "@/lib/bots";
-import { ensureIndexHistory } from "@/lib/exchange-index";
 import { formatPlayMoney, formatPct, STARTING_CASH } from "@/lib/format";
 import {
   getLeaderboard,
@@ -53,7 +52,6 @@ export default async function LeaderboardPage({
   const page = Number.isInteger(pageRaw) && pageRaw > 0 ? pageRaw : 1;
 
   await seedBotsIfNeeded().catch(() => undefined);
-  await ensureIndexHistory().catch(() => undefined);
 
   const user = await getSessionUser();
   const board = await getLeaderboard({

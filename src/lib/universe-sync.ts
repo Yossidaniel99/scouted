@@ -2166,6 +2166,16 @@ async function publishDailyValuationsNow(
     );
   }
 
+  try {
+    const { refreshPortfolioValues } = await import("./portfolio");
+    await refreshPortfolioValues();
+  } catch (error) {
+    console.warn(
+      "[valuation] portfolio value refresh failed:",
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+
   invalidateMarketCache();
   try {
     const { refreshIndexHistory } = await import("./exchange-index");

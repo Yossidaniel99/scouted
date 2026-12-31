@@ -8,6 +8,8 @@ import { seedLegacyPlayersIfNeeded } from "./universe-sync";
 import { isValidPlayerAge } from "./player-age";
 import { readMarketCache, writeMarketCache } from "./market-cache";
 
+let priorSeasonStatsReady = false;
+
 export type MarketTab = "all" | "hot" | "u23" | "movers";
 export type AgeFilter = "all" | "u21" | "u23" | "24-27" | "28+";
 export type MarketSort =
@@ -381,10 +383,20 @@ export async function getMergedPlayerRedirect(id: string): Promise<string | null
 
 export async function getPlayerDetailById(id: string): Promise<PlayerDetail | null> {
   await seedLegacyPlayersIfNeeded();
-  try {
-    await loadPriorSeasonStatsIfNeeded();
-  } catch (error) {
-    console.warn("[player] prior season stats load failed:", error instanceof Error ? error.message : String(error));
+  const cachedDetail = readMarketCache<PlayerDetail>(`player-detail:${id}`);
+  if (cachedDetail) return cachedDetail;
+  if (!priorSeasonStatsReady) {
+    try {
+      const existing = await sql<{ cnt: string | number }>(
+        "select count(*) as cnt from player_season_stats",
+      );
+      if (asNumber(existing[0]?.cnt ?? 0) === 0) {
+        await loadPriorSeasonStatsIfNeeded();
+      }
+      priorSeasonStatsReady = true;
+    } catch (error) {
+      console.warn("[player] prior season stats load failed:", error instanceof Error ? error.message : String(error));
+    }
   }
   const rows = await sql<DbPlayerRow>(
     `select * from players where id = $1 limit 1`,
@@ -451,7 +463,26 @@ export async function getPlayerDetailById(id: string): Promise<PlayerDetail | nu
         ).catch(() => [])
       : [];
 
-  const career = await loadCareerChart(row.id);
+  const priceHistory = histRows
+    .map((h) => ({
+      date:
+        h.price_date instanceof Date
+          ? h.price_date.toISOString().slice(0, 10)
+          : String(h.price_date).slice(0, 10),
+      price: asNumber(h.price),
+      changePct: asNumber(h.change_pct),
+      factors: h.factors,
+      origin: h.origin,
+    }))
+    .reverse();
+  const career = await loadCareerChart(
+    row.id,
+    priceHistory.map((point) => ({
+      date: point.date,
+      price: point.price,
+      origin: point.origin,
+    })),
+  );
 
   const card = toCardItem(row);
   const birthDate =
@@ -467,7 +498,7 @@ export async function getPlayerDetailById(id: string): Promise<PlayerDetail | nu
         ? String(row.injury_date).slice(0, 10)
         : null;
 
-  return {
+  const detail = {
     player: {
       ...card,
       birthDate,
@@ -521,20 +552,10 @@ export async function getPlayerDetailById(id: string): Promise<PlayerDetail | nu
       played: m.played,
       source: m.source,
     })),
-    priceHistory: histRows
-      .map((h) => ({
-        date:
-          h.price_date instanceof Date
-            ? h.price_date.toISOString().slice(0, 10)
-            : String(h.price_date).slice(0, 10),
-        price: asNumber(h.price),
-        changePct: asNumber(h.change_pct),
-        factors: h.factors,
-        origin: h.origin,
-      }))
-      .reverse(),
+    priceHistory,
     career,
   };
+  return writeMarketCache(`player-detail:${id}`, detail, 15_000);
 }
 
 export async function getHomeHighlights(): Promise<{

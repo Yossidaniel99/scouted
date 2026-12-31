@@ -1,4 +1,5 @@
 import { asNumber, withTransaction } from "./db";
+import { invalidateMarketCache } from "./market-cache";
 import { isVisibleLeague } from "./club-meta";
 import { extraLeaguesEnabled } from "./extra-leagues-flag";
 import { seedLegacyPlayersIfNeeded } from "./universe-sync";
@@ -77,7 +78,7 @@ export async function executeTrade(input: {
 
   await seedLegacyPlayersIfNeeded();
 
-  return withTransaction(async (tx) => {
+  const result = await withTransaction(async (tx) => {
     // 1) Lock user row first (consistent lock ordering)
     // Humans trade from a session. Labeled bots use this same function and limits.
     const users = await tx.query<{
@@ -319,6 +320,22 @@ export async function executeTrade(input: {
       );
     }
 
+    await tx.query(
+      `update users u
+       set portfolio_value = round((
+         u.cash + coalesce((
+           select sum(h.shares * p.current_price)
+           from holdings h
+           join players p on p.id = h.player_id
+           where h.user_id = u.id
+         ), 0)
+       )::numeric, 6)
+       where u.id = $1`,
+      [input.userId],
+    );
+
     return { cash, sharesOwned: nextShares, price, total };
   });
+  invalidateMarketCache();
+  return result;
 }

@@ -12,6 +12,7 @@ import {
   type AssignedLineup,
   type FormationId,
 } from "./lineup";
+import { readMarketCache, writeMarketCache, invalidateMarketCache } from "./market-cache";
 
 export type HoldingView = {
   playerId: string;
@@ -290,7 +291,42 @@ type RankedTrader = {
   pnlPct: number;
 };
 
+export async function refreshPortfolioValues(userId?: number): Promise<void> {
+  if (userId != null) {
+    await sql(
+      `update users u
+       set portfolio_value = round((
+         u.cash + coalesce((
+           select sum(h.shares * p.current_price)
+           from holdings h
+           join players p on p.id = h.player_id
+           where h.user_id = u.id
+         ), 0)
+       )::numeric, 6)
+       where u.id = $1`,
+      [userId],
+    );
+  } else {
+    await sql(
+      `update users u
+       set portfolio_value = round((
+         u.cash + coalesce((
+           select sum(h.shares * p.current_price)
+           from holdings h
+           join players p on p.id = h.player_id
+           where h.user_id = u.id
+         ), 0)
+       )::numeric, 6)
+       where u.deleted_at is null`,
+    );
+  }
+  invalidateMarketCache();
+}
+
 async function loadRankedTraders(sort: LeaderboardSort): Promise<RankedTrader[]> {
+  const cacheKey = `leaderboard-ranked:${sort}:${botsEnabled() ? "bots" : "nobots"}`;
+  const cached = readMarketCache<RankedTrader[]>(cacheKey);
+  if (cached) return cached;
   const includeBots = botsEnabled();
   const rows = await sql<{
     id: string | number;
@@ -312,14 +348,17 @@ async function loadRankedTraders(sort: LeaderboardSort): Promise<RankedTrader[]>
        u.avatar_seed,
        u.created_at,
        p.updated_at as photo_updated_at,
-       round((u.cash + coalesce(sum(h.shares * pl.current_price), 0))::numeric, 6) as total_value
+       coalesce(
+         u.portfolio_value,
+         round((u.cash + coalesce(sum(h.shares * pl.current_price), 0))::numeric, 6)
+       ) as total_value
      from users u
-     left join holdings h on h.user_id = u.id
+     left join holdings h on h.user_id = u.id and u.portfolio_value is null
      left join players pl on pl.id = h.player_id
      left join profile_photos p on p.user_id = u.id
      where (u.is_house = false or u.is_bot = true)
        and u.deleted_at is null
-     group by u.id, u.nickname, u.display_name, u.is_bot, u.bot_persona, u.avatar_seed, u.cash, u.created_at, p.updated_at`,
+     group by u.id, u.nickname, u.display_name, u.is_bot, u.bot_persona, u.avatar_seed, u.cash, u.created_at, u.portfolio_value, p.updated_at`,
   );
 
   const traders = rows
@@ -347,7 +386,7 @@ async function loadRankedTraders(sort: LeaderboardSort): Promise<RankedTrader[]>
     if (primary !== 0) return primary;
     return a.createdAt.localeCompare(b.createdAt) || a.nickname.localeCompare(b.nickname);
   });
-  return traders;
+  return writeMarketCache(cacheKey, traders, 15_000);
 }
 
 export async function getLeaderboard(options?: {
@@ -426,6 +465,9 @@ export async function getLeaderboard(options?: {
 
 export async function getPublicTrader(nickname: string): Promise<PublicTraderView | null> {
   await seedLegacyPlayersIfNeeded();
+  const cacheKey = `trader:${nickname.trim().toLowerCase()}:${botsEnabled() ? "bots" : "nobots"}`;
+  const cached = readMarketCache<PublicTraderView>(cacheKey);
+  if (cached) return cached;
   const users = await sql<{
     id: string | number;
     nickname: string;
@@ -453,19 +495,21 @@ export async function getPublicTrader(nickname: string): Promise<PublicTraderVie
   if (user.is_bot && !botsEnabled()) return null;
 
   const userId = asNumber(user.id);
-  const holdings = await loadHoldings(userId);
-  const trades = await loadTrades(userId, 40);
+  const [holdings, trades, ranked] = await Promise.all([
+    loadHoldings(userId),
+    loadTrades(userId, 40),
+    loadRankedTraders("value"),
+  ]);
   const cash = asNumber(user.cash);
   const holdingsValue = round6(holdings.reduce((sum, row) => sum + row.value, 0));
   const totalValue = round6(cash + holdingsValue);
   const pnl = round6(totalValue - STARTING_CASH);
   const pnlPct = round2((pnl / STARTING_CASH) * 100);
-  const ranked = await loadRankedTraders("value");
   const rankIndex = ranked.findIndex((row) => row.nickname === user.nickname);
   const humans = ranked.filter((row) => !row.isBot);
   const humanIndex = humans.findIndex((row) => row.nickname === user.nickname);
 
-  return {
+  return writeMarketCache(cacheKey, {
     nickname: user.nickname,
     displayName: user.is_bot ? user.nickname : user.display_name || user.nickname,
     avatarUrl: user.is_bot
@@ -488,7 +532,7 @@ export async function getPublicTrader(nickname: string): Promise<PublicTraderVie
     humanRank: user.is_bot ? null : humanIndex >= 0 ? humanIndex + 1 : null,
     formation: parseFormation(user.formation),
     lineup: assignLineup(holdings, parseFormation(user.formation)),
-  };
+  }, 15_000);
 }
 
 export async function getHolding(

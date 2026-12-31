@@ -202,16 +202,27 @@ export type CareerChartPayload = {
   seasonsStored: number;
 };
 
-export async function loadCareerChart(playerId: string): Promise<CareerChartPayload> {
+export async function loadCareerChart(
+  playerId: string,
+  liveHistory?: Array<{ date: string; price: number; origin: string }>,
+): Promise<CareerChartPayload> {
   const [estimates, live, transfers, state, seasonCount] = await Promise.all([
     sql<{ as_of: string | Date; model_value: string | number; season: number }>(
       "select as_of, model_value, season from player_career_values where player_id = $1 order by as_of",
       [playerId],
     ).catch(() => []),
-    sql<{ price_date: string | Date; price: string | number; origin: string }>(
-      "select price_date, price, origin from price_history where player_id = $1 order by price_date",
-      [playerId],
-    ).catch(() => []),
+    liveHistory
+      ? Promise.resolve(
+          liveHistory.map((point) => ({
+            price_date: point.date,
+            price: point.price,
+            origin: point.origin,
+          })),
+        )
+      : sql<{ price_date: string | Date; price: string | number; origin: string }>(
+          "select price_date, price, origin from price_history where player_id = $1 order by price_date",
+          [playerId],
+        ).catch(() => []),
     sql<{
       api_player_id: number | null;
     }>("select api_player_id from players where id = $1", [playerId]).then(async (rows) => {
