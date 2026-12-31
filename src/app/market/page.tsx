@@ -1,6 +1,9 @@
 import { IndexPanel } from "@/components/IndexPanel";
 import { LiveDataNote } from "@/components/LiveDataNote";
 import { MarketBrowser } from "@/components/MarketBrowser";
+import { RecommendationBoardView } from "@/components/RecommendationBoard";
+import { getSessionUser } from "@/lib/auth";
+import { readRecommendationBoard } from "@/lib/recommendations";
 import { universeLabel, visibleLeagues, type PositionGroup } from "@/lib/club-meta";
 import { extraLeaguesEnabled } from "@/lib/extra-leagues-flag";
 import { formatDataUpdatedAt } from "@/lib/market";
@@ -24,7 +27,7 @@ function first(val: string | string[] | undefined): string {
 }
 
 function parseTab(raw: string): MarketTab {
-  return raw === "hot" || raw === "u23" || raw === "movers" ? raw : "all";
+  return raw === "hot" || raw === "u23" || raw === "movers" || raw === "foryou" ? raw : "all";
 }
 
 function parsePos(raw: string): PositionGroup | "ALL" {
@@ -66,20 +69,24 @@ export default async function MarketPage({
   const pageRaw = Number(first(sp.page));
   const page = Number.isInteger(pageRaw) && pageRaw > 0 ? pageRaw : 1;
 
-  const [result, refreshState, index] = await Promise.all([
-    queryMarketPlayers({
-      tab,
-      q,
-      leagueId,
-      clubId,
-      position,
-      age,
-      sort,
-      page,
-      pageSize: 30,
-    }),
+  const user = await getSessionUser();
+  const [result, refreshState, index, recommendations] = await Promise.all([
+    tab === "foryou"
+      ? Promise.resolve({ items: [], total: 0, page: 1, totalPages: 1, clubs: [] })
+      : queryMarketPlayers({
+          tab,
+          q,
+          leagueId,
+          clubId,
+          position,
+          age,
+          sort,
+          page,
+          pageSize: 30,
+        }),
     readRefreshState(),
     readIndexSnapshot(),
+    tab === "foryou" ? readRecommendationBoard(user?.id ?? null) : Promise.resolve(null),
   ]);
 
   const showMedia = isMediaEnabled();
@@ -93,7 +100,7 @@ export default async function MarketPage({
           {formatDataUpdatedAt(refreshState.lastSuccessAt)}
         </p>
         <div style={{ marginTop: 10 }}>
-          <LiveDataNote show={result.total <= 48 && !refreshState.lastSuccessAt} />
+          <LiveDataNote show={tab !== "foryou" && result.total <= 48 && !refreshState.lastSuccessAt} />
         </div>
       </div>
 
@@ -117,6 +124,9 @@ export default async function MarketPage({
           sort,
         }}
       />
+      {tab === "foryou" && recommendations && (
+        <RecommendationBoardView board={recommendations} signedIn={Boolean(user)} />
+      )}
     </div>
   );
 }

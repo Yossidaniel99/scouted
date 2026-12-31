@@ -2189,6 +2189,16 @@ async function publishDailyValuationsNow(
     );
   }
 
+  try {
+    const { rebuildRecommendations } = await import("./recommendations");
+    await rebuildRecommendations();
+  } catch (error) {
+    console.warn(
+      "[recs] rebuild failed after valuation:",
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+
   console.log(`[valuation] atomically published ${computed.length} player valuations for ${asOfDate}`);
   return { valued: computed.length };
 }

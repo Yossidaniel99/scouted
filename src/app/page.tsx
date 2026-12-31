@@ -9,6 +9,8 @@ import { enabledOAuthProviders } from "@/lib/oauth-providers";
 import { Money } from "@/components/Money";
 import { formatDataUpdatedAt } from "@/lib/market";
 import { getHomeHighlights } from "@/lib/market-db";
+import { RecommendationStrip } from "@/components/RecommendationBoard";
+import { readRecommendationBoard } from "@/lib/recommendations";
 import { isMediaEnabled } from "@/lib/media-flag";
 import { extraLeaguesEnabled } from "@/lib/extra-leagues-flag";
 import { universeLabel } from "@/lib/club-meta";
@@ -19,10 +21,11 @@ export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
   ensureRefreshLoop();
-  const [user, highlights, refreshState] = await Promise.all([
-    getSessionUser(),
+  const user = await getSessionUser();
+  const [highlights, refreshState, recommendations] = await Promise.all([
     getHomeHighlights(),
     readRefreshState(),
+    readRecommendationBoard(user?.id ?? null),
   ]);
   const showMedia = isMediaEnabled();
   const providers = enabledOAuthProviders();
@@ -73,6 +76,8 @@ export default async function HomePage() {
           <JoinCard providers={providers} />
         )}
       </section>
+
+      <RecommendationStrip board={recommendations} signedIn={Boolean(user)} />
 
       {highlights.topRated.length > 0 && (
         <section style={{ display: "grid", gap: 10 }}>
