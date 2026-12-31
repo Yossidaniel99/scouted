@@ -24,7 +24,7 @@ This repo includes `render.yaml` for the web service (Starter) and the Postgres 
 - Start command: `npm start`
 - Health check path: `/healthz`
 - Required env: `DATABASE_URL`
-- Optional env: `API_FOOTBALL_KEY`, `API_FOOTBALL_DAILY_CAP`, `CAREER_BACKFILL_SECRET`, `BOTS_ENABLED` (default true; set `false` to hide labeled bot traders and skip their scheduled trades), `EXTRA_LEAGUES_ENABLED`, `LEAGUE_CALIBRATION_SECRET`, `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY`, `WEB_PUSH_SUBJECT`
+- Optional env: `API_FOOTBALL_KEY`, `API_FOOTBALL_DAILY_CAP`, `CAREER_BACKFILL_SECRET`, `BOTS_ENABLED` (default true; set `false` to hide labeled bot traders and skip their scheduled trades), `EXTRA_LEAGUES_ENABLED`, `LEAGUE_CALIBRATION_SECRET`, `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY`, `WEB_PUSH_SUBJECT`, `SOCIAL_API_TOKEN`
 - Optional social sign-in: `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `AUTH_TWITTER_ID`, `AUTH_TWITTER_SECRET`, `AUTH_FACEBOOK_ID`, `AUTH_FACEBOOK_SECRET`. See `docs/oauth-setup.md`.
 - Public site URL: `SITE_URL` (defaults to `https://exchangexi.com`).
 - Render sets `PORT`. The app listens on `0.0.0.0:$PORT`.
@@ -42,5 +42,7 @@ The site is an installable PWA. Web push stays off until `WEB_PUSH_PUBLIC_KEY`, 
 The leaderboard includes about 300 labeled computer bots and the Exchange XI Index benchmark. Bots start with 10 play coins (€10M), trade only after launch through the same trade function as humans, respect the same XI slots and 20% cap, and never move prices. Each bot trades 1–2 times per Asia/Jerusalem day; later rounds on the same day log `attempted=0 filled=0` with `daily-quota` skips. They are marked BOT everywhere and are not counted as human users.
 
 `.github/workflows/keepalive.yml` is a manual health check only. Its schedule was removed once the web service moved to a paid plan that does not sleep, so the in-process refresh loop runs the 08:00 and 20:00 Asia/Jerusalem slots and the post-match refreshes itself.
+
+The X content engine is off until `SOCIAL_API_TOKEN` is set. `GET /api/social/candidates?date=YYYY-MM-DD` (Bearer token) returns ranked, ready-to-post items for that Asia/Jerusalem day. `POST /api/social/posted` records a tweet id so the same football player is not featured again within 3 days and each template stays within its daily cap. Share cards are public PNGs at `/api/social/card/<template>/<id>?date=YYYY-MM-DD`. The owner preview is `/admin/social?token=...` and is noindex.
 
 Optional fetch overrides for local tests: `THESPORTSDB_BASE_URL`, `API_FOOTBALL_BASE_URL`, `NEWS_BBC_RSS_URL`, `NEWS_GUARDIAN_RSS_URL`, `NEWS_ESPN_RSS_URL`, `FETCH_TIMEOUT_MS`.
