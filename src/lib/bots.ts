@@ -350,4 +350,12 @@ export async function runCompetitionMaintenance(reason: string): Promise<void> {
       `[bots] round failed (${reason}): ${error instanceof Error ? error.message : "unknown error"}`,
     );
   }
+  try {
+    const { ensureCompetitionState } = await import("./seasons");
+    await ensureCompetitionState();
+  } catch (error) {
+    console.warn(
+      `[seasons] update failed (${reason}): ${error instanceof Error ? error.message : "unknown error"}`,
+    );
+  }
 }

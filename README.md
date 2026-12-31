@@ -31,6 +31,8 @@ This repo includes `render.yaml` for the web service (Starter) and the Postgres 
 
 `npm start` applies `migrations/*.sql` before the server starts. `API_FOOTBALL_KEY` can be left empty.
 
+Weekly and monthly seasons rank scouts by % return and ignore bonus cash. Friend leagues use invite codes, and monthly divisions of about 50 promote and relegate at season end. Leaderboard pages read precomputed standings.
+
 The leaderboard includes about 300 labeled computer bots and the Exchange XI Index benchmark. Bots start with 10 play coins (€10M), trade only after launch through the same trade function as humans, respect the same XI slots and 20% cap, and never move prices. Each bot trades 1–2 times per Asia/Jerusalem day; later rounds on the same day log `attempted=0 filled=0` with `daily-quota` skips. They are marked BOT everywhere and are not counted as human users.
 
 `.github/workflows/keepalive.yml` is a manual health check only. Its schedule was removed once the web service moved to a paid plan that does not sleep, so the in-process refresh loop runs the 08:00 and 20:00 Asia/Jerusalem slots and the post-match refreshes itself.

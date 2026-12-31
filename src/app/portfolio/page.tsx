@@ -11,6 +11,8 @@ import { formatPct } from "@/lib/market";
 import { formatPlayMoney, formatShares, STARTING_CASH } from "@/lib/format";
 import { Money } from "@/components/Money";
 import { getPortfolio } from "@/lib/portfolio";
+import { SeasonResultBanner } from "@/components/SeasonResultBanner";
+import { readUnseenSeasonResult } from "@/lib/seasons";
 
 export default async function PortfolioPage() {
   const user = await getSessionUser();
@@ -32,9 +34,13 @@ export default async function PortfolioPage() {
   }
 
   const filled = portfolio.holdings.length;
+  const unseen = await readUnseenSeasonResult(user.id).catch(() => null);
 
   return (
     <div style={{ display: "grid", gap: 16, paddingTop: 8 }}>
+      {unseen && (
+        <SeasonResultBanner seasonId={unseen.id} kind={unseen.kind} periodKey={unseen.periodKey} />
+      )}
       <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
         <UserAvatar src={portfolio.avatarUrl} name={portfolio.displayName} size={48} />
         <div>
