@@ -35,6 +35,7 @@ import { getNewsFeed } from "./news";
 import { buildSeasonBaseline, evaluatePlayerDaily, MODEL_META, stepDailyPrice, MODEL_ROLLOUT_DAYS, type PriceReset, type RecentFormInput, type SeasonStatSlice, type SourcedNewsInput } from "./valuation";
 import { loadPriorSeasonStatsIfNeeded } from "./prior-seasons";
 import { repairDisplayedQuotesFromHistory } from "./quote-repair";
+import { dayKeyInZone } from "./day-key";
 import { apiFootballKey } from "./football";
 import { PLAYERS, type Player as LegacyPlayer } from "./players";
 import { mapPool, sleep } from "./pool";
@@ -1565,7 +1566,7 @@ export function isTop5League(leagueId: number | null | undefined): boolean {
 let valuationChain: Promise<unknown> = Promise.resolve();
 
 export function publishDailyValuations(
-  asOfDate = new Date().toISOString().slice(0, 10),
+  asOfDate = dayKeyInZone(new Date()),
 ): Promise<{ valued: number }> {
   const run = valuationChain.catch(() => undefined).then(() => publishDailyValuationsNow(asOfDate));
   valuationChain = run;

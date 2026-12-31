@@ -127,6 +127,14 @@ async function bootRefreshLoop(): Promise<void> {
     );
   }
   try {
+    const { rebuildRecommendations } = await import("./recommendations");
+    await rebuildRecommendations();
+  } catch (error) {
+    console.error(
+      `[recs] boot rebuild failed: ${error instanceof Error ? error.message : "unknown error"}`,
+    );
+  }
+  try {
     const { repairInvalidPlayerAges } = await import("./player-age-repair");
     const repaired = await repairInvalidPlayerAges();
     if (repaired.repaired > 0) {
