@@ -1,4 +1,5 @@
 import { countedApiFootballFetch } from "./api-football-client";
+import { collectLineups, knownCount, resolveLineups, saveLineups, startedFromSubstitute, type StoredLineup } from "./player-lineups";
 import {
   canSpendApiFootball,
   remainingApiFootballBudget,
@@ -140,7 +141,7 @@ type ApiFixturePlayersTeam = {
   players?: Array<{
     player?: { id?: number; name?: string; photo?: string };
     statistics?: Array<{
-      games?: { minutes?: number | null; rating?: string | number | null };
+      games?: { minutes?: number | null; rating?: string | number | null; substitute?: boolean | null };
       goals?: { total?: number | null; assists?: number | null };
       cards?: { yellow?: number | null; red?: number | null };
     }>;
@@ -414,7 +415,7 @@ type DraftPlayer = {
   league: string;
   shirtNumber: number | null;
   seasonAppearances: number;
-  seasonLineups: number;
+  seasonLineups: number | null;
   seasonMinutes: number;
   seasonRating: number | null;
   seasonGoals: number;
@@ -520,6 +521,7 @@ export async function syncSquadsAndSeasonStats(force = false): Promise<{
 
     const season = await seasonForLeague(league);
     const byApiId = new Map<number, DraftPlayer>();
+    const lineupByClub = new Map<string, number>();
 
     // 1) Page through /players?league=...&season=2026 for full bio + season stats
     let page = 1;
@@ -545,6 +547,9 @@ export async function syncSquadsAndSeasonStats(force = false): Promise<{
           item.statistics?.[0];
         const teamId = stat?.team?.id;
         if (!teamId) continue;
+        const pageLineups: StoredLineup[] = [];
+        collectLineups(pageLineups, p.id, season, item.statistics?.filter((s) => s.league?.id === league.id));
+        for (const l of pageLineups) lineupByClub.set([l.apiPlayerId, l.leagueId, l.teamId].join(":"), l.lineups);
         const teamMeta = teamById.get(teamId);
         const clubName = teamMeta?.name ?? stat?.team?.name ?? "Unknown";
         const vis = teamMeta
@@ -581,7 +586,7 @@ export async function syncSquadsAndSeasonStats(force = false): Promise<{
           league: league.name,
           shirtNumber: stat?.games?.number ?? null,
           seasonAppearances: Number(stat?.games?.appearences ?? 0) || 0,
-          seasonLineups: Number(stat?.games?.lineups ?? 0) || 0,
+          seasonLineups: knownCount(stat?.games?.lineups),
           seasonMinutes: Number(stat?.games?.minutes ?? 0) || 0,
           seasonRating:
             ratingNum != null && Number.isFinite(ratingNum) && ratingNum > 0
@@ -617,6 +622,10 @@ export async function syncSquadsAndSeasonStats(force = false): Promise<{
         const { position, positionGroup } = normalizePosition(sp.position);
         if (existing) {
           // Squad endpoint reflects current club & shirt number (handles mid-season transfers)
+          if (existing.apiTeamId !== team.api_team_id || existing.leagueId !== league.id) {
+            existing.seasonLineups =
+              lineupByClub.get([sp.id, league.id, team.api_team_id].join(":")) ?? null;
+          }
           existing.apiTeamId = team.api_team_id;
           existing.club = team.name;
           existing.clubShort = team.short_name;
@@ -646,7 +655,7 @@ export async function syncSquadsAndSeasonStats(force = false): Promise<{
             league: league.name,
             shirtNumber: sp.number ?? null,
             seasonAppearances: 0,
-            seasonLineups: 0,
+            seasonLineups: lineupByClub.get([sp.id, league.id, team.api_team_id].join(":")) ?? null,
             seasonMinutes: 0,
             seasonRating: null,
             seasonGoals: 0,
@@ -658,6 +667,14 @@ export async function syncSquadsAndSeasonStats(force = false): Promise<{
       }
       await sleep(80);
     });
+
+    // Persist every club's lineup count, including previous clubs of transferred players.
+    const storedLineups: StoredLineup[] = [];
+    for (const [key, lineups] of lineupByClub) {
+      const [apiPlayerId, leagueId, teamId] = key.split(":").map(Number);
+      storedLineups.push({ apiPlayerId: apiPlayerId!, season, leagueId: leagueId!, teamId: teamId!, lineups });
+    }
+    await saveLineups(storedLineups);
 
     // 3) Upsert all players for this league in chunks
     const drafts = [...byApiId.values()];
@@ -682,6 +699,16 @@ export async function syncSquadsAndSeasonStats(force = false): Promise<{
       const initials = matchedLegacy ? matchedLegacy.initials : computeInitials(displayName);
       const flag = nationFlag(draft.nationality) || matchedLegacy?.flag || "";
       const pos = matchedLegacy ? matchedLegacy.position : draft.position;
+      if (draft.seasonLineups == null && (draft.seasonAppearances > 0 || draft.seasonMinutes > 0)) {
+        draft.seasonLineups = await resolveLineups({
+          playerId,
+          teamId: draft.apiTeamId,
+          leagueId: draft.leagueId,
+          season,
+          appearances: draft.seasonAppearances,
+          minutes: draft.seasonMinutes,
+        });
+      }
       const posGroup = matchedLegacy
         ? normalizePosition(matchedLegacy.position).positionGroup
         : draft.positionGroup;
@@ -727,7 +754,32 @@ export async function syncSquadsAndSeasonStats(force = false): Promise<{
           shirt_number = coalesce(excluded.shirt_number, players.shirt_number),
           active = true,
           season_appearances = greatest(excluded.season_appearances, 0),
-          season_lineups = greatest(excluded.season_lineups, 0),
+          season_lineups = case
+            when excluded.season_lineups is not null then greatest(excluded.season_lineups, 0)
+            when players.api_team_id = excluded.api_team_id
+              and players.league_id = excluded.league_id
+              and players.season_lineups is not null
+              and (
+                players.season_lineups > 0
+                or exists (
+                  select 1 from player_club_lineups l
+                  where l.api_player_id = players.api_player_id
+                    and l.team_id = players.api_team_id
+                    and l.league_id = players.league_id
+                    and l.season = ${Number(season)}
+                    and l.lineups = 0
+                )
+                or exists (
+                  select 1 from player_lineup_checks c
+                  where c.player_id = players.id
+                    and c.team_id = players.api_team_id
+                    and c.league_id = players.league_id
+                    and c.season = ${Number(season)}
+                )
+              )
+            then players.season_lineups
+            else null
+          end,
           season_minutes = greatest(excluded.season_minutes, 0),
           season_rating = coalesce(excluded.season_rating, players.season_rating),
           season_goals = greatest(excluded.season_goals, 0),
@@ -1013,9 +1065,10 @@ export async function syncFixturesAndMatchStats(
             `insert into player_match_stats (
               api_fixture_id, api_player_id, api_team_id, match_date, league_id,
               opponent_name, fixture_label, minutes, rating, goals, assists,
-              yellow_cards, red_cards, played, source
-            ) values ($1, $2, $3, $4::date, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'API-Football')
-            on conflict (api_fixture_id, api_player_id) do nothing`,
+              yellow_cards, red_cards, played, source, started
+            ) values ($1, $2, $3, $4::date, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'API-Football', $15)
+            on conflict (api_fixture_id, api_player_id) do update
+              set started = coalesce(excluded.started, player_match_stats.started)`,
             [
               fx.api_fixture_id,
               apiPid,
@@ -1031,6 +1084,7 @@ export async function syncFixturesAndMatchStats(
               Number(st?.cards?.yellow ?? 0) || 0,
               Number(st?.cards?.red ?? 0) || 0,
               played,
+              startedFromSubstitute(st?.games?.substitute),
             ],
           );
         }
@@ -1508,6 +1562,20 @@ async function doSyncOutsideLegacyPlayers(): Promise<void> {
         }
       }
 
+      const outsideLineups: StoredLineup[] = [];
+      collectLineups(outsideLineups, row.api_player_id, europeanSeasonYear(), item.statistics);
+      await saveLineups(outsideLineups);
+      let outsideLineup = knownCount(stat.games?.lineups);
+      if (outsideLineup == null) {
+        outsideLineup = await resolveLineups({
+          playerId: row.id,
+          teamId,
+          leagueId,
+          season: europeanSeasonYear(),
+          appearances: Number(stat.games?.appearences ?? 0) || 0,
+          minutes: Number(stat.games?.minutes ?? 0) || 0,
+        });
+      }
       const club = stat.team.name ?? legacy.club;
       const vis = clubVisual(club);
       const nationality = item.player.nationality?.trim() || legacy.nation;
@@ -1533,7 +1601,7 @@ async function doSyncOutsideLegacyPlayers(): Promise<void> {
           teamId, leagueId, stat.league.name ?? legacy.league,
           stat.games?.number ?? null, positionGroup,
           Number(stat.games?.appearences ?? 0) || 0,
-          Number(stat.games?.lineups ?? 0) || 0,
+          outsideLineup,
           Number(stat.games?.minutes ?? 0) || 0,
           rating != null && Number.isFinite(rating) && rating > 0 ? Math.round(rating*100)/100 : null,
           Number(stat.goals?.total ?? 0) || 0,
@@ -1578,14 +1646,22 @@ async function publishDailyValuationsNow(
 ): Promise<{ valued: number }> {
   await seedLegacyPlayersIfNeeded();
   try {
+    const {
+      captureOriginalClubAudit,
+      recordClubCorrections,
+      repairPriorityLineups,
+    } = await import("./club-lineup-repair");
+    await captureOriginalClubAudit();
     const { reconcileClubsFromLatestFixtures } = await import("./club-assignment");
     const clubs = await reconcileClubsFromLatestFixtures();
+    await recordClubCorrections(clubs.examples);
     if (clubs.corrected > 0) {
       await sql(
         "insert into game_meta (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value",
         ["club_assignment_from_latest_fixture_v1", JSON.stringify({ corrected: clubs.corrected, examples: clubs.examples.slice(0, 12), at: new Date().toISOString() })],
       ).catch(() => undefined);
     }
+    await repairPriorityLineups();
   } catch (error) {
     console.warn("[club] reconciliation failed:", error instanceof Error ? error.message : String(error));
   }
@@ -2241,5 +2317,11 @@ async function publishDailyValuationsNow(
   }
 
   console.log(`[valuation] atomically published ${computed.length} player valuations for ${asOfDate}`);
+  if (process.env.API_FOOTBALL_KEY?.trim() && process.env.NODE_ENV !== "test") {
+    const timer = setTimeout(() => {
+      void import("./club-lineup-repair").then((m) => m.startRemainingLineupRepair());
+    }, 5000);
+    timer.unref?.();
+  }
   return { valued: computed.length };
 }

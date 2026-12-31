@@ -1,4 +1,5 @@
 import { countedApiFootballFetch } from "./api-football-client";
+import { startedFromSubstitute } from "./player-lineups";
 import { canSpendApiFootball, remainingApiFootballBudget } from "./api-football-usage";
 import { SYNC_LEAGUES } from "./club-meta";
 import { asNumber, sql } from "./db";
@@ -38,7 +39,7 @@ type ApiFixturePlayersTeam = {
   players?: Array<{
     player?: { id?: number };
     statistics?: Array<{
-      games?: { minutes?: number | null; rating?: string | number | null };
+      games?: { minutes?: number | null; rating?: string | number | null; substitute?: boolean | null };
       goals?: { total?: number | null; assists?: number | null };
       cards?: { yellow?: number | null; red?: number | null };
     }>;
@@ -251,9 +252,10 @@ async function fetchMissingFixturePlayers(budgetLeft: { n: number }, asOf: strin
           `insert into player_match_stats (
              api_fixture_id, api_player_id, api_team_id, match_date, league_id,
              opponent_name, fixture_label, minutes, rating, goals, assists,
-             yellow_cards, red_cards, played, source
-           ) values ($1, $2, $3, $4::date, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'licensed-feed')
-           on conflict (api_fixture_id, api_player_id) do nothing`,
+             yellow_cards, red_cards, played, source, started
+           ) values ($1, $2, $3, $4::date, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'licensed-feed', $15)
+           on conflict (api_fixture_id, api_player_id) do update
+             set started = coalesce(excluded.started, player_match_stats.started)`,
           [
             fx.api_fixture_id,
             apiPid,
@@ -269,6 +271,7 @@ async function fetchMissingFixturePlayers(budgetLeft: { n: number }, asOf: strin
             Number(st?.cards?.yellow ?? 0) || 0,
             Number(st?.cards?.red ?? 0) || 0,
             played,
+            startedFromSubstitute(st?.games?.substitute),
           ],
         );
       }

@@ -327,7 +327,7 @@ export default async function PlayerPage({
           }}
         >
           <StatTile label="Appearances" value={String(season.appearances)} />
-          <StatTile label="Lineups" value={String(season.lineups)} />
+          <StatTile label="Lineups" value={season.lineups == null ? "—" : String(season.lineups)} />
           <StatTile label="Minutes" value={season.minutes.toLocaleString()} />
           <StatTile
             label="Season Rating"
