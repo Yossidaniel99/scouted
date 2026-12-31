@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { BotBadge } from "@/components/BotBadge";
+import { LineupPitch } from "@/components/LineupPitch";
 import { Money } from "@/components/Money";
 import { TraderAvatar } from "@/components/TraderAvatar";
 import { VsIndexCard } from "@/components/VsIndexCard";
@@ -74,6 +75,11 @@ export default async function TraderProfilePage({
       </div>
 
       <VsIndexCard vsIndex={trader.vsIndex} title={trader.isBot ? "Bot vs Index" : "You vs Index"} />
+
+      <section style={{ display: "grid", gap: 8 }}>
+        <h2 style={{ margin: 0, fontSize: 18 }}>Starting XI · {trader.formation}</h2>
+        <LineupPitch lineup={trader.lineup} />
+      </section>
 
       <section style={{ display: "grid", gap: 8 }}>
         <h2 style={{ margin: 0, fontSize: 18 }}>Holdings</h2>

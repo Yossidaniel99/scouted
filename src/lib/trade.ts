@@ -11,6 +11,15 @@ import {
   roundCash,
   roundShares,
 } from "./trade-math";
+import type { PositionGroup } from "./club-meta";
+import {
+  buyExceedsCap,
+  canAddPlayer,
+  capBlockMessage,
+  maxBuyCoinsUnderCap,
+  parseFormation,
+  type LineupHolding,
+} from "./lineup";
 
 export type TradeSide = "buy" | "sell";
 
@@ -75,8 +84,9 @@ export async function executeTrade(input: {
       id: number;
       cash: string | number;
       is_bot: boolean;
+      formation: string | null;
     }>(
-      `select id, cash, is_bot
+      `select id, cash, is_bot, formation
        from users
        where id = $1 and (is_house = false or is_bot = true)
        for update`,
@@ -122,13 +132,15 @@ export async function executeTrade(input: {
     const canonicalId = redirect.rows[0]?.merged_into ?? input.playerId;
     const players = await tx.query<{
       id: string;
+      short_name: string;
       current_price: string | number;
       active: boolean;
       price_valued: boolean;
       rebase_pending: boolean;
       league_id: number | null;
+      position_group: PositionGroup;
     }>(
-      "select id, current_price, active, price_valued, rebase_pending, league_id from players where id = $1 for share",
+      "select id, short_name, current_price, active, price_valued, rebase_pending, league_id, position_group from players where id = $1 for share",
       [canonicalId],
     );
     const player = players.rows[0];
@@ -180,6 +192,28 @@ export async function executeTrade(input: {
     let nextShares = currentShares;
     let shares = requestedShares;
 
+    const squadRows = await tx.query<{
+      player_id: string;
+      shares: string | number;
+      current_price: string | number;
+      position_group: PositionGroup;
+    }>(
+      `select h.player_id, h.shares, p.current_price, p.position_group
+       from holdings h
+       join players p on p.id = h.player_id
+       where h.user_id = $1`,
+      [input.userId],
+    );
+    const squad: LineupHolding[] = squadRows.rows.map((row) => ({
+      playerId: row.player_id,
+      positionGroup: row.position_group,
+      value: roundCash(asNumber(row.shares) * asNumber(row.current_price)),
+    }));
+    const holdingsValue = roundCash(squad.reduce((sum, row) => sum + row.value, 0));
+    const totalValue = roundCash(cash + holdingsValue);
+    const currentPlayerValue = roundCash(currentShares * price);
+    const formation = parseFormation(user.formation);
+
     if (input.side === "sell") {
       if (isDustShares(currentShares)) {
         throw new TradeError("You do not own that many shares");
@@ -190,9 +224,20 @@ export async function executeTrade(input: {
       }
       shares = sellAll ? roundShares(currentShares) : requestedShares;
     } else {
-      const affordable = maxBuyShares(cash, price);
-      if (shares - affordable > SHARE_DUST) {
+      const slot = canAddPlayer(squad, formation, player.id, player.position_group);
+      if (!slot.ok) throw new TradeError(slot.reason);
+      const cashAffordable = maxBuyShares(cash, price);
+      if (shares - cashAffordable > SHARE_DUST) {
         throw new TradeError("Not enough play money");
+      }
+      const capCoins = maxBuyCoinsUnderCap({
+        cash,
+        totalValue,
+        currentPlayerValue,
+      });
+      const affordable = maxBuyShares(Math.min(cash, capCoins), price);
+      if (shares - affordable > SHARE_DUST) {
+        throw new TradeError(capBlockMessage(player.short_name, capCoins));
       }
     }
 
@@ -208,6 +253,20 @@ export async function executeTrade(input: {
 
     if (input.side === "buy") {
       if (cash + 1e-12 < total) throw new TradeError("Not enough play money");
+      if (
+        buyExceedsCap({
+          totalValue,
+          currentPlayerValue,
+          buyTotal: total,
+        })
+      ) {
+        throw new TradeError(
+          capBlockMessage(
+            player.short_name,
+            maxBuyCoinsUnderCap({ cash, totalValue, currentPlayerValue }),
+          ),
+        );
+      }
       cash = roundCash(cash - total);
       nextShares = roundShares(currentShares + shares);
       const nextAvg =
