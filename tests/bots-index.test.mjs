@@ -74,6 +74,7 @@ test("bot strategy respects cash, holdings, and persona filters", () => {
       modelValue: 14,
       active: true,
       valued: true,
+      positionGroup: "FW",
     },
     {
       id: "star",
@@ -86,6 +87,7 @@ test("bot strategy respects cash, holdings, and persona filters", () => {
       modelValue: 150,
       active: true,
       valued: true,
+      positionGroup: "FW",
     },
   ];
   const kidBuy = chooseBotTrade({
@@ -282,10 +284,10 @@ test("bot trades use the same limits, cannot backdate, and cannot move prices", 
     userId: botId,
     playerId: "testkid",
     side: "buy",
-    shares: 0.15,
+    shares: 0.1,
   });
   assert.equal(bought.price, 20);
-  assert.equal(bought.sharesOwned, 0.15);
+  assert.equal(bought.sharesOwned, 0.1);
 
   const priceAfter = await sql("select current_price, traded_volume_7d from players where id = 'testkid'");
   assert.equal(Number(priceAfter[0].current_price), Number(priceBefore[0].current_price));

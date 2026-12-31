@@ -1,6 +1,8 @@
 import Link from "next/link";
+import { FormationSwitch } from "@/components/FormationSwitch";
 import { GuestSaveBanner } from "@/components/GuestSaveBanner";
 import { JoinCard } from "@/components/JoinCard";
+import { LineupPitch } from "@/components/LineupPitch";
 import { UserAvatar } from "@/components/UserAvatar";
 import { VsIndexCard } from "@/components/VsIndexCard";
 import { getSessionUser } from "@/lib/auth";
@@ -16,7 +18,7 @@ export default async function PortfolioPage() {
   if (!user) {
     return (
       <div style={{ display: "grid", gap: 14, paddingTop: 8 }}>
-        <h1 style={{ margin: 0, letterSpacing: "-0.04em" }}>Portfolio</h1>
+        <h1 style={{ margin: 0, letterSpacing: "-0.04em" }}>Starting XI</h1>
         <p className="muted" style={{ margin: 0 }}>
           Pick a nickname to start with {formatPlayMoney(STARTING_CASH)} play-money Exchange XI value.
         </p>
@@ -31,6 +33,8 @@ export default async function PortfolioPage() {
     return <p>Could not load this portfolio.</p>;
   }
 
+  const filled = portfolio.holdings.length;
+
   return (
     <div style={{ display: "grid", gap: 16, paddingTop: 8 }}>
       <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
@@ -38,7 +42,7 @@ export default async function PortfolioPage() {
         <div>
           <h1 style={{ margin: 0, letterSpacing: "-0.04em" }}>{portfolio.displayName}</h1>
           <p className="muted" style={{ margin: "6px 0 0" }}>
-            Play-money portfolio
+            Starting XI · {filled}/15 football players
           </p>
         </div>
       </div>
@@ -63,19 +67,29 @@ export default async function PortfolioPage() {
         </Link>
       </div>
 
+      <section className="card" style={{ padding: 16, display: "grid", gap: 12 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "baseline" }}>
+          <h2 style={{ margin: 0, fontSize: 18 }}>Formation</h2>
+          <span className="muted" style={{ fontSize: 12 }}>
+            Max 20% per football player
+          </span>
+        </div>
+        <FormationSwitch formation={portfolio.formation} />
+        <p className="muted" style={{ margin: 0, fontSize: 13, lineHeight: 1.45 }}>
+          Fill 11 pitch slots by position plus 4 bench places. A football player needs an open
+          slot of his position, or a bench place. Empty slots open the market filtered to that
+          position.
+        </p>
+      </section>
+
+      <LineupPitch lineup={portfolio.lineup} scoutEmpty />
+
       <VsIndexCard vsIndex={portfolio.vsIndex} />
 
-      <section style={{ display: "grid", gap: 8 }}>
-        <h2 style={{ margin: 0, fontSize: 18 }}>Holdings</h2>
-        {portfolio.holdings.length === 0 ? (
-          <div className="card" style={{ padding: 16 }}>
-            <p style={{ marginTop: 0 }}>No shares yet. Scout a prospect and take a position.</p>
-            <Link href="/prospects" className="lime-btn">
-              Browse prospects
-            </Link>
-          </div>
-        ) : (
-          portfolio.holdings.map((holding) => (
+      {portfolio.holdings.length > 0 && (
+        <section style={{ display: "grid", gap: 8 }}>
+          <h2 style={{ margin: 0, fontSize: 18 }}>Squad list</h2>
+          {portfolio.holdings.map((holding) => (
             <Link
               key={holding.playerId}
               href={`/player/${holding.playerId}`}
@@ -90,7 +104,8 @@ export default async function PortfolioPage() {
               <div>
                 <strong>{holding.shortName}</strong>
                 <div className="muted" style={{ fontSize: 12 }}>
-                  {formatShares(holding.shares)} {holding.shares === 1 ? "share" : "shares"} · avg{" "}
+                  {holding.position} · {formatShares(holding.shares)}{" "}
+                  {holding.shares === 1 ? "share" : "shares"} · avg{" "}
                   <Money coins={holding.avgCost} />
                 </div>
               </div>
@@ -105,14 +120,14 @@ export default async function PortfolioPage() {
                 </div>
               </div>
             </Link>
-          ))
-        )}
-      </section>
+          ))}
+        </section>
+      )}
 
       <section style={{ display: "grid", gap: 8 }}>
         <h2 style={{ margin: 0, fontSize: 18 }}>Recent trades</h2>
         {portfolio.trades.length === 0 ? (
-          <p className="muted">No trades yet.</p>
+          <p className="muted">No trades yet. Scout a football player and take a place in your XI.</p>
         ) : (
           portfolio.trades.map((trade) => (
             <div

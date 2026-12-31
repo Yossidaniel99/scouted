@@ -1,10 +1,20 @@
 import type { BotParams } from "./bot-roster";
+import type { PositionGroup } from "./club-meta";
+import {
+  DEFAULT_FORMATION,
+  MAX_DISTINCT_PLAYERS,
+  canAddPlayer,
+  maxBuyCoinsUnderCap,
+  parseFormation,
+  type FormationId,
+} from "./lineup";
 import {
   MIN_ORDER_COINS,
   SHARE_DUST,
   isDustShares,
   maxBuyShares,
   orderTotal,
+  roundCash,
   roundShares,
 } from "./trade-math";
 
@@ -19,6 +29,7 @@ export type MarketCandidate = {
   modelValue: number | null;
   active: boolean;
   valued: boolean;
+  positionGroup?: PositionGroup;
 };
 
 export type BotHolding = {
@@ -26,6 +37,7 @@ export type BotHolding = {
   shares: number;
   avgCost: number;
   price: number;
+  positionGroup?: PositionGroup;
 };
 
 export type BotDecision = {
@@ -68,15 +80,33 @@ function scoreCandidate(params: BotParams, player: MarketCandidate): number | nu
   }
 }
 
+function holdingGroup(holding: BotHolding, market: Map<string, MarketCandidate>): PositionGroup {
+  return holding.positionGroup ?? market.get(holding.playerId)?.positionGroup ?? "MF";
+}
+
+function candidateGroup(player: MarketCandidate): PositionGroup {
+  return player.positionGroup ?? "MF";
+}
+
 export function chooseBotTrade(input: {
   cash: number;
   params: BotParams;
   holdings: BotHolding[];
   market: MarketCandidate[];
   salt?: number;
+  formation?: FormationId | string | null;
 }): BotDecision | null {
   const { cash, params, holdings, market } = input;
   const byId = new Map(market.map((row) => [row.id, row]));
+  const formation = parseFormation(input.formation ?? DEFAULT_FORMATION);
+  const squad = holdings.map((holding) => ({
+    playerId: holding.playerId,
+    positionGroup: holdingGroup(holding, byId),
+    value: roundCash(holding.shares * (byId.get(holding.playerId)?.price ?? holding.price)),
+  }));
+  const holdingsValue = roundCash(squad.reduce((sum, row) => sum + row.value, 0));
+  const totalValue = roundCash(cash + holdingsValue);
+  const maxHoldings = Math.min(params.maxHoldings, MAX_DISTINCT_PLAYERS);
 
   const sellable = holdings
     .map((holding) => {
@@ -112,11 +142,12 @@ export function chooseBotTrade(input: {
     };
   }
 
-  if (holdings.length >= params.maxHoldings) return null;
+  if (holdings.length >= maxHoldings) return null;
 
   const held = new Set(holdings.map((row) => row.playerId));
   const ranked = market
     .filter((player) => !held.has(player.id))
+    .filter((player) => canAddPlayer(squad, formation, player.id, candidateGroup(player)).ok)
     .map((player) => ({ player, score: scoreCandidate(params, player) }))
     .filter((row): row is { player: MarketCandidate; score: number } => row.score != null)
     .sort((a, b) => b.score - a.score || a.player.id.localeCompare(b.player.id));
@@ -125,12 +156,18 @@ export function chooseBotTrade(input: {
   const pickIndex = Math.abs(input.salt ?? 0) % Math.min(5, ranked.length);
   const target = ranked[pickIndex]!.player;
   const spendable = cash * (1 - params.cashReservePct);
-  const budget = Math.min(spendable, cash * params.buyBudgetPct * 2.4);
+  const capCoins = maxBuyCoinsUnderCap({
+    cash,
+    totalValue,
+    currentPlayerValue: 0,
+  });
+  const budget = Math.min(spendable, cash * params.buyBudgetPct * 2.4, capCoins);
   if (budget < MIN_ORDER_COINS) return null;
-  const affordable = maxBuyShares(Math.min(budget, cash), target.price);
+  const affordable = maxBuyShares(Math.min(budget, cash, capCoins), target.price);
   let shares = roundShares(Math.min(affordable, budget / target.price));
   if (shares - affordable > SHARE_DUST) shares = affordable;
   if (isDustShares(shares) || orderTotal(target.price, shares) < MIN_ORDER_COINS) return null;
   if (orderTotal(target.price, shares) > cash) return null;
+  if (orderTotal(target.price, shares) - capCoins > 1e-9) return null;
   return { playerId: target.id, side: "buy", shares };
 }

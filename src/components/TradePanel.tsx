@@ -33,6 +33,8 @@ export function TradePanel({
   sharesOwned,
   active = true,
   priceValued = true,
+  maxBuyCoins,
+  buyBlockReason = null,
 }: {
   playerId: string;
   playerName: string;
@@ -42,6 +44,8 @@ export function TradePanel({
   sharesOwned: number;
   active?: boolean;
   priceValued?: boolean;
+  maxBuyCoins?: number;
+  buyBlockReason?: string | null;
 }) {
   const router = useRouter();
   const canBuy = active && priceValued;
@@ -65,7 +69,18 @@ export function TradePanel({
 
   const parsedEuros = euroAmountFromShares(parsedShares, price, COIN_EUROS);
   const totalCoins = parsedShares > 0 ? orderTotal(price, parsedShares) : 0;
-  const maxBuy = maxBuyShares(cash, price);
+  const spendable = maxBuyCoins == null ? cash : Math.min(cash, Math.max(0, maxBuyCoins));
+  const maxBuy = maxBuyShares(spendable, price);
+  const overCap =
+    side === "buy" &&
+    maxBuyCoins != null &&
+    totalCoins - Math.max(0, maxBuyCoins) > 1e-9;
+  const buyBlocked = Boolean(buyBlockReason) || overCap;
+  const capMessage =
+    buyBlockReason ??
+    (overCap
+      ? `This buy would put ${playerName} over 20% of your portfolio. You can add at most ${formatPlayMoneyPrecise(Math.max(0, maxBuyCoins ?? 0))}.`
+      : null);
   const sellAll = roundShares(sharesOwned);
   const sellingAll =
     side === "sell" && parsedShares > 0 && parsedShares + SHARE_DUST >= sellAll && sellAll > 0;
@@ -74,7 +89,9 @@ export function TradePanel({
   const canSubmit =
     validShares &&
     meetsMin &&
-    (side === "buy" ? canBuy && parsedShares <= maxBuy + SHARE_DUST : parsedShares <= sellAll + SHARE_DUST);
+    (side === "buy"
+      ? canBuy && !buyBlocked && parsedShares <= maxBuy + SHARE_DUST
+      : parsedShares <= sellAll + SHARE_DUST);
 
   if (!signedIn) {
     return (
@@ -154,6 +171,19 @@ export function TradePanel({
         >
           This player is currently outside the tradeable universe. Buying is
           paused; existing holders can still sell at the current price.
+        </div>
+      )}
+      {capMessage && side === "buy" && (
+        <div
+          style={{
+            padding: "8px 10px",
+            borderRadius: 10,
+            background: "rgba(255, 107, 122, 0.1)",
+            border: "1px solid rgba(255, 107, 122, 0.3)",
+            fontSize: 13,
+          }}
+        >
+          {capMessage}
         </div>
       )}
       {active && !priceValued && (
@@ -264,6 +294,9 @@ export function TradePanel({
 
       <div className="muted" style={{ display: "grid", gap: 4, fontSize: 13 }}>
         <span title={playMoneyTitle(cash)}>Cash {formatPlayMoneyPrecise(cash)}</span>
+        {maxBuyCoins != null && (
+          <span>20% cap room {formatPlayMoneyPrecise(Math.max(0, maxBuyCoins))}</span>
+        )}
         <span title={playMoneyTitle(price)}>Price {formatPlayMoneyPrecise(price)}</span>
         <span title={playMoneyTitle(totalCoins)}>
           Total {formatPlayMoneyPrecise(totalCoins)} · {formatShares(parsedShares)} share

@@ -75,24 +75,24 @@ test("fractional buy, min order, rounding, sell-all, and P&L vs starting cash", 
     userId: user.id,
     playerId: "fracstar",
     side: "buy",
-    shares: 0.05,
+    shares: 0.01,
   });
   assert.equal(bought.price, 171.17);
-  assert.equal(bought.sharesOwned, 0.05);
-  assert.equal(bought.total, 8.5585);
-  assert.equal(bought.cash, roundCash(STARTING_CASH - 8.5585));
+  assert.equal(bought.sharesOwned, 0.01);
+  assert.equal(bought.total, 1.7117);
+  assert.equal(bought.cash, roundCash(STARTING_CASH - 1.7117));
 
   const holding = await sql(
     "select shares, avg_cost from holdings where user_id = $1 and player_id = 'fracstar'",
     [user.id],
   );
-  assert.equal(Number(holding[0].shares), 0.05);
+  assert.equal(Number(holding[0].shares), 0.01);
   assert.equal(Number(holding[0].avg_cost), 171.17);
 
   const afterBuy = await getPortfolio(user.id);
   assert.ok(afterBuy);
   assert.equal(afterBuy.cash, bought.cash);
-  assert.equal(afterBuy.holdings[0].shares, 0.05);
+  assert.equal(afterBuy.holdings[0].shares, 0.01);
   assert.equal(afterBuy.pnl, roundCash(afterBuy.totalValue - STARTING_CASH));
   assert.ok(Math.abs(afterBuy.pnl) < 0.000001);
 
@@ -106,16 +106,16 @@ test("fractional buy, min order, rounding, sell-all, and P&L vs starting cash", 
     userId: user.id,
     playerId: "fracstar",
     side: "sell",
-    shares: 0.02,
+    shares: 0.004,
   });
-  assert.equal(soldPart.sharesOwned, 0.03);
-  assert.equal(soldPart.total, orderTotal(180, 0.02));
+  assert.equal(soldPart.sharesOwned, 0.006);
+  assert.equal(soldPart.total, orderTotal(180, 0.004));
 
   const soldAll = await executeTrade({
     userId: user.id,
     playerId: "fracstar",
     side: "sell",
-    shares: 0.03,
+    shares: 0.006,
   });
   assert.equal(soldAll.sharesOwned, 0);
   const leftover = await sql(

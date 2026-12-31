@@ -5,6 +5,13 @@ import { seedLegacyPlayersIfNeeded } from "./universe-sync";
 import { botsEnabled } from "./bots-enabled";
 import { personaLabel } from "./bot-roster";
 import { userVsIndex, type IndexSnapshot, readIndexSnapshot } from "./exchange-index";
+import type { PositionGroup } from "./club-meta";
+import {
+  assignLineup,
+  parseFormation,
+  type AssignedLineup,
+  type FormationId,
+} from "./lineup";
 
 export type HoldingView = {
   playerId: string;
@@ -18,6 +25,14 @@ export type HoldingView = {
   pnlPct: number;
   changePct: number;
   active: boolean;
+  position: string;
+  positionGroup: PositionGroup;
+  initials: string;
+  club: string;
+  clubShort: string;
+  clubColor: string;
+  photoUrl: string | null;
+  flag: string;
 };
 
 export type PortfolioView = {
@@ -33,6 +48,8 @@ export type PortfolioView = {
   trades: TradeView[];
   startedAt: string;
   vsIndex: VsIndexView | null;
+  formation: FormationId;
+  lineup: AssignedLineup<HoldingView>;
 };
 
 export type TradeView = {
@@ -110,6 +127,8 @@ export type PublicTraderView = {
   vsIndex: VsIndexView | null;
   rank: number | null;
   humanRank: number | null;
+  formation: FormationId;
+  lineup: AssignedLineup<HoldingView>;
 };
 
 function iso(value: string | Date): string {
@@ -126,9 +145,19 @@ async function loadHoldings(userId: number): Promise<HoldingView[]> {
     current_price: string | number;
     change_pct: string | number;
     active: boolean;
+    position: string;
+    position_group: PositionGroup;
+    initials: string;
+    club: string;
+    club_short: string;
+    club_color: string;
+    photo_url: string | null;
+    flag: string;
   }>(
     `select h.player_id, h.shares, h.avg_cost,
-            p.name, p.short_name, p.current_price, p.change_pct, p.active
+            p.name, p.short_name, p.current_price, p.change_pct, p.active,
+            p.position, p.position_group, p.initials, p.club, p.club_short,
+            p.club_color, p.photo_url, p.flag
      from holdings h
      join players p on p.id = h.player_id
      where h.user_id = $1
@@ -155,6 +184,14 @@ async function loadHoldings(userId: number): Promise<HoldingView[]> {
       pnlPct: cost === 0 ? 0 : round2((pnl / cost) * 100),
       changePct: asNumber(row.change_pct),
       active: row.active,
+      position: row.position,
+      positionGroup: row.position_group,
+      initials: row.initials,
+      club: row.club,
+      clubShort: row.club_short,
+      clubColor: row.club_color,
+      photoUrl: row.photo_url,
+      flag: row.flag,
     };
   });
 }
@@ -199,8 +236,10 @@ export async function getPortfolio(userId: number): Promise<PortfolioView | null
     cash: string | number;
     created_at: string | Date;
     photo_updated_at: string | Date | null;
+    formation: string | null;
   }>(
-    `select u.nickname, u.display_name, u.cash, u.created_at, p.updated_at as photo_updated_at
+    `select u.nickname, u.display_name, u.cash, u.created_at, p.updated_at as photo_updated_at,
+            u.formation
      from users u
      left join profile_photos p on p.user_id = u.id
      where u.id = $1 and u.is_house = false and u.is_bot = false and u.deleted_at is null
@@ -217,6 +256,7 @@ export async function getPortfolio(userId: number): Promise<PortfolioView | null
   const totalValue = round6(cash + holdingsValue);
   const pnl = round6(totalValue - STARTING_CASH);
   const pnlPct = round2((pnl / STARTING_CASH) * 100);
+  const formation = parseFormation(user.formation);
 
   return {
     nickname: user.nickname,
@@ -231,6 +271,8 @@ export async function getPortfolio(userId: number): Promise<PortfolioView | null
     trades,
     startedAt: iso(user.created_at),
     vsIndex: await userVsIndex({ startedAt: user.created_at, userReturnPct: pnlPct }),
+    formation,
+    lineup: assignLineup(holdings, formation),
   };
 }
 
@@ -394,9 +436,10 @@ export async function getPublicTrader(nickname: string): Promise<PublicTraderVie
     avatar_seed: string | null;
     created_at: string | Date;
     photo_updated_at: string | Date | null;
+    formation: string | null;
   }>(
     `select u.id, u.nickname, u.display_name, u.cash, u.is_bot, u.bot_persona, u.avatar_seed, u.created_at,
-            p.updated_at as photo_updated_at
+            p.updated_at as photo_updated_at, u.formation
      from users u
      left join profile_photos p on p.user_id = u.id
      where u.nickname_normalized = $1
@@ -443,6 +486,8 @@ export async function getPublicTrader(nickname: string): Promise<PublicTraderVie
     vsIndex: await userVsIndex({ startedAt: user.created_at, userReturnPct: pnlPct }),
     rank: rankIndex >= 0 ? rankIndex + 1 : null,
     humanRank: user.is_bot ? null : humanIndex >= 0 ? humanIndex + 1 : null,
+    formation: parseFormation(user.formation),
+    lineup: assignLineup(holdings, parseFormation(user.formation)),
   };
 }
 

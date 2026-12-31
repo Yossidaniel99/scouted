@@ -15,6 +15,7 @@ import { isMediaEnabled } from "@/lib/media-flag";
 import { formatPlayerAge } from "@/lib/player-age";
 import { getNewsFeed, newsForPlayer } from "@/lib/news";
 import { getHolding } from "@/lib/portfolio";
+import { getBuyLimits } from "@/lib/lineup-store";
 import { postResetHistory, sharePriceChartSeries } from "@/lib/quote-change";
 import { ensureRefreshLoop } from "@/lib/refresh";
 
@@ -35,6 +36,9 @@ export default async function PlayerPage({
   const { player, matchLog, priceHistory, priorSeasons, career } = detail;
   const [user, newsFeed] = await Promise.all([getSessionUser(), getNewsFeed()]);
   const holding = user ? await getHolding(user.id, player.id) : null;
+  const buyLimits = user
+    ? await getBuyLimits(user.id, player.id, player.price, player.positionGroup, player.shortName)
+    : null;
   if (!isVisibleLeague(player.leagueId, extraLeaguesEnabled()) && !holding) notFound();
   const newsItems = newsForPlayer(newsFeed, player.id);
   const showMedia = isMediaEnabled();
@@ -276,6 +280,8 @@ export default async function PlayerPage({
         sharesOwned={holding?.shares ?? 0}
         active={player.active}
         priceValued={player.priceValued}
+        maxBuyCoins={buyLimits?.maxCoins}
+        buyBlockReason={buyLimits?.slotReason ?? null}
       />
 
       {/* Injury banner (if any) */}

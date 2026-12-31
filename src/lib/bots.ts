@@ -10,9 +10,10 @@ import {
   type BotParams,
 } from "./bot-roster";
 import { chooseBotTrade, type BotHolding, type MarketCandidate } from "./bot-strategy";
+import { parseFormation } from "./lineup";
 import { executeTrade, TradeError } from "./trade";
 import { seedLegacyPlayersIfNeeded } from "./universe-sync";
-import { visibleLeagues } from "./club-meta";
+import { visibleLeagues, type PositionGroup } from "./club-meta";
 import { extraLeaguesEnabled } from "./extra-leagues-flag";
 
 const LAUNCH_KEY = "bots_launched_at";
@@ -145,9 +146,10 @@ async function loadMarket(): Promise<MarketCandidate[]> {
     model_value: string | number | null;
     active: boolean;
     price_valued: boolean;
+    position_group: PositionGroup;
   }>(
     `select id, current_price, age, league_id, change_pct, week_change_pct,
-            recent_avg_rating, model_value, active, price_valued
+            recent_avg_rating, model_value, active, price_valued, position_group
      from players
      where merged_into is null and price_valued = true and current_price > 0
        and league_id = any($1::int[])`,
@@ -164,6 +166,7 @@ async function loadMarket(): Promise<MarketCandidate[]> {
     modelValue: row.model_value == null ? null : asNumber(row.model_value),
     active: row.active,
     valued: row.price_valued,
+    positionGroup: row.position_group,
   }));
 }
 
@@ -201,8 +204,9 @@ export async function runBotTradingRound(reason: string): Promise<{
     bot_persona: string | null;
     bot_params: unknown;
     bot_trades_today: number | string;
+    formation: string | null;
   }>(
-    `select id, nickname, cash, bot_persona, bot_params, bot_trades_today
+    `select id, nickname, cash, bot_persona, bot_params, bot_trades_today, formation
      from users
      where is_bot = true
      order by id asc`,
@@ -214,8 +218,9 @@ export async function runBotTradingRound(reason: string): Promise<{
     shares: number | string;
     avg_cost: string | number;
     current_price: string | number;
+    position_group: PositionGroup;
   }>(
-    `select h.user_id, h.player_id, h.shares, h.avg_cost, p.current_price
+    `select h.user_id, h.player_id, h.shares, h.avg_cost, p.current_price, p.position_group
      from holdings h
      join users u on u.id = h.user_id
      join players p on p.id = h.player_id
@@ -232,6 +237,7 @@ export async function runBotTradingRound(reason: string): Promise<{
       shares: asNumber(row.shares),
       avgCost: asNumber(row.avg_cost),
       price: asNumber(row.current_price),
+      positionGroup: row.position_group,
     });
     holdingsByUser.set(userId, list);
   }
@@ -257,6 +263,7 @@ export async function runBotTradingRound(reason: string): Promise<{
       holdings: holdingsByUser.get(asNumber(bot.id)) ?? [],
       market,
       salt: asNumber(bot.id) + today.length,
+      formation: parseFormation(bot.formation),
     });
     if (!decision) {
       skipped += 1;
