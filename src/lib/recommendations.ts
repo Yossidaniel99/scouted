@@ -18,7 +18,6 @@ import {
   isReconstructionPoint,
   isResetPoint,
   mergeQuoteHistory,
-  RECONSTRUCTION_ORIGIN,
   type QuoteHistoryPoint,
 } from "./quote-change";
 
@@ -163,15 +162,32 @@ export async function rebuildRecommendations(): Promise<number> {
     [leagues, FORM_RANK_MIN_GAMES, FORM_RANK_MIN_MINUTES, RECOMMENDATION_LIMIT],
   );
 
-  const riserCandidates = await sql<{ id: string }>(
-    `select id
+  const { refreshHistoryChangeFields } = await import("./history-changes");
+  await refreshHistoryChangeFields();
+
+  const riserRows = await sql<{
+    id: string;
+    current_price: string | number;
+    change_7d_pct: string | number | null;
+    change_7d_from: string | Date | null;
+    change_7d_to: string | Date | null;
+    change_7d_days: number | null;
+  }>(
+    `select id, current_price, change_7d_pct, change_7d_from, change_7d_to, change_7d_days
      from players
      where active = true
        and price_valued = true
        and rebase_pending = false
        and merged_into is null
-       and league_id = any($1::int[])`,
-    [leagues],
+       and league_id = any($1::int[])
+       and change_7d_pct is not null
+       and change_7d_pct > 0
+       and change_7d_from is not null
+       and change_7d_to is not null
+       and coalesce(change_7d_days, 0) >= $2
+     order by change_7d_pct desc, id asc
+     limit $3`,
+    [leagues, RISER_MIN_HISTORY_DAYS, RECOMMENDATION_LIMIT],
   );
 
   const young = await sql<{
@@ -229,78 +245,18 @@ export async function rebuildRecommendations(): Promise<number> {
     });
   }
 
-  const candidateIds = riserCandidates.map((row) => row.id);
-  const historyRows = await sql<{
-    player_id: string;
-    price_date: string | Date;
-    price: string | number;
-    origin: string | null;
-    factors: unknown;
-  }>(
-    `select player_id, price_date, price, origin, factors
-     from price_history
-     where player_id = any($1::text[])
-     order by player_id asc, price_date asc`,
-    [candidateIds],
-  );
-  const reconRows = await sql<{
-    player_id: string;
-    price_date: string | Date;
-    price: string | number;
-    factors: unknown;
-  }>(
-    `select player_id, price_date, price, factors
-     from price_reconstruction
-     where player_id = any($1::text[])
-     order by player_id asc, price_date asc`,
-    [candidateIds],
-  ).catch(() => []);
-  const liveByPlayer = new Map<string, QuoteHistoryPoint[]>();
-  for (const row of historyRows) {
-    const list = liveByPlayer.get(row.player_id) ?? [];
-    list.push({
-      date: isoDate(row.price_date) ?? "",
-      price: asNumber(row.price),
-      origin: row.origin,
-      factors: row.factors,
-    });
-    liveByPlayer.set(row.player_id, list);
-  }
-  const reconByPlayer = new Map<string, QuoteHistoryPoint[]>();
-  for (const row of reconRows) {
-    const list = reconByPlayer.get(row.player_id) ?? [];
-    list.push({
-      date: isoDate(row.price_date) ?? "",
-      price: asNumber(row.price),
-      origin: RECONSTRUCTION_ORIGIN,
-      factors: row.factors,
-    });
-    reconByPlayer.set(row.player_id, list);
-  }
-  const historyByPlayer = new Map<string, QuoteHistoryPoint[]>();
-  for (const candidate of riserCandidates) {
-    historyByPlayer.set(
-      candidate.id,
-      mergeQuoteHistory(liveByPlayer.get(candidate.id) ?? [], reconByPlayer.get(candidate.id) ?? []),
-    );
-  }
-
-  const risers: Array<PendingRow & { changePct: number }> = [];
-  for (const candidate of riserCandidates) {
-    const window = riserWindowFromHistory(historyByPlayer.get(candidate.id) ?? []);
-    if (!window) continue;
-    risers.push({
+  for (const [index, row] of riserRows.entries()) {
+    const fromDate = isoDate(row.change_7d_from);
+    const toDate = isoDate(row.change_7d_to);
+    const changePct = asNumber(row.change_7d_pct);
+    const days = row.change_7d_days ?? 0;
+    pending.push({
       section: "risers",
-      rank: 0,
-      playerId: candidate.id,
-      asOf: window.toDate,
-      changePct: window.changePct,
-      reason: `${formatPct(window.changePct)} over ${window.days} days, ${shortDate(window.fromDate)}–${shortDate(window.toDate)}. Price ${formatPlayMoney(window.price)}.`,
+      rank: index + 1,
+      playerId: row.id,
+      asOf: toDate,
+      reason: `${formatPct(changePct)} over ${days} days, ${shortDate(fromDate)}–${shortDate(toDate)}. Price ${formatPlayMoney(asNumber(row.current_price))}.`,
     });
-  }
-  risers.sort((a, b) => b.changePct - a.changePct || a.playerId.localeCompare(b.playerId));
-  for (const [index, row] of risers.slice(0, RECOMMENDATION_LIMIT).entries()) {
-    pending.push({ ...row, rank: index + 1 });
   }
 
   for (const [index, row] of young.entries()) {
@@ -313,8 +269,7 @@ export async function rebuildRecommendations(): Promise<number> {
       if (!Number.isNaN(updated.getTime())) asOf = dayKeyInZone(updated);
     }
     if (!asOf) {
-      const history = historyByPlayer.get(row.id);
-      asOf = history?.[history.length - 1]?.date || null;
+      asOf = isoDate(row.price_updated_at);
     }
     const shownDate = shortDate(asOf);
     pending.push({

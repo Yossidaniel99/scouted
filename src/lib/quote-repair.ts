@@ -95,6 +95,15 @@ export async function repairDisplayedQuotesFromHistory(): Promise<number> {
      set change_pct = 0
      where origin = 'reset' and change_pct <> 0`,
   );
+  try {
+    const { refreshHistoryChangeFields } = await import("./history-changes");
+    await refreshHistoryChangeFields();
+  } catch (error) {
+    console.warn(
+      "[quotes] 7d/30d change refresh failed:",
+      error instanceof Error ? error.message : "unknown error",
+    );
+  }
   return updated;
 }
 

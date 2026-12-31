@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { PriceChart } from "./Sparkline";
 
-type RangeId = "1M" | "1Y" | "All";
+type RangeId = "1M" | "1Y" | "Career";
 
 function shiftDate(iso: string, days: number): string {
   const cursor = new Date(`${iso}T00:00:00Z`);
@@ -61,7 +61,7 @@ export function SharePriceChart({
   return (
     <div style={{ display: "grid", gap: 8 }}>
       <div style={{ display: "flex", justifyContent: "flex-end", gap: 6 }}>
-        {(["1M", "1Y", "All"] as RangeId[]).map((id) => (
+        {(["1M", "1Y", "Career"] as RangeId[]).map((id) => (
           <button
             key={id}
             type="button"
@@ -74,10 +74,13 @@ export function SharePriceChart({
         ))}
       </div>
       <PriceChart
+        key={range}
         values={visible.map((row) => row.value)}
         labels={[visible[0]?.date ?? "", visible[visible.length - 1]?.date ?? ""]}
+        dates={visible.map((row) => row.date)}
         origins={visible.map((row) => row.origin)}
         reconstructionUntil={reconUntil}
+        valueKind="play"
       />
       {reconUntil && (
         <p className="muted" style={{ margin: 0, fontSize: 12, lineHeight: 1.45 }}>
