@@ -7,7 +7,7 @@ import { VsIndexCard } from "@/components/VsIndexCard";
 import { BOT_BADGE_EXPLANATION } from "@/lib/bots-enabled";
 import { seedBotsIfNeeded } from "@/lib/bots";
 import { ensureIndexHistory } from "@/lib/exchange-index";
-import { formatPct } from "@/lib/format";
+import { formatPct, formatShares, STARTING_CASH } from "@/lib/format";
 import { getPublicTrader } from "@/lib/portfolio";
 
 export const dynamic = "force-dynamic";
@@ -95,7 +95,7 @@ export default async function TraderProfilePage({
               <div>
                 <strong>{holding.shortName}</strong>
                 <div className="muted" style={{ fontSize: 12 }}>
-                  {holding.shares} {holding.shares === 1 ? "share" : "shares"} · avg{" "}
+                  {formatShares(holding.shares)} {holding.shares === 1 ? "share" : "shares"} · avg{" "}
                   <Money coins={holding.avgCost} />
                 </div>
               </div>
@@ -117,7 +117,7 @@ export default async function TraderProfilePage({
       <section style={{ display: "grid", gap: 8 }}>
         <h2 style={{ margin: 0, fontSize: 18 }}>Trade history</h2>
         {trader.trades.length === 0 ? (
-          <p className="muted">No trades yet. This book started at 10,000 coins with no backdated history.</p>
+          <p className="muted">No trades yet. This book started at {STARTING_CASH} coins with no backdated history.</p>
         ) : (
           trader.trades.map((trade) => (
             <div
@@ -134,7 +134,7 @@ export default async function TraderProfilePage({
                   {trade.side === "buy" ? "Bought" : "Sold"} {trade.shortName}
                 </strong>
                 <div className="muted" style={{ fontSize: 12 }}>
-                  {trade.shares} @ <Money coins={trade.price} /> · {trade.createdAt.slice(0, 16).replace("T", " ")}
+                  {formatShares(trade.shares)} @ <Money coins={trade.price} /> · {trade.createdAt.slice(0, 16).replace("T", " ")}
                 </div>
               </div>
               <div>

@@ -156,7 +156,7 @@ test("selling-league career rows use the stint with the most minutes", () => {
 });
 
 test("leaderboard bot copy matches the euro display", () => {
-  assert.match(BOT_BADGE_EXPLANATION, /€10B/);
+  assert.match(BOT_BADGE_EXPLANATION, /€10M/);
   assert.match(BOT_BADGE_EXPLANATION, /€1M per coin/);
   assert.equal(extraLeaguesEnabled(), false);
 });

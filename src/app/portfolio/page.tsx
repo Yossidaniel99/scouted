@@ -6,6 +6,7 @@ import { VsIndexCard } from "@/components/VsIndexCard";
 import { getSessionUser } from "@/lib/auth";
 import { enabledOAuthProviders } from "@/lib/oauth-providers";
 import { formatPct } from "@/lib/market";
+import { formatPlayMoney, formatShares, STARTING_CASH } from "@/lib/format";
 import { Money } from "@/components/Money";
 import { ensureIndexHistory } from "@/lib/exchange-index";
 import { getPortfolio } from "@/lib/portfolio";
@@ -17,7 +18,7 @@ export default async function PortfolioPage() {
       <div style={{ display: "grid", gap: 14, paddingTop: 8 }}>
         <h1 style={{ margin: 0, letterSpacing: "-0.04em" }}>Portfolio</h1>
         <p className="muted" style={{ margin: 0 }}>
-          Pick a nickname to start with €10B play-money Exchange XI value.
+          Pick a nickname to start with {formatPlayMoney(STARTING_CASH)} play-money Exchange XI value.
         </p>
         <JoinCard nextPath="/portfolio" providers={enabledOAuthProviders()} />
       </div>
@@ -89,7 +90,7 @@ export default async function PortfolioPage() {
               <div>
                 <strong>{holding.shortName}</strong>
                 <div className="muted" style={{ fontSize: 12 }}>
-                  {holding.shares} {holding.shares === 1 ? "share" : "shares"} · avg{" "}
+                  {formatShares(holding.shares)} {holding.shares === 1 ? "share" : "shares"} · avg{" "}
                   <Money coins={holding.avgCost} />
                 </div>
               </div>
@@ -128,7 +129,7 @@ export default async function PortfolioPage() {
                   {trade.side === "buy" ? "Bought" : "Sold"} {trade.shortName}
                 </strong>
                 <div className="muted" style={{ fontSize: 12 }}>
-                  {trade.shares} @ <Money coins={trade.price} />
+                  {formatShares(trade.shares)} @ <Money coins={trade.price} />
                 </div>
               </div>
               <div><Money coins={trade.total} /></div>

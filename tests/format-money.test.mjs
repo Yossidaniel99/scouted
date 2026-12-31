@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatPlayMoney, formatPlayMoneyPrecise, playMoneyTitle } from "../src/lib/format.ts";
+import { formatPlayMoney, formatPlayMoneyPrecise, formatShares, playMoneyTitle, STARTING_CASH } from "../src/lib/format.ts";
 import { qualifiesForFormRanking } from "../src/lib/form-rank.ts";
 
 test("play-money euros use 3 significant figures and K/M/B suffixes", () => {
@@ -8,9 +8,19 @@ test("play-money euros use 3 significant figures and K/M/B suffixes", () => {
   assert.equal(formatPlayMoney(85), "€85M");
   assert.equal(formatPlayMoney(8.53), "€8.53M");
   assert.equal(formatPlayMoney(0.4), "€400K");
+  assert.equal(formatPlayMoney(0.0085), "€8.5K");
+  assert.equal(formatPlayMoney(0.001), "€1K");
+  assert.equal(formatPlayMoney(10), "€10M");
+  assert.equal(formatPlayMoney(STARTING_CASH), "€10M");
   assert.equal(formatPlayMoney(1250), "€1.25B");
   assert.equal(formatPlayMoney(10000), "€10B");
   assert.equal(formatPlayMoney(-12.4), "-€12.4M");
+});
+
+test("share quantities display up to 4 decimals", () => {
+  assert.equal(formatShares(1), "1");
+  assert.equal(formatShares(0.05), "0.05");
+  assert.equal(formatShares(0.123456), "0.1235");
 });
 
 test("form rankings require 3 of the last 5 matches and 180 minutes", () => {

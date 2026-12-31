@@ -28,16 +28,18 @@ export default async function MethodologyPage() {
           solely from real football data from a licensed football data provider (no invented stats,
           no simulated random drift, and no peer-to-peer orderbook). Users trade
           play-money shares against the house at the current published price.
-          In-app buying and selling do <strong>not</strong> move player prices (no
-          demand factor), preventing coordinated price manipulation.
+          One share is the player&apos;s full published price. You can buy or sell a
+          fraction of a share, the same way a real brokerage fills a cash amount.
+          The minimum order is €1,000. In-app buying and selling do <strong>not</strong> move
+          player prices (no demand factor), preventing coordinated price manipulation.
         </p>
         <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
           <strong>Play-money euros:</strong> the ledger stores coins, and the app displays
           them as play-money euros where 1 coin = €1M of Exchange XI value. A share priced
-          at 171.17 coins is shown as €171M. A new wallet starts at 10,000 coins, shown as
-          €10B. Lists use 3 significant figures. Hover a price, or open the trade panel, to
-          see the precise euro amount. These figures are Exchange XI play money, not official
-          transfer fees or financial advice.
+          at 171.17 coins is shown as €171M. A new wallet starts at 10 coins, shown as
+          €10M. Lists use 3 significant figures, including amounts under €1M such as €8.5K.
+          Hover a price, or open the trade panel, to see the precise euro amount. These
+          figures are Exchange XI play money, not official transfer fees or financial advice.
         </p>
       </section>
 
@@ -237,8 +239,8 @@ Method: ${INDEX_METHOD}`}</pre>
         <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
           About 300 computer-controlled rivals trade play money so the board is competitive from day one.
           Every bot is marked BOT. They are not people, they are excluded from human user counts, and they
-          cannot sign in. Each bot starts with 10,000 coins on launch day and trades only after that, at the
-          same published prices and share limits as humans. Strategies differ (wonderkid hunter, blue-chip,
+          cannot sign in. Each bot starts with 10 coins (€10M) and trades only after that, at the
+          same published prices and fractional share limits as humans. Strategies differ (wonderkid hunter, blue-chip,
           momentum, contrarian, value, league specialist, form chaser) with randomized parameters. Bot trades
           do not move prices and do not count toward traded volume. Each bot trades 1–2 times per Asia/Jerusalem day. While EXTRA_LEAGUES_ENABLED is false, bots trade only the visible top 5 leagues. After the flag is turned on, bots trade the 9 visible leagues: the top 5 plus Portugal, Netherlands, Belgium and the English Championship. Set BOTS_ENABLED=false to disable them.
         </p>

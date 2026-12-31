@@ -1,9 +1,24 @@
-export const STARTING_CASH = 10000;
+export const STARTING_CASH = 10;
 /** Internal ledger unit. Displayed play money uses 1 coin = €1M Exchange XI value. */
 export const COIN_EUROS = 1_000_000;
 
 export function round2(value: number): number {
   return Math.round(value * 100) / 100;
+}
+
+export function round6(value: number): number {
+  return Math.round(value * 1_000_000) / 1_000_000;
+}
+
+/** Share quantity for lists and tickets. Up to 4 decimals, or 6 when a 4-decimal view would hide dust. */
+export function formatShares(value: number): string {
+  if (!Number.isFinite(value)) return "—";
+  const abs = Math.abs(value);
+  const digits = abs > 0 && abs < 0.0001 ? 6 : 4;
+  return value.toLocaleString("en-US", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: digits,
+  });
 }
 
 export function formatCoins(value: number, digits = 2): string {
@@ -22,7 +37,7 @@ function formatSignificant(value: number, sig = 3): string {
 }
 
 /**
- * Human play-money display. 171.17 coins → €171M, 0.4 → €400K, 10000 → €10B.
+ * Human play-money display. 171.17 coins → €171M, 0.0085 → €8.5K, 10 → €10M.
  * Rounded to 3 significant figures. Not a real transfer fee.
  */
 export function formatPlayMoney(coins: number): string {
@@ -57,7 +72,7 @@ export function formatPlayMoney(coins: number): string {
 export function formatPlayMoneyPrecise(coins: number): string {
   if (!Number.isFinite(coins)) return "—";
   const euros = coins * COIN_EUROS;
-  return `€${euros.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+  return `€${euros.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 }
 
 export function playMoneyTitle(coins: number): string {

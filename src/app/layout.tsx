@@ -19,7 +19,7 @@ export const dynamic = "force-dynamic";
 
 const publicSite = siteUrl();
 const description =
-  "Buy play-money shares in football players and young prospects. A free simulation, not real money.";
+  "Buy fractional play-money shares in football players and young prospects. Start with €10M. A free simulation, not real money.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(publicSite),

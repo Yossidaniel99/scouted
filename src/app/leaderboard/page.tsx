@@ -7,7 +7,7 @@ import { getSessionUser } from "@/lib/auth";
 import { BOT_BADGE_EXPLANATION, botsEnabled } from "@/lib/bots-enabled";
 import { seedBotsIfNeeded } from "@/lib/bots";
 import { ensureIndexHistory } from "@/lib/exchange-index";
-import { formatPlayMoney, formatPct } from "@/lib/format";
+import { formatPlayMoney, formatPct, STARTING_CASH } from "@/lib/format";
 import {
   getLeaderboard,
   type LeaderboardFilter,
@@ -71,7 +71,7 @@ export default async function LeaderboardPage({
       <div>
         <h1 style={{ margin: 0, letterSpacing: "-0.04em" }}>Leaderboard</h1>
         <p className="muted" style={{ margin: "6px 0 0", lineHeight: 1.5 }}>
-          Ranked by {sort === "return" ? "return since the €10B play-money start" : "play-money portfolio value"}.
+          Ranked by {sort === "return" ? `return since the ${formatPlayMoney(STARTING_CASH)} play-money start` : "play-money portfolio value"}.
           Humans and labeled bots share this board. Bots are computer rivals, not people.
         </p>
       </div>

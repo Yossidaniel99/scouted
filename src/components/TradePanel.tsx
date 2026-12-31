@@ -2,8 +2,27 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { formatPlayMoneyPrecise, playMoneyTitle } from "@/lib/format";
+import { useMemo, useState } from "react";
+import {
+  COIN_EUROS,
+  formatPlayMoney,
+  formatPlayMoneyPrecise,
+  formatShares,
+  playMoneyTitle,
+  STARTING_CASH,
+} from "@/lib/format";
+import {
+  MIN_ORDER_COINS,
+  SHARE_DUST,
+  euroAmountFromShares,
+  isDustShares,
+  maxBuyShares,
+  orderTotal,
+  roundShares,
+  sharesFromEuroAmount,
+} from "@/lib/trade-math";
+
+type SizeMode = "amount" | "shares";
 
 export function TradePanel({
   playerId,
@@ -26,36 +45,64 @@ export function TradePanel({
 }) {
   const router = useRouter();
   const canBuy = active && priceValued;
+  const startLabel = formatPlayMoney(STARTING_CASH);
   const [side, setSide] = useState<"buy" | "sell">(canBuy ? "buy" : "sell");
-  const [shares, setShares] = useState("1");
+  const [mode, setMode] = useState<SizeMode>("amount");
+  const [amountEuros, setAmountEuros] = useState("100000");
+  const [sharesInput, setSharesInput] = useState("0.05");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const parsedShares = useMemo(() => {
+    if (mode === "shares") {
+      const value = Number(sharesInput);
+      return Number.isFinite(value) ? roundShares(value) : 0;
+    }
+    const euros = Number(amountEuros);
+    return sharesFromEuroAmount(euros, price, COIN_EUROS);
+  }, [mode, sharesInput, amountEuros, price]);
+
+  const parsedEuros = euroAmountFromShares(parsedShares, price, COIN_EUROS);
+  const totalCoins = parsedShares > 0 ? orderTotal(price, parsedShares) : 0;
+  const maxBuy = maxBuyShares(cash, price);
+  const sellAll = roundShares(sharesOwned);
+  const sellingAll =
+    side === "sell" && parsedShares > 0 && parsedShares + SHARE_DUST >= sellAll && sellAll > 0;
+  const validShares = parsedShares >= SHARE_DUST;
+  const meetsMin = sellingAll || totalCoins >= MIN_ORDER_COINS;
+  const canSubmit =
+    validShares &&
+    meetsMin &&
+    (side === "buy" ? canBuy && parsedShares <= maxBuy + SHARE_DUST : parsedShares <= sellAll + SHARE_DUST);
 
   if (!signedIn) {
     return (
       <div className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
         <strong>Trade {playerName}</strong>
         <p className="muted" style={{ margin: 0, fontSize: 14 }}>
-          Pick a nickname to get €10B play-money Exchange XI value and trade against the house
-          at the current price.
+          Pick a nickname to get {startLabel} play-money Exchange XI value and trade
+          fractional shares against the house at the current price.
         </p>
         <Link href="/#play" className="lime-btn">
-          Start with €10B
+          Start with {startLabel}
         </Link>
       </div>
     );
   }
 
-  const parsedShares = Number.parseInt(shares, 10);
-  const validShares = Number.isInteger(parsedShares) && parsedShares > 0;
-  const total = validShares ? parsedShares * price : 0;
+  function applyMax() {
+    const nextShares = side === "buy" ? maxBuy : sellAll;
+    setSharesInput(String(nextShares));
+    setAmountEuros(String(Math.round(euroAmountFromShares(nextShares, price, COIN_EUROS))));
+  }
 
   async function submit() {
-    if (!validShares || busy) return;
+    if (!canSubmit || busy) return;
     setBusy(true);
     setError(null);
     setMessage(null);
+    const shares = sellingAll ? sellAll : parsedShares;
     const idempotencyKey =
       typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
         ? crypto.randomUUID()
@@ -70,7 +117,7 @@ export function TradePanel({
         body: JSON.stringify({
           playerId,
           side,
-          shares: parsedShares,
+          shares,
           idempotencyKey,
         }),
       });
@@ -79,9 +126,14 @@ export function TradePanel({
         setError(data.error ?? "Trade failed");
         return;
       }
+      const filled = Number(data.sharesOwned);
       setMessage(
-        `${side === "buy" ? "Bought" : "Sold"} ${parsedShares} share${parsedShares === 1 ? "" : "s"} for ${formatPlayMoneyPrecise(Number(data.total))}`,
+        `${side === "buy" ? "Bought" : "Sold"} ${formatShares(shares)} share${shares === 1 ? "" : "s"} for ${formatPlayMoneyPrecise(Number(data.total))}`,
       );
+      if (Number.isFinite(filled) && isDustShares(filled) && side === "sell") {
+        setSharesInput("0");
+        setAmountEuros("0");
+      }
       router.refresh();
     } finally {
       setBusy(false);
@@ -136,53 +188,101 @@ export function TradePanel({
           onClick={() => setSide("sell")}
           style={{ justifyContent: "center" }}
         >
-          Sell ({sharesOwned})
+          Sell ({formatShares(sharesOwned)})
+        </button>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+        <button
+          type="button"
+          className="chip"
+          data-active={mode === "amount"}
+          onClick={() => {
+            setMode("amount");
+            if (parsedShares > 0) {
+              setAmountEuros(String(Math.round(euroAmountFromShares(parsedShares, price, COIN_EUROS))));
+            }
+          }}
+          style={{ justifyContent: "center" }}
+        >
+          Amount (€)
+        </button>
+        <button
+          type="button"
+          className="chip"
+          data-active={mode === "shares"}
+          onClick={() => {
+            setMode("shares");
+            if (parsedShares > 0) setSharesInput(String(parsedShares));
+          }}
+          style={{ justifyContent: "center" }}
+        >
+          Shares
         </button>
       </div>
 
       <div style={{ display: "grid", gap: 6 }}>
-        <label htmlFor="shares" className="muted" style={{ fontSize: 13 }}>
-          Shares
+        <label htmlFor="trade-size" className="muted" style={{ fontSize: 13 }}>
+          {mode === "amount" ? "Euro amount" : "Share quantity"}
         </label>
         <div style={{ display: "flex", gap: 8 }}>
           <input
-            id="shares"
+            id="trade-size"
             className="input"
             type="number"
-            min={1}
-            max={10000}
-            step={1}
-            value={shares}
-            onChange={(event) => setShares(event.target.value)}
+            min={mode === "amount" ? 1000 : 0.000001}
+            step={mode === "amount" ? 1000 : 0.0001}
+            value={mode === "amount" ? amountEuros : sharesInput}
+            onChange={(event) => {
+              const next = event.target.value;
+              if (mode === "amount") {
+                setAmountEuros(next);
+                const euros = Number(next);
+                if (Number.isFinite(euros) && price > 0) {
+                  setSharesInput(String(sharesFromEuroAmount(euros, price, COIN_EUROS)));
+                }
+              } else {
+                setSharesInput(next);
+                const qty = Number(next);
+                if (Number.isFinite(qty) && price > 0) {
+                  setAmountEuros(String(Math.round(euroAmountFromShares(qty, price, COIN_EUROS))));
+                }
+              }
+            }}
           />
-          {[1, 5, 10].map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              className="chip"
-              onClick={() => setShares(String(preset))}
-            >
-              {preset}
-            </button>
-          ))}
+          <button type="button" className="chip" onClick={applyMax}>
+            {side === "sell" ? "Sell all" : "Max"}
+          </button>
+        </div>
+        <div className="muted" style={{ fontSize: 12 }}>
+          {mode === "amount"
+            ? `≈ ${formatShares(parsedShares)} share${parsedShares === 1 ? "" : "s"}`
+            : `≈ ${formatPlayMoneyPrecise(totalCoins)}`}
+          {" · "}min {formatPlayMoney(MIN_ORDER_COINS)}
         </div>
       </div>
 
       <div className="muted" style={{ display: "grid", gap: 4, fontSize: 13 }}>
         <span title={playMoneyTitle(cash)}>Cash {formatPlayMoneyPrecise(cash)}</span>
         <span title={playMoneyTitle(price)}>Price {formatPlayMoneyPrecise(price)}</span>
-        <span title={playMoneyTitle(total)}>Total {formatPlayMoneyPrecise(total)}</span>
+        <span title={playMoneyTitle(totalCoins)}>
+          Total {formatPlayMoneyPrecise(totalCoins)} · {formatShares(parsedShares)} share
+          {parsedShares === 1 ? "" : "s"}
+        </span>
+        {mode === "shares" && parsedEuros > 0 ? (
+          <span>Euro amount {formatPlayMoneyPrecise(totalCoins)}</span>
+        ) : null}
       </div>
 
       <button
         type="button"
         className="lime-btn"
-        disabled={busy || !validShares || (side === "buy" && !canBuy)}
+        disabled={busy || !canSubmit || (side === "buy" && !canBuy)}
         onClick={submit}
       >
         {busy
           ? "Executing..."
-          : `${side === "buy" ? "Buy" : "Sell"} ${validShares ? parsedShares : 0} share${parsedShares === 1 ? "" : "s"}`}
+          : `${side === "buy" ? "Buy" : "Sell"} ${validShares ? formatShares(sellingAll ? sellAll : parsedShares) : 0} share${parsedShares === 1 ? "" : "s"}`}
       </button>
 
       {message && (

@@ -9,6 +9,7 @@ import { round2 } from "./format";
 
 export const INDEX_METHOD = "equal_weight_chain";
 export const INDEX_REBASE_LEVEL = 100;
+export const PLAY_MONEY_RESET_AT_KEY = "play_money_reset_at";
 
 export type PriceMap = Map<string, number>;
 
@@ -70,6 +71,20 @@ function dateOnly(value: string | Date): string {
   return String(value).slice(0, 10);
 }
 
+async function indexBaselineDate(): Promise<string | null> {
+  const rows = await sql<{ value: string }>(
+    "select value from game_meta where key = $1",
+    [PLAY_MONEY_RESET_AT_KEY],
+  ).catch(() => []);
+  const raw = rows[0]?.value?.trim();
+  return raw ? dateOnly(raw) : null;
+}
+
+function laterDate(a: string, b: string | null): string {
+  if (!b) return a;
+  return a >= b ? a : b;
+}
+
 async function queryPricesForDate(db: Queryable, date: string): Promise<PriceMap> {
   const rows = (
     await db.query<{ player_id: string; price: string | number }>(
@@ -109,7 +124,9 @@ async function historyDates(): Promise<string[]> {
      where p.merged_into is null and p.price_valued = true
      order by h.price_date asc`,
   );
-  return rows.map((row) => dateOnly(row.price_date));
+  const dates = rows.map((row) => dateOnly(row.price_date));
+  const baseline = await indexBaselineDate();
+  return baseline ? dates.filter((date) => date >= baseline) : dates;
 }
 
 async function writeIndexPoint(
@@ -182,6 +199,10 @@ export async function refreshIndexHistory(): Promise<IndexSnapshot> {
   );
   const storedDates = stored.map((row) => dateOnly(row.index_date));
   const storedSet = new Set(storedDates);
+  const baseline = await indexBaselineDate();
+  if (baseline && storedDates[0] && storedDates[0] < baseline) {
+    return rebuildIndexHistory();
+  }
   if (dates.some((date) => !storedSet.has(date) && storedDates[0] && date < storedDates[0]!)) {
     return rebuildIndexHistory();
   }
@@ -320,7 +341,7 @@ export async function userVsIndex(input: {
 } | null> {
   const snapshot = await readIndexSnapshot();
   if (!snapshot.rebaseDate) return null;
-  const startDate = dateOnly(input.startedAt);
+  const startDate = laterDate(dateOnly(input.startedAt), await indexBaselineDate());
   const startLevel = (await indexLevelOnOrBefore(startDate)) ?? INDEX_REBASE_LEVEL;
   const indexRet = indexReturnPct(startLevel, snapshot.level);
   const compared = vsIndex(input.userReturnPct, indexRet);
