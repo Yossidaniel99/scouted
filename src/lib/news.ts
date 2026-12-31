@@ -78,14 +78,21 @@ export function emptyNewsFeed(): NewsFeed {
   };
 }
 
+let newsMemory: { feed: NewsFeed; expiresAt: number } | null = null;
+
 export async function getNewsFeed(): Promise<NewsFeed> {
+  if (newsMemory && newsMemory.expiresAt > Date.now()) return newsMemory.feed;
   const snapshot = await readSnapshot<NewsFeed>(SNAPSHOT_KEY);
   if (snapshot) {
-    return { ...snapshot.payload, fetchedAt: snapshot.fetchedAt };
+    const feed = { ...snapshot.payload, fetchedAt: snapshot.fetchedAt };
+    newsMemory = { feed, expiresAt: Date.now() + 20_000 };
+    return feed;
   }
   const legacy = await readCache<NewsFeed>(LEGACY_CACHE_KEY);
   if (legacy) {
-    return { ...legacy.payload, fetchedAt: legacy.fetchedAt };
+    const feed = { ...legacy.payload, fetchedAt: legacy.fetchedAt };
+    newsMemory = { feed, expiresAt: Date.now() + 20_000 };
+    return feed;
   }
   return emptyNewsFeed();
 }

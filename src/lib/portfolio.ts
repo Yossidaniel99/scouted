@@ -465,6 +465,9 @@ export async function getLeaderboard(options?: {
 
 export async function getPublicTrader(nickname: string): Promise<PublicTraderView | null> {
   await seedLegacyPlayersIfNeeded();
+  const cacheKey = `trader:${nickname.trim().toLowerCase()}:${botsEnabled() ? "bots" : "nobots"}`;
+  const cached = readMarketCache<PublicTraderView>(cacheKey);
+  if (cached) return cached;
   const users = await sql<{
     id: string | number;
     nickname: string;
@@ -492,19 +495,21 @@ export async function getPublicTrader(nickname: string): Promise<PublicTraderVie
   if (user.is_bot && !botsEnabled()) return null;
 
   const userId = asNumber(user.id);
-  const holdings = await loadHoldings(userId);
-  const trades = await loadTrades(userId, 40);
+  const [holdings, trades, ranked] = await Promise.all([
+    loadHoldings(userId),
+    loadTrades(userId, 40),
+    loadRankedTraders("value"),
+  ]);
   const cash = asNumber(user.cash);
   const holdingsValue = round6(holdings.reduce((sum, row) => sum + row.value, 0));
   const totalValue = round6(cash + holdingsValue);
   const pnl = round6(totalValue - STARTING_CASH);
   const pnlPct = round2((pnl / STARTING_CASH) * 100);
-  const ranked = await loadRankedTraders("value");
   const rankIndex = ranked.findIndex((row) => row.nickname === user.nickname);
   const humans = ranked.filter((row) => !row.isBot);
   const humanIndex = humans.findIndex((row) => row.nickname === user.nickname);
 
-  return {
+  return writeMarketCache(cacheKey, {
     nickname: user.nickname,
     displayName: user.is_bot ? user.nickname : user.display_name || user.nickname,
     avatarUrl: user.is_bot
@@ -527,7 +532,7 @@ export async function getPublicTrader(nickname: string): Promise<PublicTraderVie
     humanRank: user.is_bot ? null : humanIndex >= 0 ? humanIndex + 1 : null,
     formation: parseFormation(user.formation),
     lineup: assignLineup(holdings, parseFormation(user.formation)),
-  };
+  }, 15_000);
 }
 
 export async function getHolding(

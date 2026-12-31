@@ -8,6 +8,8 @@ import { seedLegacyPlayersIfNeeded } from "./universe-sync";
 import { isValidPlayerAge } from "./player-age";
 import { readMarketCache, writeMarketCache } from "./market-cache";
 
+let priorSeasonStatsReady = false;
+
 export type MarketTab = "all" | "hot" | "u23" | "movers";
 export type AgeFilter = "all" | "u21" | "u23" | "24-27" | "28+";
 export type MarketSort =
@@ -383,15 +385,18 @@ export async function getPlayerDetailById(id: string): Promise<PlayerDetail | nu
   await seedLegacyPlayersIfNeeded();
   const cachedDetail = readMarketCache<PlayerDetail>(`player-detail:${id}`);
   if (cachedDetail) return cachedDetail;
-  try {
-    const existing = await sql<{ cnt: string | number }>(
-      "select count(*) as cnt from player_season_stats",
-    );
-    if (asNumber(existing[0]?.cnt ?? 0) === 0) {
-      await loadPriorSeasonStatsIfNeeded();
+  if (!priorSeasonStatsReady) {
+    try {
+      const existing = await sql<{ cnt: string | number }>(
+        "select count(*) as cnt from player_season_stats",
+      );
+      if (asNumber(existing[0]?.cnt ?? 0) === 0) {
+        await loadPriorSeasonStatsIfNeeded();
+      }
+      priorSeasonStatsReady = true;
+    } catch (error) {
+      console.warn("[player] prior season stats load failed:", error instanceof Error ? error.message : String(error));
     }
-  } catch (error) {
-    console.warn("[player] prior season stats load failed:", error instanceof Error ? error.message : String(error));
   }
   const rows = await sql<DbPlayerRow>(
     `select * from players where id = $1 limit 1`,

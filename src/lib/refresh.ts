@@ -160,16 +160,21 @@ async function bootRefreshLoop(): Promise<void> {
         (error instanceof Error ? error.message : "unknown error"),
     );
   }
-  await runCareerMaintenance("boot");
-  await runCompetitionMaintenance("boot");
-  try {
-    await runLeagueCalibrationAfterDailySync(extraLeaguesEnabled());
-  } catch (error) {
-    console.warn(
-      `[calibration] failed (boot): ${error instanceof Error ? error.message : "unknown error"}`,
-    );
-  }
   await armNextWake();
+  // Keep the first post-deploy page reads off the boot maintenance queue.
+  setTimeout(() => {
+    void (async () => {
+      await runCareerMaintenance("boot");
+      await runCompetitionMaintenance("boot");
+      try {
+        await runLeagueCalibrationAfterDailySync(extraLeaguesEnabled());
+      } catch (error) {
+        console.warn(
+          `[calibration] failed (boot): ${error instanceof Error ? error.message : "unknown error"}`,
+        );
+      }
+    })();
+  }, 2500);
 }
 
 async function armNextWake(): Promise<void> {

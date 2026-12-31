@@ -12,7 +12,7 @@ async function applyMigrations(db) {
   }
 }
 
-test("024 removes only qa_test_xi and is safe to rerun", async () => {
+test("024 removes only qa_test_xi and VerifyBot652 and is safe to rerun", async () => {
   const db = new PGlite();
   try {
     const files = (await readdir("migrations")).filter((f) => f.endsWith(".sql")).sort();
@@ -23,22 +23,30 @@ test("024 removes only qa_test_xi and is safe to rerun", async () => {
       `insert into users (nickname, nickname_normalized, display_name, display_name_normalized, cash, is_house, is_bot, is_guest)
        values
          ('qa_test_xi', 'qa_test_xi', 'qa_test_xi', 'qa_test_xi', 10, false, false, true),
-         ('keep_me_xi', 'keep_me_xi', 'keep_me_xi', 'keep_me_xi', 10, false, false, true)`,
+         ('VerifyBot652', 'verifybot652', 'VerifyBot652', 'verifybot652', 10, false, false, true),
+         ('keep_me_xi', 'keep_me_xi', 'keep_me_xi', 'keep_me_xi', 10, false, false, true),
+         ('VerifyBot653', 'verifybot653', 'VerifyBot653', 'verifybot653', 10, false, false, true)`,
     );
     const qa = await db.query("select id from users where nickname_normalized = 'qa_test_xi'");
+    const verify = await db.query("select id from users where nickname = 'VerifyBot652'");
     await db.query("insert into sessions (user_id, token_hash) values ($1, 'qa-session-token-hash')", [
       qa.rows[0].id,
+    ]);
+    await db.query("insert into sessions (user_id, token_hash) values ($1, 'verify-session-token-hash')", [
+      verify.rows[0].id,
     ]);
     await db.exec(await readFile("migrations/024_qa_user_leaderboard_perf.sql", "utf8"));
     await db.exec(await readFile("migrations/024_qa_user_leaderboard_perf.sql", "utf8"));
     const remaining = await db.query(
-      "select nickname from users where nickname_normalized in ('qa_test_xi', 'keep_me_xi') order by nickname",
+      "select nickname from users where nickname in ('qa_test_xi', 'VerifyBot652', 'keep_me_xi', 'VerifyBot653') order by nickname",
     );
     assert.deepEqual(
       remaining.rows.map((row) => row.nickname),
-      ["keep_me_xi"],
+      ["VerifyBot653", "keep_me_xi"],
     );
-    const sessions = await db.query("select count(*)::int as cnt from sessions where token_hash = 'qa-session-token-hash'");
+    const sessions = await db.query(
+      "select count(*)::int as cnt from sessions where token_hash in ('qa-session-token-hash', 'verify-session-token-hash')",
+    );
     assert.equal(sessions.rows[0].cnt, 0);
   } finally {
     await db.close();
