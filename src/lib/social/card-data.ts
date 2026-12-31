@@ -1,5 +1,6 @@
 import { isIsoDate, todayJerusalem } from "./dates";
 import {
+  loadCardSparkline,
   loadLeaderboardCard,
   loadMarketStatCard,
   loadMoversCard,
@@ -10,7 +11,7 @@ import {
 import { isSocialTemplateId } from "./templates";
 import type { SocialCardModel, SocialTemplateId } from "./types";
 
-export async function loadSocialCardModel(
+async function loadCardModel(
   template: string,
   entityId: string,
   dateInput: string | null,
@@ -53,14 +54,13 @@ export async function loadSocialCardModel(
   if (templateId === "market_stat") {
     const stat = await loadMarketStatCard(date);
     if (!stat) return null;
-    return { kind: "market", templateId: "market_stat", date, tradesToday: stat.tradesToday };
+    return { kind: "market", templateId: "market_stat", date, tradesToday: stat.tradesToday, botTrades: stat.botTrades };
   }
 
   if (templateId === "post_match") {
     const rows = await loadPostMatchCard(date, isToday);
-    const top = rows?.[0];
-    const playerId = top?.playerId ?? entityId;
-    const player = await loadPlayerCardRow(playerId);
+    const top = rows?.find((row) => row.playerId === entityId) ?? null;
+    const player = await loadPlayerCardRow(entityId);
     if (!player) return null;
     const fields = playerLiteToCardFields(player);
     return {
@@ -68,8 +68,7 @@ export async function loadSocialCardModel(
       templateId,
       date,
       ...fields,
-      changePct: top?.changePct ?? fields.changePct,
-      avgRating: top?.rating ?? fields.avgRating,
+      ...(top ? { changePct: top.changePct, avgRating: top.rating, price: top.price } : {}),
     };
   }
 
@@ -81,4 +80,21 @@ export async function loadSocialCardModel(
     date,
     ...playerLiteToCardFields(player),
   };
+}
+
+export async function loadSocialCardModel(
+  template: string,
+  entityId: string,
+  dateInput: string | null,
+  now = new Date(),
+): Promise<SocialCardModel | null> {
+  const model = await loadCardModel(template, entityId, dateInput, now);
+  if (!model || model.kind !== "player") return model;
+  try {
+    const spark = await loadCardSparkline(model.playerId, model.date);
+    return { ...model, spark, sparkLabel: "Last 30 days" };
+  } catch (error) {
+    console.error("[social] sparkline failed for " + model.playerId + ": " + (error instanceof Error ? error.message : String(error)));
+    return { ...model, spark: [] };
+  }
 }

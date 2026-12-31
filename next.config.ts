@@ -11,6 +11,19 @@ const nextConfig: NextConfig = {
       },
     ];
   },
+  async rewrites() {
+    return {
+      beforeFiles: [
+        {
+          source: "/admin/social",
+          has: [{ type: "query", key: "token" }],
+          destination: "/api/social/admin-session",
+        },
+      ],
+      afterFiles: [],
+      fallback: [],
+    };
+  },
 };
 
 export default nextConfig;

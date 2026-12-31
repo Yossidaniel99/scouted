@@ -53,18 +53,22 @@ test("every fixture template stays within 280 weighted characters and copy rules
   }
 });
 
-test("reconstruction windows are labeled as model price, never user returns", () => {
+test("if_you_bought skips reconstruction, tiny prices and outliers", () => {
   const item = renderIfYouBought(
     RECON_BOUGHT_FACTS.date,
     RECON_BOUGHT_FACTS.dataAsOf,
     RECON_BOUGHT_FACTS.bought,
   );
-  assert.ok(item);
-  assert.match(item.text, /model price/i);
-  assert.doesNotMatch(item.text, /if you'd bought/i);
-  assert.doesNotMatch(item.text, /you'd be/i);
-  assert.match(item.text, /model price/i);
-  assert.equal(item.source_facts.includes_reconstruction, true);
+  assert.equal(item, null);
+  const fact = FIXTURE_FACTS.bought;
+  const render = (patch) => renderIfYouBought(FIXTURE_DATE, FIXTURE_FACTS.dataAsOf, { ...fact, ...patch });
+  assert.equal(render({ fromPrice: 0.5 }), null);
+  assert.equal(render({ toPrice: 0.9 }), null);
+  assert.equal(render({ changePct: 151 }), null);
+  const short = render({ fromDate: "2026-12-30", toDate: "2026-12-31", liveWindow: "since_launch", launchDate: "2026-12-30" });
+  assert.ok(short);
+  assert.match(short.text, /since launch on 30 Dec/);
+  assert.doesNotMatch(short.text, /model price/i);
 });
 
 test("no-data facts produce no candidates", () => {
@@ -143,12 +147,9 @@ test("phrasing is deterministic for the same date and entity and rotates across 
   assert.equal(variantIndex("x", 4), variantIndex("x", 4));
 });
 
-test("if_you_bought uses the real window length and labels reconstruction as model price", () => {
+test("if_you_bought uses the real window length", () => {
   const live = renderCandidatesFromFacts(FIXTURE_FACTS).find((item) => item.template_id === "if_you_bought");
   assert.ok(live);
   assert.equal(live.source_facts.window_days, 30);
   assert.match(live.text, /30 days/);
-  const recon = renderIfYouBought(RECON_BOUGHT_FACTS.date, RECON_BOUGHT_FACTS.dataAsOf, RECON_BOUGHT_FACTS.bought);
-  assert.match(recon.text, /model price/i);
-  assert.doesNotMatch(recon.text, /you'd bought|you'd be|your return/i);
 });
