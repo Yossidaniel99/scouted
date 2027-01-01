@@ -49,7 +49,7 @@ export async function MarketStrip({
         ) : (
           <strong>—</strong>
         )}
-        <Link href="/calls" className="tap-link" style={{ fontSize: 12 }}>
+        <Link href="/calls" className="tap-link" style={{ fontSize: 12, minHeight: 44 }}>
           Play
         </Link>
       </div>
