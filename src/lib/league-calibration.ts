@@ -11,6 +11,7 @@ import {
 import { asNumber, sql } from "./db";
 import { apiFootballKey } from "./football";
 import { parseTransferFeeMillions } from "./career-value";
+import { transferDestinationRejected } from "./transfer-guard";
 import { heuristicSeasonYear } from "./league-season";
 import { sleep } from "./pool";
 import {
@@ -35,7 +36,7 @@ type TeamTransferResponse = Array<{
   transfers?: Array<{
     date?: string;
     type?: string;
-    teams?: { in?: { id?: number }; out?: { id?: number } };
+    teams?: { in?: { id?: number; name?: string }; out?: { id?: number; name?: string } };
   }>;
 }>;
 
@@ -421,6 +422,20 @@ export async function syncExtraLeagueTransfers(): Promise<{ fetched: number; rem
         const date = transfer.date?.slice(0, 10);
         if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
         const feeText = transfer.type?.trim() || null;
+        const toTeamId = transfer.teams?.in?.id ?? 0;
+        const known = toTeamId
+          ? await sql<{ api_team_id: number }>("select api_team_id from teams where api_team_id = $1", [toTeamId])
+          : [];
+        if (
+          transferDestinationRejected({
+            toTeamId,
+            toTeam: transfer.teams?.in?.name ?? null,
+            playerName: null,
+            knownTeamIds: new Set(known.map((row) => row.api_team_id)),
+          })
+        ) {
+          continue;
+        }
         await sql(
           `insert into player_transfers (
              api_player_id, transfer_date, from_team_id, from_team, to_team_id, to_team, fee_text, fee_millions

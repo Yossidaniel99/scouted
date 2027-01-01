@@ -120,6 +120,15 @@ export type ModelValueInput = {
   /** Used by the fee calibration grid search. Live pricing leaves this unset. */
   leagueStrengthOverride?: number | null;
   /**
+   * League strength before a club move. When set, the league-driven value
+   * change is capped and phased in by leagueChangeWeight.
+   */
+  priorLeagueStrength?: number | null;
+  /** 0 keeps the prior league strength; 1 applies the capped league change. */
+  leagueChangeWeight?: number | null;
+  /** Parent-club league while the player is on loan. */
+  parentLeagueId?: number | null;
+  /**
    * Live pricing only. For a known age above 28 with current-season minutes,
    * replace the post-peak blend with the older-player blend below.
    * Career values and league calibration leave this unset.
@@ -258,6 +267,22 @@ function round4(value: number): number {
   return Math.round(value * 10000) / 10000;
 }
 
+/** Maximum value change attributed to a league switch, as a fraction. */
+export const LEAGUE_CHANGE_MAX_MOVE = 0.3;
+/** Club matches at the new club before the capped league change is fully applied. */
+export const LEAGUE_CHANGE_FULL_MATCHES = 10;
+
+export function leagueChangeWeightFor(matchesAtNewClub: number): number {
+  if (!(matchesAtNewClub > 0)) return 0;
+  return Math.min(1, matchesAtNewClub / LEAGUE_CHANGE_FULL_MATCHES);
+}
+
+export function blendedLoanLeagueStrength(destinationLeagueId: number | null, parentLeagueId: number | null): number {
+  const destination = leagueStrengthFor(destinationLeagueId);
+  if (parentLeagueId == null) return destination;
+  return (destination + leagueStrengthFor(parentLeagueId)) / 2;
+}
+
 export function leagueStrengthFor(leagueId: number | null): number {
   if (leagueId == null) return EXTRA_LEAGUE_STRENGTH_PRIOR;
   const top = TOP_5_LEAGUE_BY_ID.get(leagueId);
@@ -347,6 +372,23 @@ export function buildSeasonBaseline(slices: Array<SeasonStatSlice | null | undef
  * Computes the calibrated log-linear Exchange XI Value (V) in coins (1 coin ≈ €1M).
  */
 export function computeExchangeXIValue(input: ModelValueInput): ModelValueBreakdown {
+  if (input.priorLeagueStrength != null && Number.isFinite(input.priorLeagueStrength)) {
+    const weight = clamp(input.leagueChangeWeight ?? 1, 0, 1);
+    const prior = computeExchangeXIValue({
+      ...input,
+      priorLeagueStrength: null,
+      leagueStrengthOverride: input.priorLeagueStrength,
+    });
+    const current = computeExchangeXIValue({
+      ...input,
+      priorLeagueStrength: null,
+    });
+    if (!(prior.modelValue > 0)) return current;
+    const rawRatio = current.modelValue / prior.modelValue;
+    const cappedRatio = clamp(rawRatio, 1 - LEAGUE_CHANGE_MAX_MOVE, 1 / (1 - LEAGUE_CHANGE_MAX_MOVE));
+    const applied = 1 + (cappedRatio - 1) * weight;
+    return { ...current, modelValue: round2(prior.modelValue * applied) };
+  }
   const knownAge = isValidPlayerAge(input.age) ? input.age : null;
   const age = ageForValuation(knownAge);
   const ageDev = (age - 24) / 5;
@@ -356,7 +398,9 @@ export function computeExchangeXIValue(input: ModelValueInput): ModelValueBreakd
   const lgStrength =
     input.leagueStrengthOverride != null && Number.isFinite(input.leagueStrengthOverride)
       ? input.leagueStrengthOverride
-      : leagueStrengthFor(input.leagueId);
+      : input.parentLeagueId != null
+        ? blendedLoanLeagueStrength(input.leagueId, input.parentLeagueId)
+        : leagueStrengthFor(input.leagueId);
   const teamCount = Math.max(2, input.leagueTeamCount ?? 20);
   const rank = clamp(input.standingRank ?? Math.ceil(teamCount / 2), 1, teamCount);
   const rankNorm = 1 - (rank - 1) / (teamCount - 1);

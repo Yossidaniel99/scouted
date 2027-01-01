@@ -6,6 +6,7 @@ import {
   type HistoricalStanding,
 } from "./career-value";
 import type { PositionGroup } from "./valuation";
+import { applyTransferOverrides, transferDestinationRejected } from "./transfer-guard";
 
 function dateOnly(value: string | Date): string {
   if (value instanceof Date) return value.toISOString().slice(0, 10);
@@ -225,20 +226,55 @@ export async function loadCareerChart(
         ).catch(() => []),
     sql<{
       api_player_id: number | null;
-    }>("select api_player_id from players where id = $1", [playerId]).then(async (rows) => {
+      name: string | null;
+    }>("select api_player_id, name from players where id = $1", [playerId]).then(async (rows) => {
       const apiId = rows[0]?.api_player_id;
       if (apiId == null) return [];
-      return sql<{
-        transfer_date: string | Date;
-        fee_millions: string | number | null;
-        fee_text: string | null;
-        from_team: string | null;
-        to_team: string | null;
-      }>(
-        `select transfer_date, fee_millions, fee_text, from_team, to_team
-         from player_transfers where api_player_id = $1 order by transfer_date`,
-        [apiId],
-      ).catch(() => []);
+      const [stored, overrides] = await Promise.all([
+        sql<{
+          transfer_date: string | Date;
+          fee_millions: string | number | null;
+          fee_text: string | null;
+          from_team: string | null;
+          to_team: string | null;
+          to_team_id: number;
+        }>(
+          `select transfer_date, fee_millions, fee_text, from_team, to_team, to_team_id
+           from player_transfers where api_player_id = $1 order by transfer_date`,
+          [apiId],
+        ).catch(() => []),
+        sql<{
+          stored_date: string;
+          from_team: string | null;
+          to_team: string | null;
+          action: "suppress" | "redate";
+          corrected_date: string | null;
+        }>(
+          `select stored_date::text as stored_date, from_team, to_team, action, corrected_date::text as corrected_date
+           from transfer_row_overrides where api_player_id = $1`,
+          [apiId],
+        ).catch(() => []),
+      ]);
+      const playerName = rows[0]?.name ?? null;
+      return applyTransferOverrides(
+        stored.map((row) => ({
+          ...row,
+          transfer_date: dateOnly(row.transfer_date),
+          from_team_id: 0,
+        })),
+        overrides.map((row) => ({
+          ...row,
+          stored_date: dateOnly(row.stored_date),
+          corrected_date: row.corrected_date ? dateOnly(row.corrected_date) : null,
+        })),
+      ).filter(
+        (row) =>
+          !transferDestinationRejected({
+            toTeamId: row.to_team_id || (row.to_team ? 1 : 0),
+            toTeam: row.to_team,
+            playerName,
+          }),
+      );
     }),
     sql<{ status: string }>(
       "select status from career_backfill_state where player_id = $1",

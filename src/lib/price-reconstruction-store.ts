@@ -15,6 +15,7 @@ import {
   type ReconstructionSeasonStatRow,
   type ReconstructionTransferRow,
 } from "./reconstruction-inputs";
+import { applyTransferOverrides } from "./transfer-guard";
 import { mergeQuoteHistory, type QuoteHistoryPoint } from "./quote-change";
 import { invalidateMarketCache } from "./market-cache";
 
@@ -23,6 +24,7 @@ export const RECONSTRUCTION_BREAK_NEUTRAL_VERSION = 1;
 type PlayerRow = {
   id: string;
   api_player_id: number | null;
+  name: string | null;
   birth_date: string | Date | null;
   age: number | null;
   position_group: PositionGroup;
@@ -80,7 +82,7 @@ export async function reconstructPlayerFromStoredData(
   playerId: string,
 ): Promise<{ points: number; skipped: boolean; anchored: boolean }> {
   const players = await sql<PlayerRow>(
-    `select id, api_player_id, birth_date, age, position_group, api_team_id, league_id,
+    `select id, api_player_id, name, birth_date, age, position_group, api_team_id, league_id,
             current_price, price_valued
      from players
      where id = $1 and merged_into is null
@@ -128,7 +130,7 @@ export async function reconstructPlayerFromStoredData(
       [player.api_player_id, addUtcDays(window.start, -400), end],
     ),
     sql<TransferRow>(
-      `select transfer_date::text as transfer_date, from_team_id, to_team_id
+      `select transfer_date::text as transfer_date, from_team_id, to_team_id, from_team, to_team, fee_text
        from player_transfers
        where api_player_id = $1
        order by transfer_date asc`,
@@ -155,10 +157,29 @@ export async function reconstructPlayerFromStoredData(
     match_date: dateOnly(row.match_date) ?? "",
     season: Number(row.season),
   }));
-  const transferRows = transfers.map((row) => ({
-    ...row,
-    transfer_date: dateOnly(row.transfer_date) ?? "",
-  }));
+  const overrideRows = await sql<{
+    stored_date: string;
+    from_team: string | null;
+    to_team: string | null;
+    action: "suppress" | "redate";
+    corrected_date: string | null;
+  }>(
+    `select stored_date::text as stored_date, from_team, to_team, action, corrected_date::text as corrected_date
+     from transfer_row_overrides
+     where api_player_id = $1`,
+    [player.api_player_id],
+  ).catch(() => []);
+  const transferRows = applyTransferOverrides(
+    transfers.map((row) => ({
+      ...row,
+      transfer_date: dateOnly(row.transfer_date) ?? "",
+    })),
+    overrideRows.map((row) => ({
+      ...row,
+      stored_date: dateOnly(row.stored_date) ?? "",
+      corrected_date: row.corrected_date ? dateOnly(row.corrected_date) : null,
+    })),
+  );
   const fixtureRows = fixtures.map((row) => ({
     ...row,
     match_date: dateOnly(row.match_date) ?? "",
@@ -180,6 +201,7 @@ export async function reconstructPlayerFromStoredData(
       positionGroup: player.position_group,
       teamId: player.api_team_id,
       leagueId: player.league_id,
+      name: player.name,
     },
     matches: matchRows,
     transfers: transferRows,
