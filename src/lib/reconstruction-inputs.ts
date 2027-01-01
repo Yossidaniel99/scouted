@@ -393,16 +393,19 @@ export function buildReconstructionDays(input: {
     }
 
     const standing = standingOnDate(timeline, club.leagueId, season, club.teamId, date);
-    const clubFixturesKnown = clubFixtures.length > 0;
-    // A destination club with no stored fixtures has no table to price from.
-    // Carrying the previous value avoids a fake drop while the player is between clubs.
-    if (carriedDay && !clubFixturesKnown && transferOnDate(input.transfers, date)) {
+    // A club with no stored table cannot be priced. Carrying the previous
+    // inputs keeps a summer move from walking the price down on a missing rank.
+    const movedClub = input.transfers.some(
+      (transfer) => transfer.to_team_id && transfer.transfer_date <= date,
+    );
+    if (carriedDay && standing == null && movedClub) {
       days.push({
         date,
         modelInput: { ...carriedDay.modelInput },
         recentForm: { ...carriedDay.recentForm },
         newsItems: [],
       });
+      carriedDay = days[days.length - 1]!;
       continue;
     }
     const league = club.leagueId != null ? SYNC_LEAGUE_BY_ID.get(club.leagueId) : undefined;
