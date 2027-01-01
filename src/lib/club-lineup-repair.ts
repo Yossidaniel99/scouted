@@ -305,7 +305,7 @@ export async function readClubLineupAudit(now = new Date()): Promise<Record<stri
       " from players where merged_into is null",
   );
   const realignments = await sql<Row>(
-    "select key, value from game_meta where key in ('price_realign_far_gap_v1','price_realign_corrected_targets_v1','club_assignment_from_latest_fixture_v1')",
+    "select key, value from game_meta where key in ('price_realign_far_gap_v1','price_realign_corrected_targets_v1','price_realign_damped_targets_v1','club_assignment_from_latest_fixture_v1')",
   );
   return {
     generatedAt: now.toISOString(),

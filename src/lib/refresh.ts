@@ -201,7 +201,7 @@ async function bootRefreshLoop(): Promise<void> {
     );
   }
   try {
-    const { runPriceRealignmentOnce, runCorrectedTargetRealignmentOnce } = await import("./price-realignment");
+    const { runPriceRealignmentOnce, runCorrectedTargetRealignmentOnce, runDampedTargetRealignmentOnce } = await import("./price-realignment");
     const realignment = await runPriceRealignmentOnce();
     const corrected = bootValuationOk
       ? await runCorrectedTargetRealignmentOnce()
@@ -218,6 +218,21 @@ async function bootRefreshLoop(): Promise<void> {
       }));
     } else if (corrected.status === "skipped-lock") {
       console.warn("[realign] corrected-targets skipped: background lock busy; will retry on next boot");
+    }
+    if (bootValuationOk) {
+      const damped = await runDampedTargetRealignmentOnce();
+      if (damped.status === "done") {
+        console.log("[realign] damped-targets completed", JSON.stringify({
+          realigned: damped.realigned,
+          up: damped.up,
+          down: damped.down,
+          skippedHumanHeld: damped.skippedHumanHeld ?? [],
+        }));
+      } else if (damped.status === "skipped-lock") {
+        console.warn("[realign] damped-targets skipped; will retry on next boot");
+      }
+    } else {
+      console.warn("[realign] damped-targets deferred until valuations succeed");
     }
     if (realignment.status === "done") {
       console.log("[realign] completed", JSON.stringify({
