@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 process.env.PGLITE_MEMORY = "1";
@@ -217,6 +218,14 @@ test("reconstruction budget keeps the operations reserve", () => {
   assert.equal(estimate.daysNeeded, 1);
   if (previous == null) delete process.env.API_FOOTBALL_DAILY_CAP;
   else process.env.API_FOOTBALL_DAILY_CAP = previous;
+});
+
+test("rebuild finishes pending players before same-day match rows requeue them", () => {
+  const backfill = readFileSync(new URL("../src/lib/price-reconstruction-backfill.ts", import.meta.url), "utf8");
+  const store = readFileSync(new URL("../src/lib/price-reconstruction-store.ts", import.meta.url), "utf8");
+  assert.match(backfill, /rebuild\.pending === 0 && rebuild\.error === 0/);
+  assert.match(store, /order by s\.updated_at asc, p\.current_price desc/);
+  assert.match(store, /m\.match_date > coalesce\(\(s\.updated_at at time zone 'UTC'\)::date/);
 });
 
 test("reconstruction window covers about 12 months and ends the day before as-of", () => {

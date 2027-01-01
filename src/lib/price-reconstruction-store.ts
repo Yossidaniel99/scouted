@@ -285,7 +285,7 @@ export async function reconstructPendingPlayers(limit = 80): Promise<number> {
      from price_reconstruction_state s
      join players p on p.id = s.player_id
      where s.status in ('pending', 'in_progress', 'error')
-     order by p.current_price desc, p.id asc
+     order by s.updated_at asc, p.current_price desc, p.id asc
      limit $1`,
     [limit],
   );
@@ -383,7 +383,7 @@ export async function markReconstructionPendingIfDataGrew(): Promise<void> {
         join player_match_stats m on m.api_player_id = p.api_player_id
         where p.id = s.player_id
           and m.match_date >= (current_date - interval '365 days')
-          and m.match_date > coalesce(s.updated_at::date - 1, date '1970-01-01')
+          and m.match_date > coalesce((s.updated_at at time zone 'UTC')::date, date '1970-01-01')
       )
   `).catch(() => undefined);
 }
