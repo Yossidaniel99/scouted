@@ -219,6 +219,40 @@ async function bootRefreshLoop(): Promise<void> {
     } else if (corrected.status === "skipped-lock") {
       console.warn("[realign] corrected-targets skipped: background lock busy; will retry on next boot");
     }
+    let repairsDone = false;
+    try {
+      const { refreshTransfersOnce, repairMatchLogsOnce } = await import("./data-repair");
+      const transfers = await refreshTransfersOnce();
+      const logs = await repairMatchLogsOnce();
+      repairsDone = transfers?.status === "done" && logs?.status === "done";
+      if (repairsDone && bootValuationOk) {
+        const { rebuildCareerValuesFromStoredStats } = await import("./career-store");
+        let rebuilt = 0;
+        for (let i = 0; i < 20; i += 1) {
+          const n = await rebuildCareerValuesFromStoredStats(400);
+          rebuilt += n;
+          if (n === 0) break;
+        }
+        if (rebuilt > 0) console.log("[repair] career values rebuilt for " + rebuilt + " players");
+        await publishDailyValuations();
+      }
+    } catch (error) {
+      console.warn("[repair] data repair failed:", error instanceof Error ? error.message : String(error));
+    }
+    if (bootValuationOk && repairsDone) {
+      const { runCorrectedDataRealignmentOnce } = await import("./price-realignment");
+      const correctedData = await runCorrectedDataRealignmentOnce();
+      if (correctedData.status === "done") {
+        console.log("[realign] corrected-data completed", JSON.stringify({
+          realigned: correctedData.realigned,
+          up: correctedData.up,
+          down: correctedData.down,
+          skippedHumanHeld: correctedData.skippedHumanHeld ?? [],
+        }));
+      }
+    } else if (bootValuationOk) {
+      console.warn("[realign] corrected-data deferred until transfer and match-log repairs finish");
+    }
     if (bootValuationOk) {
       const damped = await runDampedTargetRealignmentOnce();
       if (damped.status === "done") {

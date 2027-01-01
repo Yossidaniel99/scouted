@@ -2040,6 +2040,7 @@ async function publishDailyValuationsNow(
       injuryMissed: number;
       nonInjuryMissed: number;
       injured: boolean;
+      substantialFloor: boolean;
     } | undefined;
     if (dampingContext && Number(p.season_minutes) === 0) {
       const undampedValue = computeExchangeXIValue(modelInput).modelValue;
@@ -2065,6 +2066,7 @@ async function publishDailyValuationsNow(
         injuryMissed: damping.injuryMissed,
         nonInjuryMissed: damping.nonInjuryMissed,
         injured: Boolean(p.injured),
+        substantialFloor: Boolean(damping.substantialFloor),
       };
       if (damping.applied && damping.floor != null) {
         dampedModelValue = damping.modelValue;
@@ -2194,7 +2196,7 @@ async function publishDailyValuationsNow(
       (evalRes as DailyValuationResult & { realignment?: unknown }).realignment = publishedRealignment;
       const keptFactors = today.factors as Record<string, unknown>;
       const nextFactors = evalRes as unknown as Record<string, unknown>;
-      for (const key of ["realignmentCorrected", "realignmentDamped"]) {
+      for (const key of ["realignmentCorrected", "realignmentDamped", "realignmentCorrectedData"]) {
         if (keptFactors[key] != null) nextFactors[key] = keptFactors[key];
       }
     }

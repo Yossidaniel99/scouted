@@ -216,16 +216,18 @@ function ChartSvg({
         <span>{start}</span>
         <span>{end}</span>
       </div>
-      {transfers.filter((marker) => marker.feeMillions != null).length > 0 && (
+      {transfers.length > 0 && (
         <ul className="muted" style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: 12, lineHeight: 1.5 }}>
           {transfers
-            .filter((marker) => marker.feeMillions != null)
-            .slice(-6)
+            .slice(-8)
             .map((marker) => (
               <li key={`${marker.date}-${marker.toTeam}`}>
-                {marker.date}: {marker.fromTeam ?? "Unknown"} → {marker.toTeam ?? "Unknown"} · fee{" "}
-                {formatPlayMoney(marker.feeMillions!)}
-                {marker.feeText ? ` (${marker.feeText})` : ""}
+                {marker.date}: {marker.fromTeam ?? "Unknown"} → {marker.toTeam ?? "Unknown"}
+                {marker.feeMillions != null
+                  ? " · fee " + formatPlayMoney(marker.feeMillions) + (marker.feeText ? " (" + marker.feeText + ")" : "")
+                  : marker.feeText
+                    ? " · " + marker.feeText
+                    : ""}
               </li>
             ))}
         </ul>
