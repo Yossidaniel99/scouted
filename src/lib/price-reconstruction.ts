@@ -1,4 +1,4 @@
-import { MODEL_META, evaluatePlayerDaily } from "./valuation";
+import { MODEL_META, computeExchangeXIValue, evaluatePlayerDaily } from "./valuation";
 import type { ModelValueInput, RecentFormInput, SourcedNewsInput } from "./valuation";
 
 export const RECONSTRUCTION_METHOD = "model_reconstruction" as const;
@@ -10,6 +10,9 @@ export type ReconstructionDayInput = {
   modelInput: ModelValueInput;
   recentForm: RecentFormInput;
   newsItems?: readonly SourcedNewsInput[];
+  /** Curated fee anchor already scaled by rights_pct, in coins. */
+  feeAnchorValue?: number | null;
+  feeAnchorWeight?: number | null;
 };
 
 export type ReconstructedPoint = {
@@ -126,6 +129,13 @@ export function reconstructDailySeries(input: {
   let prevPrice: number | null = null;
 
   for (const day of input.days) {
+    const raw = computeExchangeXIValue(day.modelInput).modelValue;
+    const feeWeight = day.feeAnchorWeight ?? 0;
+    const feeValue = day.feeAnchorValue;
+    const blended =
+      feeValue != null && feeWeight > 0
+        ? Math.round(((1 - feeWeight) * raw + feeWeight * feeValue) * 100) / 100
+        : null;
     const evalRes = evaluatePlayerDaily({
       modelInput: day.modelInput,
       recentForm: day.recentForm,
@@ -133,6 +143,8 @@ export function reconstructDailySeries(input: {
       prevPrice,
       asOfDate: day.date,
       legacyDailyMove: true,
+      dampedModelValue: blended,
+      allowModelValueIncrease: blended != null,
     });
     const price = evalRes.dailyPrice;
     points.push({

@@ -1677,11 +1677,41 @@ export function publishDailyValuations(
 }
 
 async function loadLeagueChangeContext(asOfDate: string): Promise<
-  Map<number, { priorLeagueStrength: number; weight: number; parentLeagueId: number | null }>
+  Map<number, {
+    priorLeagueStrength: number;
+    weight: number;
+    parentLeagueId: number | null;
+    priorMove: {
+      leagueId: number | null;
+      standingRank: number | null;
+      leagueTeamCount: number | null;
+      teamPlayed: number | null;
+      teamPoints: number | null;
+      leagueStrength: number;
+    };
+  }>
 > {
-  const out = new Map<number, { priorLeagueStrength: number; weight: number; parentLeagueId: number | null }>();
+  const out = new Map<number, {
+    priorLeagueStrength: number;
+    weight: number;
+    parentLeagueId: number | null;
+    priorMove: {
+      leagueId: number | null;
+      standingRank: number | null;
+      leagueTeamCount: number | null;
+      teamPlayed: number | null;
+      teamPoints: number | null;
+      leagueStrength: number;
+    };
+  }>();
   const [teams, players, transfers, overrides, fixtures] = await Promise.all([
-    sql<{ api_team_id: number; league_id: number }>("select api_team_id, league_id from teams"),
+    sql<{
+      api_team_id: number;
+      league_id: number;
+      standing_rank: number | null;
+      points: number | null;
+      played: number | null;
+    }>("select api_team_id, league_id, standing_rank, points, played from teams"),
     sql<{ api_player_id: number; name: string; api_team_id: number | null; league_id: number | null }>(
       "select api_player_id, name, api_team_id, league_id from players where merged_into is null and api_player_id is not null",
     ),
@@ -1716,6 +1746,7 @@ async function loadLeagueChangeContext(asOfDate: string): Promise<
     ),
   ]);
   const leagueByTeam = new Map(teams.map((team) => [team.api_team_id, team.league_id]));
+  const teamById = new Map(teams.map((team) => [team.api_team_id, team]));
   const known = new Set(teams.map((team) => team.api_team_id));
   const overridesByPlayer = new Map<number, typeof overrides>();
   for (const row of overrides) {
@@ -1751,10 +1782,19 @@ async function loadLeagueChangeContext(asOfDate: string): Promise<
         fixture.match_date >= latest.transfer_date &&
         (fixture.home_team_id === player.api_team_id || fixture.away_team_id === player.api_team_id),
     ).length;
+    const fromTeam = teamById.get(latest.from_team_id);
     out.set(player.api_player_id, {
       priorLeagueStrength: leagueStrengthFor(fromLeague),
       weight: leagueChangeWeightFor(matches),
       parentLeagueId: isLoanFee(latest.fee_text) ? fromLeague : null,
+      priorMove: {
+        leagueId: fromLeague,
+        standingRank: fromTeam?.standing_rank ?? null,
+        leagueTeamCount: null,
+        teamPlayed: fromTeam?.played ?? null,
+        teamPoints: fromTeam?.points ?? null,
+        leagueStrength: leagueStrengthFor(fromLeague),
+      },
     });
   }
   return out;
@@ -2187,6 +2227,7 @@ async function publishDailyValuationsNow(
         priorLeagueStrength: leagueChangeByPlayer.get(p.api_player_id ?? -1)?.priorLeagueStrength ?? null,
         leagueChangeWeight: leagueChangeByPlayer.get(p.api_player_id ?? -1)?.weight ?? 1,
         parentLeagueId: leagueChangeByPlayer.get(p.api_player_id ?? -1)?.parentLeagueId ?? null,
+        priorMove: leagueChangeByPlayer.get(p.api_player_id ?? -1)?.priorMove ?? null,
         standingRank,
         leagueTeamCount: standingTeamCount,
         teamPlayed: standingPlayed,

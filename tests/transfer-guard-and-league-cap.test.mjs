@@ -96,6 +96,55 @@ test("a top-5 to next-tier league switch cannot move value by more than 30 perce
   assert.equal(held, fromLaLiga);
 });
 
+test("a club move cannot cut value by more than 40 percent once the phase-in is complete", () => {
+  const base = {
+    age: 24,
+    positionGroup: "DF",
+    leagueId: 40,
+    standingRank: 18,
+    leagueTeamCount: 24,
+    teamPlayed: 40,
+    teamPoints: 40,
+    seasonMinutes: 1800,
+    seasonRating: 7.1,
+    seasonGoals: 2,
+    seasonAssists: 2,
+    recentAvgRating: 7.1,
+    recentGamesCount: 5,
+    recentMinutes: 450,
+  };
+  const priorMove = {
+    leagueId: 39,
+    standingRank: 1,
+    leagueTeamCount: 20,
+    teamPlayed: 38,
+    teamPoints: 85,
+    leagueStrength: leagueStrengthFor(39),
+  };
+  const before = computeExchangeXIValue({
+    ...base,
+    leagueId: 39,
+    standingRank: 1,
+    leagueTeamCount: 20,
+    teamPlayed: 38,
+    teamPoints: 85,
+  }).modelValue;
+  const uncapped = computeExchangeXIValue(base).modelValue;
+  assert.ok(uncapped < before * 0.6, "uncapped club and league change should exceed 40 percent");
+  const capped = computeExchangeXIValue({
+    ...base,
+    priorMove,
+    leagueChangeWeight: 1,
+  }).modelValue;
+  assert.ok(capped >= before * 0.6 - 0.05);
+  const held = computeExchangeXIValue({
+    ...base,
+    priorMove,
+    leagueChangeWeight: 0,
+  }).modelValue;
+  assert.equal(held, before);
+});
+
 test("a loan keeps part of the parent league and phases the change in after matches", () => {
   const fixtures = [];
   for (const date of ["2026-05-10", "2026-08-16", "2026-08-23", "2026-08-30"]) {

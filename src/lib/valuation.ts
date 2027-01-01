@@ -128,6 +128,15 @@ export type ModelValueInput = {
   leagueChangeWeight?: number | null;
   /** Parent-club league while the player is on loan. */
   parentLeagueId?: number | null;
+  /** Club and league inputs from immediately before a move. */
+  priorMove?: {
+    leagueId: number | null;
+    standingRank: number | null;
+    leagueTeamCount: number | null;
+    teamPlayed: number | null;
+    teamPoints: number | null;
+    leagueStrength: number;
+  } | null;
   /**
    * Live pricing only. For a known age above 28 with current-season minutes,
    * replace the post-peak blend with the older-player blend below.
@@ -269,6 +278,8 @@ function round4(value: number): number {
 
 /** Maximum value change attributed to a league switch, as a fraction. */
 export const LEAGUE_CHANGE_MAX_MOVE = 0.3;
+/** Maximum combined club-and-league value change on one move, as a fraction. */
+export const CLUB_MOVE_MAX_DROP = 0.4;
 /** Club matches at the new club before the capped league change is fully applied. */
 export const LEAGUE_CHANGE_FULL_MATCHES = 10;
 
@@ -372,6 +383,31 @@ export function buildSeasonBaseline(slices: Array<SeasonStatSlice | null | undef
  * Computes the calibrated log-linear Exchange XI Value (V) in coins (1 coin ≈ €1M).
  */
 export function computeExchangeXIValue(input: ModelValueInput): ModelValueBreakdown {
+  if (input.priorMove) {
+    const weight = clamp(input.leagueChangeWeight ?? 1, 0, 1);
+    const prior = computeExchangeXIValue({
+      ...input,
+      priorMove: null,
+      priorLeagueStrength: null,
+      parentLeagueId: null,
+      leagueId: input.priorMove.leagueId,
+      standingRank: input.priorMove.standingRank,
+      leagueTeamCount: input.priorMove.leagueTeamCount,
+      teamPlayed: input.priorMove.teamPlayed,
+      teamPoints: input.priorMove.teamPoints,
+      leagueStrengthOverride: input.priorMove.leagueStrength,
+    });
+    const current = computeExchangeXIValue({
+      ...input,
+      priorMove: null,
+      priorLeagueStrength: null,
+    });
+    if (!(prior.modelValue > 0)) return current;
+    const rawRatio = current.modelValue / prior.modelValue;
+    const cappedRatio = clamp(rawRatio, 1 - CLUB_MOVE_MAX_DROP, 1 / (1 - CLUB_MOVE_MAX_DROP));
+    const applied = 1 + (cappedRatio - 1) * weight;
+    return { ...current, modelValue: round2(prior.modelValue * applied) };
+  }
   if (input.priorLeagueStrength != null && Number.isFinite(input.priorLeagueStrength)) {
     const weight = clamp(input.leagueChangeWeight ?? 1, 0, 1);
     const prior = computeExchangeXIValue({
