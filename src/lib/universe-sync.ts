@@ -362,9 +362,21 @@ export async function syncStandings(): Promise<number> {
           logo_url = coalesce(excluded.logo_url, teams.logo_url),
           league_id = excluded.league_id,
           league_name = excluded.league_name,
-          standing_rank = excluded.standing_rank,
-          points = excluded.points,
-          played = excluded.played,
+          standing_rank = case
+            when coalesce(excluded.played, 0) = 0 and coalesce(teams.played, 0) > 0
+              then teams.standing_rank
+            else excluded.standing_rank
+          end,
+          points = case
+            when coalesce(excluded.played, 0) = 0 and coalesce(teams.played, 0) > 0
+              then teams.points
+            else excluded.points
+          end,
+          played = case
+            when coalesce(excluded.played, 0) = 0 and coalesce(teams.played, 0) > 0
+              then teams.played
+            else excluded.played
+          end,
           goals_diff = excluded.goals_diff,
           form = excluded.form,
           active = true,
@@ -1565,8 +1577,10 @@ async function doSyncOutsideLegacyPlayers(): Promise<void> {
             "name=excluded.name, short_name=excluded.short_name, color=excluded.color, " +
             "logo_url=coalesce(excluded.logo_url,teams.logo_url), " +
             "league_id=excluded.league_id, league_name=excluded.league_name, " +
-            "standing_rank=excluded.standing_rank, points=excluded.points, " +
-            "played=excluded.played, goals_diff=excluded.goals_diff, " +
+            "standing_rank=case when coalesce(excluded.played,0)=0 and coalesce(teams.played,0)>0 then teams.standing_rank else excluded.standing_rank end, " +
+            "points=case when coalesce(excluded.played,0)=0 and coalesce(teams.played,0)>0 then teams.points else excluded.points end, " +
+            "played=case when coalesce(excluded.played,0)=0 and coalesce(teams.played,0)>0 then teams.played else excluded.played end, " +
+            "goals_diff=excluded.goals_diff, " +
             "form=excluded.form, updated_at=now()",
             [
               entry.team.id, name, vis.short, vis.color, entry.team.logo ?? null,
@@ -1723,7 +1737,7 @@ async function publishDailyValuationsNow(
     return [r.player_id, { ...r, factors }];
   }));
 
-  const [playerRows, teamRows, recentRows, priorPriceRows, sparkRows, newsFeed] =
+  const [playerRows, teamRows, historicalStandingRows, startedClubRows, recentRows, priorPriceRows, sparkRows, newsFeed] =
     await Promise.all([
       sql<{
         id: string;
@@ -1766,6 +1780,26 @@ async function publishDailyValuationsNow(
       }>(
         "select api_team_id, league_id, standing_rank, points, played from teams",
       ),
+      sql<{
+        league_id: number;
+        season: number;
+        team_id: number;
+        standing_rank: number | null;
+        points: number | null;
+        played: number | null;
+        team_count: number | null;
+      }>(
+        "select league_id, season, team_id, standing_rank, points, played, team_count from historical_standings where season >= $1",
+        [Math.min(...SYNC_LEAGUES.map((league) => heuristicSeasonYear(league))) - 2],
+      ).catch(() => []),
+      sql<{ league_id: number; season: number; team_id: number }>(
+        `select league_id, season, home_team_id as team_id from fixtures
+         where status in ('FT','AET','PEN') and season >= $1
+         union
+         select league_id, season, away_team_id as team_id from fixtures
+         where status in ('FT','AET','PEN') and season >= $1`,
+        [Math.min(...SYNC_LEAGUES.map((league) => heuristicSeasonYear(league))) - 1],
+      ).catch(() => []),
       sql<{
         api_player_id: number;
         games_cnt: number;
@@ -1844,6 +1878,18 @@ async function publishDailyValuationsNow(
   for (const t of teamRows) {
     teamCountByLeague.set(t.league_id, (teamCountByLeague.get(t.league_id) ?? 0) + 1);
   }
+  const historicalStandingByKey = new Map(
+    historicalStandingRows.map((row) => [
+      `${row.league_id}:${row.season}:${row.team_id}`,
+      row,
+    ]),
+  );
+  const startedClubKeys = new Set(
+    startedClubRows.map((row) => `${row.league_id}:${row.season}:${row.team_id}`),
+  );
+  const startedLeagueSeasons = new Set(
+    startedClubRows.map((row) => `${row.league_id}:${row.season}`),
+  );
   const recentByApiId = new Map(recentRows.map((r) => [r.api_player_id, r]));
   const priorByPid = new Map(priorPriceRows.map((r) => [r.player_id, r]));
   const sparkByPid = new Map<string, number[]>();
@@ -1953,6 +1999,48 @@ async function publishDailyValuationsNow(
     const team = p.api_team_id != null ? teamById.get(p.api_team_id) : undefined;
     const recent = p.api_player_id != null ? recentByApiId.get(p.api_player_id) : undefined;
     const prior = priorByPid.get(p.id);
+    const leagueForSeason = p.league_id != null ? SYNC_LEAGUE_BY_ID.get(p.league_id) : undefined;
+    const currentSeason = leagueForSeason
+      ? (leagueSeasonCache.get(leagueForSeason.id) ?? heuristicSeasonYear(leagueForSeason))
+      : europeanSeasonYear();
+    const currentSeasonStarted =
+      p.league_id != null &&
+      p.api_team_id != null &&
+      startedClubKeys.has(`${p.league_id}:${currentSeason}:${p.api_team_id}`);
+    const leagueSeasonStarted =
+      p.league_id != null && startedLeagueSeasons.has(`${p.league_id}:${currentSeason}`);
+    // Idle before this club's first finished match of the labelled season.
+    // A 0-minute row with last season's table still stored is treated as idle
+    // so a July season-label flip cannot wipe value.
+    const clubIdle =
+      !currentSeasonStarted &&
+      (leagueSeasonStarted || (team?.played ?? 0) <= 0 || Number(p.season_minutes) <= 0);
+    const priorStanding =
+      clubIdle && p.league_id != null && p.api_team_id != null
+        ? historicalStandingByKey.get(`${p.league_id}:${currentSeason - 1}:${p.api_team_id}`)
+        : undefined;
+    const standingRank = clubIdle
+      ? (priorStanding?.standing_rank ?? team?.standing_rank ?? null)
+      : (team?.standing_rank ?? null);
+    const standingPlayed = clubIdle
+      ? (priorStanding?.played ?? team?.played ?? null)
+      : (team?.played ?? null);
+    const standingPoints = clubIdle
+      ? (priorStanding?.points ?? team?.points ?? null)
+      : (team?.points ?? null);
+    const standingTeamCount = clubIdle
+      ? (priorStanding?.team_count ?? (p.league_id != null ? (teamCountByLeague.get(p.league_id) ?? 20) : 20))
+      : (p.league_id != null ? (teamCountByLeague.get(p.league_id) ?? 20) : 20);
+    const prior1 = p.api_player_id == null ? null : (priorSeasons.get(p.api_player_id)?.get(currentSeason - 1) ?? null);
+    const prior2 = p.api_player_id == null ? null : (priorSeasons.get(p.api_player_id)?.get(currentSeason - 2) ?? null);
+    const prior3 = p.api_player_id == null ? null : (priorSeasons.get(p.api_player_id)?.get(currentSeason - 3) ?? null);
+    const usePriorSeasonPerformance = clubIdle && prior1 != null && prior1.minutes > 0;
+    const seasonMinutes = usePriorSeasonPerformance ? prior1!.minutes : p.season_minutes;
+    const seasonRating = usePriorSeasonPerformance
+      ? prior1!.rating
+      : (p.season_rating == null ? null : asNumber(p.season_rating));
+    const seasonGoals = usePriorSeasonPerformance ? prior1!.goals : p.season_goals;
+    const seasonAssists = usePriorSeasonPerformance ? prior1!.assists : p.season_assists;
 
     const recentForm: RecentFormInput = recent
       ? {
@@ -2006,27 +2094,23 @@ async function publishDailyValuationsNow(
         }),
         positionGroup: p.position_group,
         leagueId: p.league_id,
-        standingRank: team?.standing_rank ?? null,
-        leagueTeamCount:
-          p.league_id != null ? (teamCountByLeague.get(p.league_id) ?? 20) : 20,
-        teamPlayed: team?.played ?? null,
-        teamPoints: team?.points ?? null,
-        seasonMinutes: p.season_minutes,
-        seasonRating: p.season_rating == null ? null : asNumber(p.season_rating),
-        seasonGoals: p.season_goals,
-        seasonAssists: p.season_assists,
+        standingRank,
+        leagueTeamCount: standingTeamCount,
+        teamPlayed: standingPlayed,
+        teamPoints: standingPoints,
+        seasonMinutes,
+        seasonRating,
+        seasonGoals,
+        seasonAssists,
         recentAvgRating: recentForm.avgRating,
         recentGamesCount: recentForm.gamesPlayed,
         recentMinutes: recentForm.totalMinutes,
         olderPlayerBlend: true,
         baseline: p.api_player_id == null
           ? null
-          : (() => {
-              const league = p.league_id != null ? SYNC_LEAGUE_BY_ID.get(p.league_id) : undefined;
-              const currentSeason = league
-                ? (leagueSeasonCache.get(league.id) ?? heuristicSeasonYear(league))
-                : europeanSeasonYear();
-              return buildSeasonBaseline([
+          : usePriorSeasonPerformance
+            ? buildSeasonBaseline([prior1, prior2, prior3])
+            : buildSeasonBaseline([
                 {
                   season: currentSeason,
                   minutes: p.season_minutes,
@@ -2035,10 +2119,9 @@ async function publishDailyValuationsNow(
                   assists: p.season_assists,
                   teamPlayed: team?.played ?? null,
                 },
-                priorSeasons.get(p.api_player_id)?.get(currentSeason - 1) ?? null,
-                priorSeasons.get(p.api_player_id)?.get(currentSeason - 2) ?? null,
-              ]);
-            })(),
+                prior1,
+                prior2,
+              ]),
     };
     let dampedModelValue: number | null = null;
     let unusedDampingDetail: {

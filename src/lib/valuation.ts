@@ -277,6 +277,19 @@ export function leagueStrengthFor(leagueId: number | null): number {
  */
 /** League matches a team must have played before a 0-minute current season counts as unused. */
 export const UNUSED_CURRENT_SEASON_MIN_TEAM_MATCHES = 6;
+/** Current-season weight reaches 1 after this many club matches. */
+export const CURRENT_SEASON_FULL_WEIGHT_MATCHES = 10;
+
+/**
+ * Early-season blend: current-season evidence is weighted by club matches / 10
+ * until the team has played enough matches. Unknown match counts keep full weight
+ * so a minutes-only slice is not silently discarded.
+ */
+export function currentSeasonBlendWeight(teamPlayed: number | null | undefined): number {
+  if (teamPlayed == null || !Number.isFinite(teamPlayed)) return 1;
+  if (teamPlayed <= 0) return 0;
+  return Math.min(1, teamPlayed / CURRENT_SEASON_FULL_WEIGHT_MATCHES);
+}
 
 export function buildSeasonBaseline(slices: Array<SeasonStatSlice | null | undefined>): SeasonBaseline | null {
   const used: Array<{ slice: SeasonStatSlice; weight: number }> = [];
@@ -293,7 +306,8 @@ export function buildSeasonBaseline(slices: Array<SeasonStatSlice | null | undef
   slices.forEach((slice, i) => {
     if (!slice) return;
     if (slice.minutes <= 0 && !(i === 0 && keepUnusedCurrent)) return;
-    const weight = SEASON_BASELINE_WEIGHTS[i] ?? 0;
+    let weight = SEASON_BASELINE_WEIGHTS[i] ?? 0;
+    if (i === 0) weight *= currentSeasonBlendWeight(slice.teamPlayed);
     if (weight <= 0) return;
     used.push({ slice, weight });
   });
