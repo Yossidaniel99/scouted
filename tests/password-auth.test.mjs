@@ -28,7 +28,7 @@ const {
   setUsernamePassword,
 } = await import("../src/lib/password-accounts.ts");
 const { hashToken } = await import("../src/lib/session-token.ts");
-const { verifyAuthCsrf } = await import("../src/lib/auth-csrf.ts");
+const { clientIp, verifyAuthCsrf } = await import("../src/lib/auth-csrf.ts");
 const { createHash } = await import("node:crypto");
 
 async function createGuest(nickname) {
@@ -205,4 +205,32 @@ test("next-auth CSRF double-submit tokens must match the signed cookie", () => {
   });
   assert.equal(verifyAuthCsrf(request, token), true);
   assert.equal(verifyAuthCsrf(request, "b".repeat(64)), false);
+});
+
+test("client IP uses the rightmost X-Forwarded-For hop so a spoofed prefix cannot bypass lockout", () => {
+  const spoofed = new Request("http://localhost/api/auth/password/login", {
+    method: "POST",
+    headers: {
+      "x-forwarded-for": "198.51.100.1, 203.0.113.10, 192.0.2.44",
+      "x-real-ip": "192.0.2.99",
+    },
+  });
+  assert.equal(clientIp(spoofed), "192.0.2.44");
+
+  const trailingEmpty = new Request("http://localhost/api/auth/password/login", {
+    method: "POST",
+    headers: { "x-forwarded-for": "198.51.100.9, 203.0.113.77,  " },
+  });
+  assert.equal(clientIp(trailingEmpty), "203.0.113.77");
+
+  const realIpOnly = new Request("http://localhost/api/auth/password/login", {
+    method: "POST",
+    headers: { "x-real-ip": "203.0.113.8" },
+  });
+  assert.equal(clientIp(realIpOnly), "203.0.113.8");
+
+  const missing = new Request("http://localhost/api/auth/password/login", {
+    method: "POST",
+  });
+  assert.equal(clientIp(missing), "unknown");
 });
