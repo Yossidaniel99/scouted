@@ -2298,7 +2298,7 @@ async function publishDailyValuationsNow(
       (evalRes as DailyValuationResult & { realignment?: unknown }).realignment = publishedRealignment;
       const keptFactors = today.factors as Record<string, unknown>;
       const nextFactors = evalRes as unknown as Record<string, unknown>;
-      for (const key of ["realignmentCorrected", "realignmentDamped", "realignmentCorrectedData", "realignmentInjuryFee", "realignmentInjuryTightened"]) {
+      for (const key of ["realignmentCorrected", "realignmentDamped", "realignmentCorrectedData", "realignmentInjuryFee", "realignmentInjuryTightened", "realignmentFeeWeight"]) {
         if (keptFactors[key] != null) nextFactors[key] = keptFactors[key];
       }
     }
