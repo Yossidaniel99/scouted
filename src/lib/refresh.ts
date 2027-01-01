@@ -256,10 +256,19 @@ async function bootRefreshLoop(): Promise<void> {
     if (bootValuationOk) {
       try {
         await publishDailyValuations();
-        const { runInjuryFeeRealignmentOnce, runTightenedInjuryRealignmentOnce, runFeeWeightRealignmentOnce } = await import("./price-realignment");
+        const { runInjuryFeeRealignmentOnce, runTightenedInjuryRealignmentOnce, runFeeWeightRealignmentOnce, runCuratedFeesRealignmentOnce } = await import("./price-realignment");
         const injuryFee = await runInjuryFeeRealignmentOnce();
         const tightened = await runTightenedInjuryRealignmentOnce();
         const feeWeight = await runFeeWeightRealignmentOnce();
+        const curated = await runCuratedFeesRealignmentOnce();
+        if (curated.status === "done") {
+          console.log("[realign] curated-fees completed", JSON.stringify({
+            realigned: curated.realigned,
+            up: curated.up,
+            down: curated.down,
+            skippedHumanHeld: curated.skippedHumanHeld ?? [],
+          }));
+        }
         if (feeWeight.status === "done") {
           console.log("[realign] fee-weight completed", JSON.stringify({
             realigned: feeWeight.realigned,
