@@ -23,11 +23,21 @@ export default async function JoinDuelPage({
     );
   }
   const duels = await listDuels(user.id);
+  const own = Boolean(duel && duel.creatorUserId === user.id);
   return (
     <div style={{ display: "grid", gap: 14, paddingTop: 8 }}>
-      <h1 style={{ margin: 0 }}>Join duel {code.toUpperCase()}</h1>
+      <h1 style={{ margin: 0 }}>{own ? "Your duel" : `Join duel ${code.toUpperCase()}`}</h1>
       {!duel && <p className="muted">That duel code is not valid.</p>}
-      <DuelPanel duels={duels} defaultCode={code.toUpperCase()} />
+      {own ? (
+        <p className="muted">This is your duel — share the code {code.toUpperCase()}.</p>
+      ) : null}
+      <DuelPanel
+        duels={duels}
+        defaultCode={own ? "" : code.toUpperCase()}
+        joinPrimary={!own}
+        shareCode={duel?.joinCode ?? code.toUpperCase()}
+        shareLink={duel?.shareLink}
+      />
     </div>
   );
 }

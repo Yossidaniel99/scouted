@@ -24,6 +24,8 @@ export async function POST(request: Request) {
       const duel = await createDuel(user.id);
       const { evaluateAchievements } = await import("@/lib/achievements");
       await evaluateAchievements(user.id).catch(() => undefined);
+      const { recordAnalyticsEvent } = await import("@/lib/analytics");
+      await recordAnalyticsEvent({ kind: "duel_create", userId: user.id, path: "/duels" }).catch(() => undefined);
       return Response.json(duel, { headers: { "cache-control": "no-store" } });
     }
     if (action === "join") {
@@ -31,6 +33,8 @@ export async function POST(request: Request) {
       const duel = await joinDuel(user.id, code);
       const { evaluateAchievements } = await import("@/lib/achievements");
       await evaluateAchievements(user.id).catch(() => undefined);
+      const { recordAnalyticsEvent } = await import("@/lib/analytics");
+      await recordAnalyticsEvent({ kind: "duel_join", userId: user.id, path: "/duels" }).catch(() => undefined);
       return Response.json(duel, { headers: { "cache-control": "no-store" } });
     }
     return jsonError("Unknown duel action", 400);

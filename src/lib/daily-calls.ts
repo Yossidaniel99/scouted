@@ -31,6 +31,8 @@ export type CallPlayerView = {
   position: string;
   price: number;
   changePct: number;
+  pickShare?: number | null;
+  humanCallers?: number;
 };
 
 export type CallPickView = CallPlayerView & {
@@ -262,6 +264,22 @@ export async function searchCallPlayers(query: string): Promise<CallPlayerView[]
          limit 12`,
         [leagues],
       );
+  const window = callWindowAt(new Date());
+  const callers = await sql<{ cnt: string | number }>(
+    "select count(*) as cnt from daily_calls where day_key = $1",
+    [window.callDay],
+  ).catch(() => [{ cnt: 0 }]);
+  const humanCallers = asNumber(callers[0]?.cnt ?? 0);
+  const counts = rows.length
+    ? await sql<{ player_id: string; cnt: string | number }>(
+        `select player_id, count(*) as cnt
+         from daily_call_picks
+         where day_key = $1 and player_id = any($2::text[])
+         group by player_id`,
+        [window.callDay, rows.map((row) => row.id)],
+      ).catch(() => [])
+    : [];
+  const byId = new Map(counts.map((row) => [row.player_id, asNumber(row.cnt)]));
   return rows.map((row) => ({
     id: row.id,
     shortName: row.short_name,
@@ -269,6 +287,8 @@ export async function searchCallPlayers(query: string): Promise<CallPlayerView[]
     position: row.position,
     price: asNumber(row.current_price),
     changePct: asNumber(row.change_pct),
+    humanCallers,
+    pickShare: humanCallers > 0 ? (byId.get(row.id) ?? 0) / humanCallers : null,
   }));
 }
 

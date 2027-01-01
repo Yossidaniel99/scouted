@@ -41,15 +41,25 @@ export default async function YesterdayBestCallPage() {
         </p>
       </div>
       <YesterdayBestCallCard reveal={reveal} />
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src="/api/calls/card"
-        alt="Yesterday's best call card"
-        width={1200}
-        height={675}
-        style={{ width: "100%", height: "auto", borderRadius: 20, border: "1px solid var(--line)" }}
-      />
-      <ShareBestCall url={shareUrl} title="Yesterday's best call on Exchange XI" />
+      {reveal.status === "ready" && reveal.best ? (
+        <>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/api/calls/card"
+            alt="Yesterday's best call card"
+            width={1200}
+            height={675}
+            style={{ width: "100%", height: "auto", borderRadius: 20, border: "1px solid var(--line)" }}
+          />
+          <ShareBestCall url={shareUrl} title="Yesterday's best call on Exchange XI" />
+        </>
+      ) : (
+        <p className="muted">
+          {reveal.status === "waiting"
+            ? "Yesterday's calls are waiting on tonight's close."
+            : "No human Daily Calls scored yesterday. Check back after the next close."}
+        </p>
+      )}
     </div>
   );
 }

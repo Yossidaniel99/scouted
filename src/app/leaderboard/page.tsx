@@ -35,7 +35,7 @@ function first(val: string | string[] | undefined): string {
 }
 
 function parseFilter(raw: string): LeaderboardFilter {
-  return raw === "humans" || raw === "bots" ? raw : "all";
+  return raw === "all" || raw === "bots" ? raw : "humans";
 }
 
 function parseSort(raw: string): LeaderboardSort {
@@ -44,7 +44,7 @@ function parseSort(raw: string): LeaderboardSort {
 
 function hrefFor(filter: LeaderboardFilter, sort: LeaderboardSort, page = 1): string {
   const params = new URLSearchParams();
-  if (filter !== "all") params.set("filter", filter);
+  if (filter !== "humans") params.set("filter", filter);
   if (sort !== "value") params.set("sort", sort);
   if (page > 1) params.set("page", String(page));
   const query = params.toString();
@@ -164,7 +164,7 @@ export default async function LeaderboardPage({
         <h1 style={{ margin: 0, letterSpacing: "-0.04em" }}>Leaderboard</h1>
         <p className="muted" style={{ margin: "6px 0 0", lineHeight: 1.5 }}>
           Ranked by {sort === "return" ? `return since the ${formatPlayMoney(STARTING_CASH)} play-money start` : "play-money portfolio value"}.
-          Humans and labeled bots share this board. Bots are computer rivals, not people.
+          Players lists humans only. All incl. bots adds labeled computer rivals.
         </p>
       </div>
 
@@ -222,14 +222,14 @@ export default async function LeaderboardPage({
       )}
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-        {(["all", "humans", "bots"] as const).map((item) => (
+        {(["humans", "all"] as const).map((item) => (
           <Link
             key={item}
             href={hrefFor(item, sort)}
             className="chip"
             data-active={filter === item ? "true" : "false"}
           >
-            {item === "all" ? "All" : item === "humans" ? "Humans" : "Bots"}
+            {item === "humans" ? "Players" : "All incl. bots"}
           </Link>
         ))}
         <Link href={hrefFor(filter, "value")} className="chip" data-active={sort === "value" ? "true" : "false"}>

@@ -48,6 +48,12 @@ export async function POST(request: Request) {
     const cabinet = await evaluateAchievements(user.id).catch(() => null);
     const { userTradeCount } = await import("@/lib/starter-picks");
     const trades = await userTradeCount(user.id).catch(() => 0);
+    const { recordPlayDay } = await import("@/lib/play-streak");
+    await recordPlayDay(user.id, "trade").catch(() => undefined);
+    if (trades === 1) {
+      const { recordAnalyticsEvent } = await import("@/lib/analytics");
+      await recordAnalyticsEvent({ kind: "first_trade", userId: user.id, path: "/market" }).catch(() => undefined);
+    }
     return Response.json(
       {
         ...result,

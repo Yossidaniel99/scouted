@@ -161,7 +161,7 @@ select {
   width: 100%;
   max-width: 100%;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 2px;
   padding: 8px 6px calc(8px + env(safe-area-inset-bottom));
   background: rgba(7, 8, 11, 0.92);
@@ -627,6 +627,10 @@ footer.shell a {
     padding-left: 12px;
     padding-right: 12px;
   }
+}
+
+.player-page {
+  padding-bottom: 88px;
 }
 
 .xi-bell strong {

@@ -368,12 +368,23 @@ export async function readDuel(duelId: number, viewerId: number | null): Promise
 }
 
 export async function readDuelByCode(code: string) {
-  const rows = await sql<{ id: string | number; join_code: string; status: string }>(
-    "select id, join_code, status from duels where join_code = $1",
+  const rows = await sql<{
+    id: string | number;
+    join_code: string;
+    status: string;
+    creator_user_id: string | number;
+  }>(
+    "select id, join_code, status, creator_user_id from duels where join_code = $1",
     [code.trim().toUpperCase()],
   );
   return rows[0]
-    ? { id: asNumber(rows[0].id), joinCode: rows[0].join_code, status: rows[0].status }
+    ? {
+        id: asNumber(rows[0].id),
+        joinCode: rows[0].join_code,
+        status: rows[0].status,
+        creatorUserId: asNumber(rows[0].creator_user_id),
+        shareLink: duelShareLink(rows[0].join_code),
+      }
     : null;
 }
 
