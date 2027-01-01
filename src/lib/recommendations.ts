@@ -364,7 +364,8 @@ async function readSection(section: Exclude<RecommendationSection, "fits_xi">): 
      from recommendation_rows r
      join players p on p.id = r.player_id
      where r.section = $1
-       and (r.section not in ('in_form', 'young_model') or p.injured = false)
+       and p.active = true
+       and p.injured = false
      order by r.rank asc`,
     [section],
   );
@@ -403,6 +404,8 @@ export async function readFitsXi(userId: number): Promise<RecommendationCard[]> 
       `select f.*, p.injured, p.injury_reason, p.injury_date
        from recommendation_fit_pool f
        join players p on p.id = f.player_id
+       where p.active = true
+         and p.injured = false
        order by f.rank_in_position asc, f.current_price desc`,
     ),
   ]);
@@ -462,12 +465,25 @@ export async function readRecommendationBoard(userId?: number | null): Promise<R
         })
       : Promise.resolve([]),
   ]);
+  const held = userId
+    ? new Set(
+        (
+          await sql<{ player_id: string }>(
+            "select player_id from holdings where user_id = $1",
+            [userId],
+          ).catch(() => [])
+        ).map((row) => row.player_id),
+      )
+    : new Set<string>();
+  const withoutHeld = (cards: RecommendationCard[]) =>
+    cards.filter((card) => !held.has(card.playerId));
+
   return {
     basedOnData: true,
     computedAt: meta[0]?.value ?? null,
-    inForm,
-    risers,
-    youngModel,
-    fitsXi,
+    inForm: withoutHeld(inForm),
+    risers: withoutHeld(risers),
+    youngModel: withoutHeld(youngModel),
+    fitsXi: withoutHeld(fitsXi),
   };
 }

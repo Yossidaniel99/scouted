@@ -16,9 +16,14 @@ export function NotificationBell({ signedIn }: { signedIn: boolean }) {
     }
     void load();
     const timer = window.setInterval(() => void load(), 60000);
+    const onRefresh = () => void load();
+    window.addEventListener("xi-notifications-refresh", onRefresh);
+    window.addEventListener("xi-session-refresh", onRefresh);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      window.removeEventListener("xi-notifications-refresh", onRefresh);
+      window.removeEventListener("xi-session-refresh", onRefresh);
     };
   }, [signedIn]);
 

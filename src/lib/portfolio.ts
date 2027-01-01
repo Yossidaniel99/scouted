@@ -1,6 +1,6 @@
 import { avatarUrlFor } from "./avatar-url";
 import { asNumber, sql } from "./db";
-import { round2, round6, STARTING_CASH } from "./format";
+import { round2, round6 } from "./format";
 import { seedLegacyPlayersIfNeeded } from "./universe-sync";
 import { botsEnabled } from "./bots-enabled";
 import { personaLabel } from "./bot-roster";
@@ -13,6 +13,8 @@ import {
   type FormationId,
 } from "./lineup";
 import { readMarketCache, writeMarketCache, invalidateMarketCache } from "./market-cache";
+import { bonusNetFor } from "./cash-ledger";
+import { tradingReturn } from "./trading-return";
 
 export type HoldingView = {
   playerId: string;
@@ -43,6 +45,8 @@ export type PortfolioView = {
   cash: number;
   holdingsValue: number;
   totalValue: number;
+  bonusNet: number;
+  competitionValue: number;
   pnl: number;
   pnlPct: number;
   holdings: HoldingView[];
@@ -120,6 +124,8 @@ export type PublicTraderView = {
   cash: number;
   holdingsValue: number;
   totalValue: number;
+  bonusNet: number;
+  competitionValue: number;
   pnl: number;
   pnlPct: number;
   startedAt: string;
@@ -254,9 +260,11 @@ export async function getPortfolio(userId: number): Promise<PortfolioView | null
   const trades = await loadTrades(userId, 20);
   const cash = asNumber(user.cash);
   const holdingsValue = round6(holdings.reduce((sum, row) => sum + row.value, 0));
-  const totalValue = round6(cash + holdingsValue);
-  const pnl = round6(totalValue - STARTING_CASH);
-  const pnlPct = round2((pnl / STARTING_CASH) * 100);
+  const returns = tradingReturn({
+    cash,
+    holdingsValue,
+    bonusNet: await bonusNetFor(userId),
+  });
   const formation = parseFormation(user.formation);
 
   return {
@@ -265,13 +273,15 @@ export async function getPortfolio(userId: number): Promise<PortfolioView | null
     avatarUrl: avatarUrlFor(userId, user.photo_updated_at ?? user.display_name ?? user.nickname),
     cash,
     holdingsValue,
-    totalValue,
-    pnl,
-    pnlPct,
+    totalValue: returns.totalValue,
+    bonusNet: returns.bonusNet,
+    competitionValue: returns.competitionValue,
+    pnl: returns.pnl,
+    pnlPct: returns.pnlPct,
     holdings,
     trades,
     startedAt: iso(user.created_at),
-    vsIndex: await userVsIndex({ startedAt: user.created_at, userReturnPct: pnlPct }),
+    vsIndex: await userVsIndex({ startedAt: user.created_at, userReturnPct: returns.pnlPct }),
     formation,
     lineup: assignLineup(holdings, formation),
   };
@@ -360,9 +370,11 @@ export async function getPublicTrader(nickname: string): Promise<PublicTraderVie
   ]);
   const cash = asNumber(user.cash);
   const holdingsValue = round6(holdings.reduce((sum, row) => sum + row.value, 0));
-  const totalValue = round6(cash + holdingsValue);
-  const pnl = round6(totalValue - STARTING_CASH);
-  const pnlPct = round2((pnl / STARTING_CASH) * 100);
+  const returns = tradingReturn({
+    cash,
+    holdingsValue,
+    bonusNet: await bonusNetFor(userId),
+  });
   const { readStandingRank } = await import("./standings");
   const standing = await readStandingRank(user.nickname);
 
@@ -378,13 +390,15 @@ export async function getPublicTrader(nickname: string): Promise<PublicTraderVie
     avatarSeed: user.avatar_seed,
     cash,
     holdingsValue,
-    totalValue,
-    pnl,
-    pnlPct,
+    totalValue: returns.totalValue,
+    bonusNet: returns.bonusNet,
+    competitionValue: returns.competitionValue,
+    pnl: returns.pnl,
+    pnlPct: returns.pnlPct,
     startedAt: iso(user.created_at),
     holdings,
     trades,
-    vsIndex: await userVsIndex({ startedAt: user.created_at, userReturnPct: pnlPct }),
+    vsIndex: await userVsIndex({ startedAt: user.created_at, userReturnPct: returns.pnlPct }),
     rank: standing.rank,
     humanRank: standing.humanRank,
     formation: parseFormation(user.formation),

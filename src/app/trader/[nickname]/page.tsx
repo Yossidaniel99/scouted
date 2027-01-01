@@ -75,6 +75,11 @@ export default async function TraderProfilePage({
         <div className="muted" style={{ fontSize: 13 }}>
           Cash <Money coins={trader.cash} /> · Shares <Money coins={trader.holdingsValue} />
         </div>
+        {trader.bonusNet > 0 ? (
+          <p className="muted" style={{ margin: 0, fontSize: 12 }}>
+            Trading return excludes bonus cash.
+          </p>
+        ) : null}
       </div>
 
       {badges.length > 0 && (

@@ -39,7 +39,8 @@ test("transfer list includes source transfers without a numeric fee", () => {
   const chart = readFileSync(new URL("../src/components/CareerValueChart.tsx", import.meta.url), "utf8");
   assert.equal(chart.includes("transfers.filter((marker) => marker.feeMillions != null)"), false);
   const page = readFileSync(new URL("../src/app/player/[id]/page.tsx", import.meta.url), "utf8");
-  assert.equal(page.includes("No source entry"), true);
+  assert.equal(page.includes("No source entry"), false);
+  assert.equal(page.includes("had no player entry"), true);
   assert.equal(page.includes("latestResetNote"), true);
 });
 

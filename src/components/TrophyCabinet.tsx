@@ -8,6 +8,10 @@ export function TrophyCabinet({ initial }: { initial: AchievementCabinet }) {
   const [cabinet, setCabinet] = useState(initial);
 
   useEffect(() => {
+    setCabinet(initial);
+  }, [initial]);
+
+  useEffect(() => {
     if (initial.newlyUnlocked.length === 0) return;
     celebrate(
       initial.newlyUnlocked.length === 1
@@ -15,22 +19,6 @@ export function TrophyCabinet({ initial }: { initial: AchievementCabinet }) {
         : `${initial.newlyUnlocked.length} trophies unlocked`,
     );
   }, [initial.newlyUnlocked]);
-
-  useEffect(() => {
-    void fetch("/api/achievements", { cache: "no-store" })
-      .then((response) => response.json())
-      .then((data) => {
-        if (Array.isArray(data.items)) setCabinet(data);
-        if (Array.isArray(data.newlyUnlocked) && data.newlyUnlocked.length > 0) {
-          celebrate(
-            data.newlyUnlocked.length === 1
-              ? data.newlyUnlocked[0].title
-              : `${data.newlyUnlocked.length} trophies unlocked`,
-          );
-        }
-      })
-      .catch(() => undefined);
-  }, []);
 
   return (
     <section style={{ display: "grid", gap: 10 }}>

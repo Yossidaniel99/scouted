@@ -78,7 +78,10 @@ export function ProfileEditor({
   }
 
   async function removeAccount() {
-    if (!window.confirm("Delete this account and its play-money portfolio?")) return;
+    const typed = window.prompt(
+      "Delete this account and its play-money portfolio? Type DELETE to confirm.",
+    );
+    if (typed !== "DELETE") return;
     const response = await fetch("/api/account/delete", { method: "POST" });
     if (!response.ok) {
       setError("Could not delete the account");
@@ -94,8 +97,8 @@ export function ProfileEditor({
         <div className="card" style={{ padding: 16 }}>
           <strong>Save this guest portfolio</strong>
           <p className="muted" style={{ margin: "8px 0 12px", lineHeight: 1.45 }}>
-            Sign in with Google, X, Facebook, or a username and password on this
-            device to keep your coins, shares, and trade history.
+            Sign in with Google or a username and password on this
+            device to keep your play-money cash, shares, and trade history.
           </p>
           <a href="/signin" className="lime-btn">
             Sign in to save progress
@@ -153,7 +156,7 @@ export function ProfileEditor({
       <button type="button" className="ghost-btn" onClick={logout}>
         Sign out
       </button>
-      <button type="button" className="ghost-btn" onClick={removeAccount}>
+      <button type="button" className="danger-btn" onClick={removeAccount}>
         Delete account
       </button>
     </div>

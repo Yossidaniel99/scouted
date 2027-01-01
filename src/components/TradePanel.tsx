@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   COIN_EUROS,
   formatPlayMoney,
   formatPlayMoneyPrecise,
+  formatShareQuantity,
   formatShares,
   playMoneyTitle,
   STARTING_CASH,
@@ -15,7 +16,6 @@ import {
   MIN_ORDER_COINS,
   SHARE_DUST,
   euroAmountFromShares,
-  isDustShares,
   maxBuyShares,
   orderTotal,
   roundShares,
@@ -58,6 +58,14 @@ export function TradePanel({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [sellPrompt, setSellPrompt] = useState<string | null>(null);
+  const [liveCash, setLiveCash] = useState(cash);
+  const [liveShares, setLiveShares] = useState(sharesOwned);
+
+  useEffect(() => {
+    setLiveCash(cash);
+    setLiveShares(sharesOwned);
+  }, [cash, sharesOwned]);
 
   const parsedShares = useMemo(() => {
     if (mode === "shares") {
@@ -70,7 +78,7 @@ export function TradePanel({
 
   const parsedEuros = euroAmountFromShares(parsedShares, price, COIN_EUROS);
   const totalCoins = parsedShares > 0 ? orderTotal(price, parsedShares) : 0;
-  const spendable = maxBuyCoins == null ? cash : Math.min(cash, Math.max(0, maxBuyCoins));
+  const spendable = maxBuyCoins == null ? liveCash : Math.min(liveCash, Math.max(0, maxBuyCoins));
   const maxBuy = maxBuyShares(spendable, price);
   const overCap =
     side === "buy" &&
@@ -82,11 +90,12 @@ export function TradePanel({
     (overCap
       ? `This buy would put ${playerName} over 20% of your portfolio. You can add at most ${formatPlayMoneyPrecise(Math.max(0, maxBuyCoins ?? 0))}.`
       : null);
-  const sellAll = roundShares(sharesOwned);
+  const sellAll = roundShares(liveShares);
   const sellingAll =
     side === "sell" && parsedShares > 0 && parsedShares + SHARE_DUST >= sellAll && sellAll > 0;
   const validShares = parsedShares >= SHARE_DUST;
   const meetsMin = sellingAll || totalCoins >= MIN_ORDER_COINS;
+  const sellExceeds = side === "sell" && parsedShares > sellAll + SHARE_DUST;
   const canSubmit =
     validShares &&
     meetsMin &&
@@ -116,10 +125,15 @@ export function TradePanel({
   }
 
   async function submit() {
+    if (sellExceeds) {
+      setSellPrompt(`You own ${formatShares(sellAll)} ${sellAll === 1 ? "share" : "shares"} – sell all?`);
+      return;
+    }
     if (!canSubmit || busy) return;
     setBusy(true);
     setError(null);
     setMessage(null);
+    setSellPrompt(null);
     const shares = sellingAll ? sellAll : parsedShares;
     const idempotencyKey =
       typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -145,16 +159,17 @@ export function TradePanel({
         return;
       }
       const filled = Number(data.sharesOwned);
+      if (Number.isFinite(Number(data.cash))) setLiveCash(Number(data.cash));
+      if (Number.isFinite(filled)) setLiveShares(filled);
       setMessage(
-        `${side === "buy" ? "Bought" : "Sold"} ${formatShares(shares)} share${shares === 1 ? "" : "s"} for ${formatPlayMoneyPrecise(Number(data.total))}`,
+        `${side === "buy" ? "Bought" : "Sold"} ${formatShareQuantity(shares)} for ${formatPlayMoneyPrecise(Number(data.total))}`,
       );
-      if (Number.isFinite(filled) && isDustShares(filled) && side === "sell") {
-        setSharesInput("0");
-        setAmountEuros("0");
-      }
+      setAmountEuros("");
+      setSharesInput("");
       if (data.profitableSell) celebrate("Profitable sell");
       if (data.personalBest) celebrate("New personal best");
       router.refresh();
+      window.dispatchEvent(new Event("xi-session-refresh"));
     } finally {
       setBusy(false);
     }
@@ -221,7 +236,7 @@ export function TradePanel({
           onClick={() => setSide("sell")}
           style={{ justifyContent: "center" }}
         >
-          Sell ({formatShares(sharesOwned)})
+          Sell ({formatShares(liveShares)})
         </button>
       </div>
 
@@ -289,21 +304,20 @@ export function TradePanel({
         </div>
         <div className="muted" style={{ fontSize: 12 }}>
           {mode === "amount"
-            ? `≈ ${formatShares(parsedShares)} share${parsedShares === 1 ? "" : "s"}`
+            ? `≈ ${formatShareQuantity(parsedShares)}`
             : `≈ ${formatPlayMoneyPrecise(totalCoins)}`}
           {" · "}min {formatPlayMoney(MIN_ORDER_COINS)}
         </div>
       </div>
 
       <div className="muted" style={{ display: "grid", gap: 4, fontSize: 13 }}>
-        <span title={playMoneyTitle(cash)}>Cash {formatPlayMoneyPrecise(cash)}</span>
+        <span title={playMoneyTitle(liveCash)}>Cash {formatPlayMoneyPrecise(liveCash)}</span>
         {maxBuyCoins != null && (
           <span>20% cap room {formatPlayMoneyPrecise(Math.max(0, maxBuyCoins))}</span>
         )}
         <span title={playMoneyTitle(price)}>Price {formatPlayMoneyPrecise(price)}</span>
         <span title={playMoneyTitle(totalCoins)}>
-          Total {formatPlayMoneyPrecise(totalCoins)} · {formatShares(parsedShares)} share
-          {parsedShares === 1 ? "" : "s"}
+          Total {formatPlayMoneyPrecise(totalCoins)} · {formatShareQuantity(parsedShares)}
         </span>
         {mode === "shares" && parsedEuros > 0 ? (
           <span>Euro amount {formatPlayMoneyPrecise(totalCoins)}</span>
@@ -313,13 +327,30 @@ export function TradePanel({
       <button
         type="button"
         className="lime-btn"
-        disabled={busy || !canSubmit || (side === "buy" && !canBuy)}
+        disabled={busy || (!canSubmit && !sellExceeds) || (side === "buy" && !canBuy)}
         onClick={submit}
       >
         {busy
           ? "Executing..."
-          : `${side === "buy" ? "Buy" : "Sell"} ${validShares ? formatShares(sellingAll ? sellAll : parsedShares) : 0} share${parsedShares === 1 ? "" : "s"}`}
+          : `${side === "buy" ? "Buy" : "Sell"} ${validShares ? formatShareQuantity(sellingAll ? sellAll : parsedShares) : "0 shares"}`}
       </button>
+
+      {sellPrompt && (
+        <div className="card" style={{ padding: 12, display: "grid", gap: 8 }}>
+          <p style={{ margin: 0, fontSize: 13 }}>{sellPrompt}</p>
+          <button
+            type="button"
+            className="lime-btn"
+            onClick={() => {
+              setSharesInput(String(sellAll));
+              setAmountEuros(String(Math.round(euroAmountFromShares(sellAll, price, COIN_EUROS))));
+              setSellPrompt(null);
+            }}
+          >
+            Sell all
+          </button>
+        </div>
+      )}
 
       {message && (
         <p className="up" style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>

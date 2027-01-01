@@ -38,8 +38,19 @@ export function SharePriceChart({
   reconstructionUntil: string | null;
 }) {
   const asOf = dates[dates.length - 1] ?? "";
-  const [range, setRange] = useState<RangeId>("1Y");
-  const cutoff = range === "1M" ? shiftDate(asOf, -31) : range === "1Y" ? shiftDate(asOf, -365) : "0000-01-01";
+  const first = dates[0] ?? asOf;
+  const spanDays =
+    asOf && first
+      ? Math.max(0, Math.round((Date.parse(`${asOf}T00:00:00Z`) - Date.parse(`${first}T00:00:00Z`)) / 86400000))
+      : 0;
+  const ranges = (["1M", "1Y", "Career"] as RangeId[]).filter((id) => {
+    if (id === "1M") return spanDays > 31;
+    if (id === "1Y") return spanDays > 365;
+    return true;
+  });
+  const [range, setRange] = useState<RangeId>(ranges.includes("1Y") ? "1Y" : ranges[ranges.length - 1] ?? "Career");
+  const activeRange = ranges.includes(range) ? range : ranges[ranges.length - 1] ?? "Career";
+  const cutoff = activeRange === "1M" ? shiftDate(asOf, -31) : activeRange === "1Y" ? shiftDate(asOf, -365) : "0000-01-01";
 
   const visible = useMemo(() => {
     const rows = dates
@@ -49,8 +60,8 @@ export function SharePriceChart({
         origin: origins[index] ?? null,
       }))
       .filter((row) => row.date >= cutoff);
-    return downsample(rows, range === "1M" ? 40 : 160);
-  }, [cutoff, dates, origins, range, values]);
+    return downsample(rows, activeRange === "1M" ? 40 : 160);
+  }, [activeRange, cutoff, dates, origins, values]);
 
   if (visible.length < 2) return null;
   const reconUntil =
@@ -60,21 +71,23 @@ export function SharePriceChart({
 
   return (
     <div style={{ display: "grid", gap: 8 }}>
-      <div style={{ display: "flex", justifyContent: "flex-end", gap: 6 }}>
-        {(["1M", "1Y", "Career"] as RangeId[]).map((id) => (
-          <button
-            key={id}
-            type="button"
-            className="chip"
-            data-active={range === id}
-            onClick={() => setRange(id)}
-          >
-            {id}
-          </button>
-        ))}
-      </div>
+      {ranges.length > 1 ? (
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 6 }}>
+          {ranges.map((id) => (
+            <button
+              key={id}
+              type="button"
+              className="chip"
+              data-active={activeRange === id}
+              onClick={() => setRange(id)}
+            >
+              {id}
+            </button>
+          ))}
+        </div>
+      ) : null}
       <PriceChart
-        key={range}
+        key={activeRange}
         values={visible.map((row) => row.value)}
         labels={[visible[0]?.date ?? "", visible[visible.length - 1]?.date ?? ""]}
         dates={visible.map((row) => row.date)}

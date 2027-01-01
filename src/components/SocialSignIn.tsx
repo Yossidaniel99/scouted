@@ -27,7 +27,8 @@ export function SocialSignIn({
     setPending(provider);
     setError("");
     try {
-      await signIn(provider, { callbackUrl });
+      const join = callbackUrl.includes("?") ? "&" : "?";
+      await signIn(provider, { callbackUrl: `${callbackUrl}${join}signedIn=1` });
     } catch {
       setError("Could not start sign-in. Try again.");
       setPending(null);

@@ -224,7 +224,7 @@ function ChartSvg({
               <li key={`${marker.date}-${marker.toTeam}`}>
                 {marker.date}: {marker.fromTeam ?? "Unknown"} → {marker.toTeam ?? "Unknown"}
                 {marker.feeMillions != null
-                  ? " · fee " + formatPlayMoney(marker.feeMillions) + (marker.feeText ? " (" + marker.feeText + ")" : "")
+                  ? " · fee " + formatPlayMoney(marker.feeMillions)
                   : marker.feeText
                     ? " · " + marker.feeText
                     : ""}

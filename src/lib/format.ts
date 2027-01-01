@@ -21,6 +21,14 @@ export function formatShares(value: number): string {
   });
 }
 
+export function shareWord(value: number): "share" | "shares" {
+  return Math.abs(value) === 1 ? "share" : "shares";
+}
+
+export function formatShareQuantity(value: number): string {
+  return `${formatShares(value)} ${shareWord(value)}`;
+}
+
 export function formatCoins(value: number, digits = 2): string {
   return value.toLocaleString("en-US", {
     minimumFractionDigits: digits,

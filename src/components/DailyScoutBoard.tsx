@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { formatPct, formatPlayMoney } from "@/lib/format";
 import type { ScoutCard } from "@/lib/daily-scout";
@@ -109,6 +110,7 @@ export function DailyScoutBoard({ initialCards }: { initialCards: ScoutCard[] | 
 }
 
 export function StreakClaim() {
+  const router = useRouter();
   const [label, setLabel] = useState("Claim daily bonus");
   const [detail, setDetail] = useState("Play-money bonus. Not counted in season return.");
   const [busy, setBusy] = useState(false);
@@ -154,6 +156,9 @@ export function StreakClaim() {
             setClaimed(true);
             setLabel(`Streak ${data.streakCount} · claimed`);
             setDetail(`Credited ${formatPlayMoney(Number(data.credited))} as bonus cash.`);
+            window.dispatchEvent(new Event("xi-session-refresh"));
+            window.dispatchEvent(new Event("xi-notifications-refresh"));
+            router.refresh();
           } finally {
             setBusy(false);
           }

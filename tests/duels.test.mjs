@@ -61,6 +61,7 @@ test("a friend can join with the 4-letter code and the higher return wins", asyn
 
   const cabinet = await evaluateAchievements(alice);
   assert.equal(cabinet.items.find((item) => item.id === "create_duel")?.unlocked, true);
+  assert.equal(cabinet.items.find((item) => item.id === "join_duel")?.unlocked, false);
   assert.equal(cabinet.items.find((item) => item.id === "win_duel")?.unlocked, true);
   const bobCabinet = await evaluateAchievements(bob);
   assert.equal(bobCabinet.items.find((item) => item.id === "join_duel")?.unlocked, true);

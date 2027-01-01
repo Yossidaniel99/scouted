@@ -93,6 +93,15 @@ export function validateDisplayName(raw: unknown): DisplayNameResult {
   };
 }
 
+export function displayNameWasCustomized(input: {
+  displayName: string;
+  nickname: string;
+  nameChangedAt?: string | Date | null;
+}): boolean {
+  if (input.nameChangedAt) return true;
+  return displayNameKey(input.displayName) !== displayNameKey(input.nickname);
+}
+
 export function nicknameFromDisplayName(displayName: string): string {
   const slug = displayName.replace(/[^A-Za-z0-9_]/g, "").slice(0, 16);
   if (slug.length >= 3) return slug;

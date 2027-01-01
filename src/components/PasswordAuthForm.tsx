@@ -16,7 +16,9 @@ export function PasswordAuthForm({
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [confirm, setConfirm] = useState("");
   const [pending, setPending] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   async function onSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -34,12 +36,16 @@ export function PasswordAuthForm({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ username, password, csrfToken }),
       });
-      const data = (await response.json()) as { error?: string };
+      const data = (await response.json()) as { error?: string; username?: string };
       if (!response.ok) {
         setError(data.error ?? "Could not continue");
         return;
       }
-      router.push(nextPath);
+      const signedInAs = data.username || username;
+      setConfirm(`Signed in as ${signedInAs}`);
+      sessionStorage.setItem("xi-signed-in", signedInAs);
+      const join = nextPath.includes("?") ? "&" : "?";
+      router.push(`${nextPath}${join}signedIn=1`);
       router.refresh();
     } catch {
       setError("Network error. Try again.");
@@ -97,12 +103,19 @@ export function PasswordAuthForm({
           id="password"
           className="field"
           name="password"
-          type="password"
+          type={showPassword ? "text" : "password"}
           autoComplete={mode === "register" ? "new-password" : "current-password"}
           maxLength={128}
           value={password}
           onChange={(event) => setPassword(event.target.value)}
         />
+        <button
+          type="button"
+          className="ghost-btn"
+          onClick={() => setShowPassword((current) => !current)}
+        >
+          {showPassword ? "Hide password" : "Show password"}
+        </button>
         {mode === "register" ? (
           <p className="muted" style={{ margin: 0, fontSize: 12, lineHeight: 1.45 }}>
             Username: 3–20 letters, numbers, or underscores. Password: at least 8
@@ -128,6 +141,11 @@ export function PasswordAuthForm({
               ? "Create account"
               : "Sign in"}
         </button>
+        {confirm ? (
+          <p className="up" style={{ margin: 0, fontSize: 13 }}>
+            {confirm}
+          </p>
+        ) : null}
         {error ? (
           <p className="down" style={{ margin: 0, fontSize: 13 }}>
             {error}
