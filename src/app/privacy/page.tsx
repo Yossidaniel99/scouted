@@ -5,7 +5,7 @@ export default function PrivacyPage() {
     <article style={{ display: "grid", gap: 14, paddingTop: 8, lineHeight: 1.55 }}>
       <h1 style={{ margin: 0, letterSpacing: "-0.04em" }}>Privacy Policy</h1>
       <p className="muted" style={{ margin: 0 }}>
-        Last updated: 30 December 2026. This page describes Exchange XI at{" "}
+        Last updated: 1 January 2027. This page describes Exchange XI at{" "}
         {siteUrl()}.
       </p>
       <section className="card" style={{ padding: 16, display: "grid", gap: 8 }}>
@@ -26,11 +26,14 @@ export default function PrivacyPage() {
         <strong>Data we collect</strong>
         <p className="muted" style={{ margin: 0 }}>
           If you play as a guest we store the nickname you choose, a session
-          cookie, play-money cash, holdings, and trades. If you sign in with
-          Google, X, or Facebook we store the provider account id, and when the
-          provider supplies them, your name, email address, and profile photo
-          URL. You can also upload a profile photo and choose a display name.
-          We store a session cookie so you stay signed in.
+          cookie, play-money cash, holdings, and trades. If you create a
+          username and password we store the username and a slow password hash,
+          not the password itself. If you sign in with Google, X, or Facebook we
+          store the provider account id, and when the provider supplies them,
+          your name, email address, and profile photo URL. You can also upload a
+          profile photo and choose a display name. We store a session cookie so
+          you stay signed in. Failed password sign-in attempts are counted by
+          username and network address to slow guessing.
         </p>
       </section>
       <section className="card" style={{ padding: 16, display: "grid", gap: 8 }}>

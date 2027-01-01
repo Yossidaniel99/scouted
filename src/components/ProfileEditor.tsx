@@ -7,10 +7,12 @@ export function ProfileEditor({
   displayName,
   avatarUrl,
   isGuest,
+  children,
 }: {
   displayName: string;
   avatarUrl: string;
   isGuest: boolean;
+  children?: React.ReactNode;
 }) {
   const router = useRouter();
   const [name, setName] = useState(displayName);
@@ -92,8 +94,8 @@ export function ProfileEditor({
         <div className="card" style={{ padding: 16 }}>
           <strong>Save this guest portfolio</strong>
           <p className="muted" style={{ margin: "8px 0 12px", lineHeight: 1.45 }}>
-            Sign in with Google, X, or Facebook on this device to keep your
-            coins, shares, and trade history.
+            Sign in with Google, X, Facebook, or a username and password on this
+            device to keep your coins, shares, and trade history.
           </p>
           <a href="/signin" className="lime-btn">
             Sign in to save progress
@@ -145,6 +147,8 @@ export function ProfileEditor({
 
       {error ? <p className="down">{error}</p> : null}
       {message ? <p className="up">{message}</p> : null}
+
+      {children}
 
       <button type="button" className="ghost-btn" onClick={logout}>
         Sign out

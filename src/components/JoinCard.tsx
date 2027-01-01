@@ -63,16 +63,26 @@ export function JoinCard({
           <div>
             <strong>Save your progress</strong>
             <p className="muted" style={{ margin: "6px 0 0", fontSize: 13 }}>
-              Sign in with Google, X, or Facebook to keep this portfolio on any
-              device.
+              Sign in with Google, X, Facebook, or a username and password to
+              keep this portfolio on any device.
             </p>
           </div>
           <SocialSignIn providers={social} callbackUrl={nextPath} />
-          <div className="muted" style={{ fontSize: 12, textAlign: "center" }}>
-            or play as a guest
-          </div>
         </>
-      ) : null}
+      ) : (
+        <div>
+          <strong>Save your progress</strong>
+          <p className="muted" style={{ margin: "6px 0 0", fontSize: 13 }}>
+            Create a username and password to keep this portfolio on any device.
+          </p>
+        </div>
+      )}
+      <a href="/signin" className="ghost-btn">
+        Use a username and password
+      </a>
+      <div className="muted" style={{ fontSize: 12, textAlign: "center" }}>
+        or play as a guest
+      </div>
       <form onSubmit={onSubmit} style={{ display: "grid", gap: 10 }}>
         <label htmlFor="nickname" className="muted" style={{ fontSize: 13 }}>
           Pick a nickname — no password
