@@ -30,6 +30,34 @@ export const ABSENCE_DECAY_FLOOR = 0.85;
 export const FEE_WINDOW_YEARS = 4;
 export const FEE_TIME_DECAY_PER_YEAR = 0.15;
 export const FEE_MAX_WEIGHT = 0.5;
+/** Players transferred before this age decay slowly until they reach it. */
+export const FEE_YOUNG_AGE = 27;
+export const FEE_YOUNG_TIME_DECAY_PER_YEAR = 0.05;
+
+/**
+ * Fee-anchor decay multiplier.
+ * Normal: 15%/yr plus the age-curve change since the transfer (never an increase).
+ * Young: if the player was under 27 at the transfer, the years spent under 27 decay at
+ * 5%/yr with no age-curve reduction; years after turning 27 use the normal decay,
+ * measured from age 27. Unknown age keeps the normal time decay.
+ */
+export function feeDecayFactor(years: number, age: number | null): number {
+  const normal = (span: number, ageEnd: number | null, ageStart: number | null) => {
+    let ageFactor = 1;
+    if (ageEnd != null && ageStart != null && Number.isFinite(ageEnd) && Number.isFinite(ageStart)) {
+      ageFactor = Math.min(1, Math.exp(ageTerm(ageEnd) - ageTerm(ageStart)));
+    }
+    return Math.pow(1 - FEE_TIME_DECAY_PER_YEAR, span) * ageFactor;
+  };
+  if (age == null || !Number.isFinite(age)) return normal(years, null, null);
+  const ageAtTransfer = age - years;
+  if (ageAtTransfer >= FEE_YOUNG_AGE) return normal(years, age, ageAtTransfer);
+  const youngYears = Math.max(0, Math.min(years, FEE_YOUNG_AGE - ageAtTransfer));
+  const laterYears = Math.max(0, years - youngYears);
+  const young = Math.pow(1 - FEE_YOUNG_TIME_DECAY_PER_YEAR, youngYears);
+  if (laterYears <= 0) return young;
+  return young * normal(laterYears, age, FEE_YOUNG_AGE);
+}
 
 export type AvailabilityStatus = {
   unavailable: boolean;
@@ -325,11 +353,7 @@ export function feeAnchorFor(
   const latest = [...list].sort((a, b) => b.date.localeCompare(a.date))[0]!;
   const years = Math.max(0, daysBetween(latest.date, asOfDate) / 365.25);
   if (years > FEE_WINDOW_YEARS) return null;
-  let ageFactor = 1;
-  if (age != null && Number.isFinite(age)) {
-    ageFactor = Math.min(1, Math.exp(ageTerm(age) - ageTerm(age - years)));
-  }
-  const adjustedFee = latest.fee * Math.pow(1 - FEE_TIME_DECAY_PER_YEAR, years) * ageFactor;
+  const adjustedFee = latest.fee * feeDecayFactor(years, age);
   const weight = FEE_MAX_WEIGHT * Math.max(0, 1 - years / FEE_WINDOW_YEARS);
   return { ...latest, adjustedFee: Math.round(adjustedFee * 100) / 100, weight: Math.round(weight * 1000) / 1000 };
 }
