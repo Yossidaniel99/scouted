@@ -60,6 +60,8 @@ Daily Calls (`/calls`) open at 08:00 Asia/Jerusalem and lock at 07:30 the next m
 
 The trophy cabinet on `/portfolio` and `/profile` tracks 40 achievements from stored trades, holdings, Daily Calls, streaks, friend leagues, and later duel results. Unlock checks are idempotent and do not invent missing history.
 
+Friend duels (`/duels`) use a 4-letter join code. Two human traders compare bonus-adjusted portfolio return across the Monday–Sunday Israel week. The live head-to-head updates from stored portfolio values, and a win unlocks duel trophies. Bots cannot create or join duels.
+
 The site is an installable PWA. Web push stays off until `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY`, and `WEB_PUSH_SUBJECT` are set.
 
 The leaderboard includes about 300 labeled computer bots and the Exchange XI Index benchmark. Bots start with 10 play coins (€10M), trade only after launch through the same trade function as humans, respect the same XI slots and 20% cap, and never move prices. Each bot trades 1–2 times per Asia/Jerusalem day; later rounds on the same day log `attempted=0 filled=0` with `daily-quota` skips. They are marked BOT everywhere and are not counted as human users.
