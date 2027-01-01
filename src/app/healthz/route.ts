@@ -29,6 +29,45 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   ensureRefreshLoop();
   const url = new URL(request.url);
+  if (url.searchParams.get("ageAudit") === "1") {
+    const { socialApiToken, socialRequestAuthorized } = await import("@/lib/social/auth");
+    if (!socialApiToken()) {
+      return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
+    }
+    if (!socialRequestAuthorized(request)) {
+      return new Response("Forbidden", { status: 403, headers: { "cache-control": "no-store" } });
+    }
+    try {
+      const { dayKeyInZone } = await import("@/lib/day-key");
+      const { resolvePlayerAge } = await import("@/lib/player-age");
+      const today = dayKeyInZone(new Date());
+      const leagues = visibleLeagues(extraLeaguesEnabled()).map((league) => league.id);
+      const rows = await sql<{
+        id: string; birth_date: string | null; stored_age: number | null;
+      }>(
+        "select p.id, p.name, p.club, p.league_id, p.position_group, p.season_minutes, " +
+        "p.birth_date::text as birth_date, p.age as stored_age, " +
+        "p.model_value::float8 as model_value, p.target_price::float8 as target_price, " +
+        "p.price_factors -> 'modelComponents' as components, " +
+        "(p.price_factors ->> 'formFactor')::float8 as form_factor, " +
+        "(p.price_factors ->> 'newsFactor')::float8 as news_factor, " +
+        "p.price_factors -> 'unusedSeason' as unused_season " +
+        "from players p where p.active = true and p.merged_into is null and p.price_valued = true " +
+        "and p.league_id = any($1::int[]) order by p.id",
+        [leagues],
+      );
+      return Response.json({
+        date: today,
+        rows: rows.map((row) => {
+          const { birth_date, stored_age, ...rest } = row;
+          return { ...rest, age: resolvePlayerAge({ birthDate: birth_date, storedAge: stored_age, asOfDate: today }) };
+        }),
+      }, { headers: { "cache-control": "no-store" } });
+    } catch (error) {
+      console.error("[healthz] age audit failed", error);
+      return Response.json({ status: "error", message: "Age audit failed" }, { status: 500 });
+    }
+  }
   if (url.searchParams.get("clubAudit") === "1") {
     const { socialApiToken, socialRequestAuthorized } = await import("@/lib/social/auth");
     if (!socialApiToken()) {
@@ -74,7 +113,12 @@ export async function GET(request: Request) {
       const { readRealignmentReport } = await import("@/lib/price-realignment");
       const simulation = await cachedNextDailyMoveSimulation();
       const realignment = await readRealignmentReport().catch(() => null);
-      return Response.json({ ...simulation, realignment }, {
+      const { sql } = await import("@/lib/db");
+      const dampedRows = await sql<{ value: string }>(
+        "select value from game_meta where key = 'price_realign_damped_targets_v1'",
+      );
+      const dampedRealignment = dampedRows[0] ? JSON.parse(dampedRows[0].value) : null;
+      return Response.json({ ...simulation, realignment, dampedRealignment }, {
         headers: { "cache-control": "no-store" },
       });
     } catch (error) {

@@ -2192,6 +2192,11 @@ async function publishDailyValuationsNow(
       evalRes.changePct = 0;
       evalRes.capped = false;
       (evalRes as DailyValuationResult & { realignment?: unknown }).realignment = publishedRealignment;
+      const keptFactors = today.factors as Record<string, unknown>;
+      const nextFactors = evalRes as unknown as Record<string, unknown>;
+      for (const key of ["realignmentCorrected", "realignmentDamped"]) {
+        if (keptFactors[key] != null) nextFactors[key] = keptFactors[key];
+      }
     }
 
     const weekBase = prior?.week_price != null ? asNumber(prior.week_price) : null;

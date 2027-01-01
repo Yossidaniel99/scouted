@@ -23,6 +23,8 @@ k counts only the club's league matches that the player missed while not injured
 
 The damped value replaces V in the target, T = V' × form × news. Prices then move toward that target with the normal daily rule. This does not realign prices and does not change the model version.
 
+`price_realign_damped_targets_v1` is a third one-time realignment after unused-season damping. It uses the same mechanism as the first two: an active valued price whose target differs by more than 20% is set to that target, and reconstruction and earlier live history are rescaled by the same factor. Players held by non-bot users are skipped and recorded. Derived standings and recommendations are refreshed afterwards. The marker prevents another run.
+
 ## Local
 
 ```bash
