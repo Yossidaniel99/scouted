@@ -13,9 +13,11 @@ export function YesterdayBestCallCard({
     <section className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "baseline" }}>
         <strong>Yesterday&apos;s best call</strong>
-        <Link href="/calls/yesterday" className="tap-link muted" style={{ fontSize: 13 }}>
-          Open
-        </Link>
+        {reveal.status === "ready" && reveal.best ? (
+          <Link href="/calls/yesterday" className="tap-link muted" style={{ fontSize: 13 }}>
+            Open
+          </Link>
+        ) : null}
       </div>
       {reveal.status === "waiting" ? (
         <p className="muted" style={{ margin: 0, fontSize: 13, lineHeight: 1.45 }}>
