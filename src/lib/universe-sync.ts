@@ -2018,6 +2018,7 @@ async function publishDailyValuationsNow(
         recentAvgRating: recentForm.avgRating,
         recentGamesCount: recentForm.gamesPlayed,
         recentMinutes: recentForm.totalMinutes,
+        olderPlayerBlend: true,
         baseline: p.api_player_id == null
           ? null
           : (() => {
