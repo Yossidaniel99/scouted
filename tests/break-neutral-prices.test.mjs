@@ -152,6 +152,55 @@ test("reconstruction stays flat through an international break", () => {
   }
 });
 
+test("a summer transfer uses the new club table instead of walking the price down", () => {
+  const fixtures = [
+    { match_date: "2026-05-17", league_id: 39, season: 2025, home_team_id: 50, away_team_id: 40, home_goals: 1, away_goals: 0, status: "FT" },
+    { match_date: "2026-05-17", league_id: 135, season: 2025, home_team_id: 60, away_team_id: 61, home_goals: 2, away_goals: 0, status: "FT" },
+  ];
+  const matches = [{
+    match_date: "2026-05-17", api_team_id: 50, league_id: 39, minutes: 90, rating: 7.1,
+    goals: 0, assists: 0, yellow_cards: 0, red_cards: 0, played: true, season: 2025,
+  }];
+  const base = {
+    start: "2026-06-21",
+    end: "2026-07-05",
+    player: { birthDate: "1994-05-28", storedAge: 32, positionGroup: "DF", teamId: 50, leagueId: 39 },
+    matches,
+    seasonStats: [
+      { season: 2025, league_id: 39, team_id: 50, minutes: 1200, rating: 6.9, goals: 1, assists: 0, team_played: 38 },
+      { season: 2024, league_id: 39, team_id: 50, minutes: 1500, rating: 7.0, goals: 1, assists: 1, team_played: 38 },
+    ],
+    fixtures,
+  };
+  const moved = reconstructDailySeries({
+    days: buildReconstructionDays({
+      ...base,
+      transfers: [{ transfer_date: "2026-06-29", from_team_id: 50, to_team_id: 60 }],
+    }),
+  });
+  const movedDays = buildReconstructionDays({
+    ...base,
+    transfers: [{ transfer_date: "2026-06-29", from_team_id: 50, to_team_id: 60 }],
+  });
+  const afterInput = movedDays.find((day) => day.date === "2026-07-05").modelInput;
+  assert.equal(afterInput.leagueId, 135);
+  assert.equal(afterInput.standingRank, 1);
+  assert.ok(afterInput.teamPlayed > 0);
+  const before = moved.points.find((point) => point.date === "2026-06-28").price;
+  const after = moved.points.find((point) => point.date === "2026-07-05").price;
+  assert.ok(after > before * 0.5, `missing-table collapse ${before} -> ${after}`);
+  const ignored = reconstructDailySeries({
+    days: buildReconstructionDays({
+      ...base,
+      transfers: [{ transfer_date: "2026-06-29", from_team_id: 0, to_team_id: 0 }],
+    }),
+  });
+  assert.equal(
+    ignored.points.find((point) => point.date === "2026-07-05").price,
+    ignored.points.find((point) => point.date === "2026-06-28").price,
+  );
+});
+
 test("missing current-season standings collapse club strength if the previous table is dropped", () => {
   const baseline = buildSeasonBaseline([
     { season: 2025, minutes: 1800, rating: 7.1, goals: 6, assists: 9, teamPlayed: 38 },
