@@ -124,10 +124,24 @@ export async function GET(request: Request) {
       const correctedDataRealignment = correctedRows[0] ? JSON.parse(correctedRows[0].value) : null;
       const { readDataRepairState } = await import("@/lib/data-repair");
       const dataRepair = await readDataRepairState().catch(() => null);
+      const injuryRows = await sql<{ value: string }>(
+        "select value from game_meta where key = 'price_realign_injury_fee_v1'",
+      );
+      const injuryFeeRealignment = injuryRows[0] ? JSON.parse(injuryRows[0].value) : null;
+      const availabilityRows = await sql<{ via: string | null; unavailable: string | null; fee: string | null; reported: string | null; n: string | number }>(
+        "select factors->'availabilityModel'->>'via' as via, factors->'availabilityModel'->>'unavailable' as unavailable, " +
+          "case when factors->'availabilityModel'->'fee' is null or factors->'availabilityModel'->>'fee' is null then 'no' else 'yes' end as fee, " +
+          "factors->'availabilityModel'->'fee'->>'reported' as reported, count(*) as n " +
+          "from price_history where price_date = (select max(price_date) from price_history) and jsonb_typeof(factors) = 'object' and factors ? 'availabilityModel' " +
+          "group by 1, 2, 3, 4",
+      ).catch(() => []);
+      const availabilitySummary = availabilityRows.map((row) => ({
+        via: row.via, unavailable: row.unavailable, fee: row.fee, reported: row.reported, n: Number(row.n),
+      }));
       const floorRows = await sql<{ n: string | number }>(
         "select count(*) as n from price_history where price_date = (select max(price_date) from price_history) and jsonb_typeof(factors) = 'object' and factors->'unusedSeason'->>'substantialFloor' = 'true'",
       );
-      return Response.json({ ...simulation, realignment, dampedRealignment, correctedDataRealignment, dataRepair, substantialFloorCount: Number(floorRows[0]?.n ?? 0) }, {
+      return Response.json({ ...simulation, realignment, dampedRealignment, correctedDataRealignment, dataRepair, substantialFloorCount: Number(floorRows[0]?.n ?? 0), injuryFeeRealignment, availabilitySummary }, {
         headers: { "cache-control": "no-store" },
       });
     } catch (error) {

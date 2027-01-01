@@ -961,3 +961,234 @@ async function realignCorrectedDataUnlocked(now: Date): Promise<RealignmentRepor
   );
   return report;
 }
+
+export const INJURY_FEE_REALIGNMENT_KEY = "price_realign_injury_fee_v1";
+
+/**
+ * Fifth one-time realignment, after the injury-aware valuation and transfer-fee anchor. Separate marker; earlier realignments stay eligible.
+ * Same threshold, single-factor history rescale, human-holder exclusion and derived-data refresh.
+ */
+export async function runInjuryFeeRealignmentOnce(now = new Date()): Promise<RealignmentReport> {
+  const { withBackgroundJob } = await import("./job-lock");
+  const job = await withBackgroundJob("price-realignment-injury-fee", () => realignInjuryFeeUnlocked(now));
+  if (!job.ran) return { key: INJURY_FEE_REALIGNMENT_KEY, status: "skipped-lock" };
+  return job.value ?? { key: INJURY_FEE_REALIGNMENT_KEY, status: "skipped-lock" };
+}
+
+async function realignInjuryFeeUnlocked(now: Date): Promise<RealignmentReport> {
+  const done = await sql<{ value: string }>("select value from game_meta where key = $1", [INJURY_FEE_REALIGNMENT_KEY]);
+  if (done.length > 0) {
+    try {
+      return { ...(JSON.parse(done[0]!.value) as RealignmentReport), status: "already-done" };
+    } catch {
+      return { key: INJURY_FEE_REALIGNMENT_KEY, status: "already-done" };
+    }
+  }
+
+  const date = dayKeyInZone(now);
+  // Never consume this one-time pass against targets published without damping.
+  const damped = await sql(
+    "select 1 from price_history where price_date = $1::date and jsonb_typeof(factors) = 'object' and factors ? 'availabilityModel' limit 1",
+    [date],
+  );
+  if (damped.length === 0) {
+    console.warn("[realign] injury-fee deferred: current valuations have no injury-aware availability data");
+    return { key: INJURY_FEE_REALIGNMENT_KEY, status: "skipped-lock" };
+  }
+  const threshold = realignmentGapThreshold();
+  const leagues = visibleLeagues(extraLeaguesEnabled()).map((league) => league.id);
+  const examples: RealignmentExample[] = [];
+  const skipped: RealignmentReport["skippedHumanHeld"] = [];
+  let realigned = 0;
+  let up = 0;
+  let down = 0;
+  let cursor = "";
+
+  for (;;) {
+    const rows = await sql<Candidate>(
+      `select p.id, coalesce(p.short_name, p.name) as name, p.current_price, p.target_price,
+              exists (
+                select 1 from holdings h
+                join users u on u.id = h.user_id
+                where h.player_id = p.id and h.shares > 0
+                  and coalesce(u.is_bot, false) = false
+                  and coalesce(u.is_house, false) = false
+              ) as human_held
+       from players p
+       where p.id > $1
+         and p.active = true
+         and p.merged_into is null
+         and p.price_valued = true
+         and p.current_price > 0
+         and p.target_price is not null
+         and p.league_id = any($2::int[])
+         and abs(p.target_price / greatest(p.current_price, 0.5) - 1) > $3::numeric
+         and not exists (
+           select 1 from price_history r
+           where r.player_id = p.id
+             and jsonb_typeof(r.factors) = 'object'
+             and r.factors ? 'realignmentInjuryFee'
+         )
+       order by p.id
+       limit 40`,
+      [cursor, leagues, threshold],
+    );
+    if (rows.length === 0) break;
+    cursor = rows[rows.length - 1]!.id;
+
+    const batch = rows.filter((row) => {
+      if (!row.human_held) return true;
+      skipped!.push({
+        id: row.id,
+        name: row.name,
+        price: asNumber(row.current_price),
+        target: asNumber(row.target_price),
+      });
+      return false;
+    });
+    if (batch.length === 0) {
+      if (rows.length < 40) break;
+      continue;
+    }
+
+    await withTransaction(async (tx) => {
+      await tx.query("select pg_advisory_xact_lock(7272745)");
+      for (const row of batch) {
+        const oldPrice = asNumber(row.current_price);
+        const target = asNumber(row.target_price);
+        const newPrice = round2(Math.max(0.5, target));
+        if (!(oldPrice > 0) || !(newPrice > 0) || Math.abs(newPrice - oldPrice) < 0.005) continue;
+        const factor = newPrice / oldPrice;
+        const marker = {
+          date,
+          oldPrice: round2(oldPrice),
+          newPrice,
+          targetPrice: round2(target),
+          factor: Math.round(factor * 1e8) / 1e8,
+          key: INJURY_FEE_REALIGNMENT_KEY,
+        };
+
+        await tx.query(
+          `update price_reconstruction
+           set price = round(price * $2::numeric, 4)
+           where player_id = $1`,
+          [row.id, factor],
+        );
+        await tx.query(
+          `update price_history
+           set price = round(price * $3::numeric, 4)
+           where player_id = $1 and price_date < $2::date`,
+          [row.id, date, factor],
+        );
+
+        const existing = await tx.query<{ factors: unknown; origin: string }>(
+          "select factors, origin from price_history where player_id = $1 and price_date = $2::date",
+          [row.id, date],
+        );
+        const priorFactors =
+          existing.rows[0]?.factors && typeof existing.rows[0].factors === "object" && !Array.isArray(existing.rows[0].factors)
+            ? (existing.rows[0].factors as Record<string, unknown>)
+            : {};
+        const factors = {
+          ...priorFactors,
+          realignment: marker,
+          realignmentInjuryFee: marker,
+          dailyGapFraction: MODEL_META.dailyGapFraction,
+        };
+        if (existing.rows.length > 0) {
+          await tx.query(
+            `update price_history
+             set price = $3, change_pct = 0, factors = $4::jsonb
+             where player_id = $1 and price_date = $2::date`,
+            [row.id, date, newPrice, JSON.stringify(factors)],
+          );
+        } else {
+          await tx.query(
+            `insert into price_history (player_id, price_date, price, change_pct, factors, origin)
+             values ($1, $2::date, $3, 0, $4::jsonb, 'daily')`,
+            [row.id, date, newPrice, JSON.stringify(factors)],
+          );
+        }
+
+        await tx.query(
+          `update players
+           set current_price = $2,
+               prev_price = $2,
+               change_pct = 0,
+               price_updated_at = now()
+           where id = $1`,
+          [row.id, newPrice],
+        );
+
+        realigned += 1;
+        if (newPrice > oldPrice) up += 1;
+        else down += 1;
+        examples.push({
+          id: row.id,
+          name: row.name,
+          oldPrice: round2(oldPrice),
+          newPrice,
+          target: round2(target),
+          changePct: Math.round((newPrice / oldPrice - 1) * 10000) / 100,
+        });
+      }
+    });
+
+    if (rows.length < 40) break;
+  }
+
+  examples.sort((a, b) => Math.abs(b.changePct) - Math.abs(a.changePct));
+  const report: RealignmentReport = {
+    key: INJURY_FEE_REALIGNMENT_KEY,
+    status: "done",
+    date,
+    thresholdPct: Math.round(threshold * 10000) / 100,
+    realigned,
+    up,
+    down,
+    skippedHumanHeld: skipped,
+    largest: examples.slice(0, 12),
+    ranAt: new Date().toISOString(),
+  };
+
+  await sql(
+    `insert into game_meta (key, value) values ($1, $2)
+     on conflict (key) do nothing`,
+    [INJURY_FEE_REALIGNMENT_KEY, JSON.stringify(report)],
+  );
+
+  const { invalidateMarketCache } = await import("./market-cache");
+  invalidateMarketCache();
+  try {
+    const { refreshDisplayedQuoteFields } = await import("./history-changes");
+    await refreshDisplayedQuoteFields();
+  } catch (error) {
+    console.warn("[realign] quote refresh failed:", error instanceof Error ? error.message : String(error));
+  }
+  try {
+    const { rebuildRecommendations } = await import("./recommendations");
+    await rebuildRecommendations();
+  } catch (error) {
+    console.warn("[realign] recommendations rebuild failed:", error instanceof Error ? error.message : String(error));
+  }
+  try {
+    const { refreshPortfolioValues } = await import("./portfolio");
+    await refreshPortfolioValues();
+    const { refreshStandingsNow } = await import("./standings-refresh");
+    await refreshStandingsNow("realignment-injury-fee");
+  } catch (error) {
+    console.warn("[realign] standings refresh failed:", error instanceof Error ? error.message : String(error));
+  }
+  try {
+    const { rebuildIndexHistory } = await import("./exchange-index");
+    await rebuildIndexHistory();
+  } catch (error) {
+    console.warn("[realign] index rebuild failed:", error instanceof Error ? error.message : String(error));
+  }
+
+  console.log(
+    "[realign] " + INJURY_FEE_REALIGNMENT_KEY + " realigned=" + realigned + " up=" + up + " down=" + down +
+      " skippedHumanHeld=" + skipped!.length,
+  );
+  return report;
+}

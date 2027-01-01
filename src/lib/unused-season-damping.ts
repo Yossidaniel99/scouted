@@ -38,6 +38,7 @@ export type UnusedDamping = {
   missed: number;
   injuryMissed: number;
   nonInjuryMissed: number;
+  absentMissed?: number;
 };
 
 const NON_INJURY_REASON =
@@ -264,6 +265,8 @@ export type DampingContext = {
   sidelinedByPlayer: Map<number, SidelinedPeriod[]>;
   careerByPlayer: Map<string, number>;
   recentMinutesByPlayer: Map<number, number>;
+  /** Fixtures where the source listed the player, including unused substitutes. */
+  listedByPlayer: Map<number, Set<number>>;
 };
 
 function iso(value: string | Date | null | undefined): string {
@@ -282,7 +285,7 @@ export async function loadDampingContext(season: number, asOfDate: string): Prom
   const apiIds = zeroPlayers.map((p) => p.api_player_id).filter((x): x is number => x != null);
   const playerIds = zeroPlayers.map((p) => p.id);
 
-  const [fixtures, played, injuries, sidelined, career, recent] = await Promise.all([
+  const [fixtures, played, injuries, sidelined, career, recent, listed] = await Promise.all([
     sql<{ api_fixture_id: number; match_date: string | Date; home_team_id: number; away_team_id: number }>(
       "select api_fixture_id, match_date, home_team_id, away_team_id from fixtures " +
         "where season = $1 and league_id = any($2::int[]) and status in ('FT','AET','PEN') " +
@@ -320,7 +323,21 @@ export async function loadDampingContext(season: number, asOfDate: string): Prom
           [season - 1, season - 2, apiIds],
         )
       : Promise.resolve([]),
+    apiIds.length
+      ? sql<{ api_player_id: number; api_fixture_id: number }>(
+          "select api_player_id, api_fixture_id from player_match_stats where match_date >= $1::date and api_player_id = any($2::int[]) " +
+            "union all select -1 as api_player_id, api_fixture_id from player_match_stats where match_date >= $1::date group by api_fixture_id",
+          [seasonStart, apiIds],
+        )
+      : Promise.resolve([]),
   ]);
+
+  const listedByPlayer = new Map<number, Set<number>>();
+  for (const row of listed) {
+    const set = listedByPlayer.get(row.api_player_id) ?? new Set<number>();
+    set.add(Number(row.api_fixture_id));
+    listedByPlayer.set(row.api_player_id, set);
+  }
 
   const fixturesByTeam = new Map<number, TeamFixture[]>();
   for (const f of fixtures) {
@@ -353,7 +370,7 @@ export async function loadDampingContext(season: number, asOfDate: string): Prom
   for (const c of career) careerByPlayer.set(c.player_id, asNumber(c.model_value));
   const recentMinutesByPlayer = new Map<number, number>();
   for (const r of recent) recentMinutesByPlayer.set(r.api_player_id, Number(r.minutes) || 0);
-  return { fixturesByTeam, playedByPlayer, injuriesByPlayer, sidelinedByPlayer, careerByPlayer, recentMinutesByPlayer };
+  return { fixturesByTeam, playedByPlayer, injuriesByPlayer, sidelinedByPlayer, careerByPlayer, recentMinutesByPlayer, listedByPlayer };
 }
 
 export function unusedDampingFor(
@@ -381,7 +398,20 @@ export function unusedDampingFor(
     currentlyInjured: player.injured,
     currentInjuryDate: player.injuryDate ? iso(player.injuryDate) : null,
   });
-  const k = kFromNonInjuryMissed(counts.nonInjuryMissed);
+  // Fixtures where the source has no entry for the player (not even an unused
+  // substitute) are treated as unavailable, not benched, and do not count toward k.
+  let absentMissed = 0;
+  if (player.apiPlayerId != null) {
+    const listedSet = ctx.listedByPlayer.get(player.apiPlayerId) ?? new Set<number>();
+    const playedSet = ctx.playedByPlayer.get(player.apiPlayerId) ?? new Set<number>();
+    for (const fx of teamFixtures) {
+      if (playedSet.has(fx.fixtureId)) continue;
+      const fixtureHasSquadList = (ctx.listedByPlayer.get(-1)?.has(fx.fixtureId) ?? false);
+      if (fixtureHasSquadList && !listedSet.has(fx.fixtureId)) absentMissed += 1;
+    }
+  }
+  const benchedNonInjury = Math.max(0, counts.nonInjuryMissed - absentMissed);
+  const k = kFromNonInjuryMissed(benchedNonInjury);
   const floorInput = {
     modelValue,
     careerEstimate: ctx.careerByPlayer.get(player.id) ?? null,
@@ -398,6 +428,7 @@ export function unusedDampingFor(
     substantialFloor,
     k,
     ...counts,
+    absentMissed,
   };
 }
 

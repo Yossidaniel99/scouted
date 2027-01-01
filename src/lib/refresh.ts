@@ -254,6 +254,23 @@ async function bootRefreshLoop(): Promise<void> {
       console.warn("[realign] corrected-data deferred until transfer and match-log repairs finish");
     }
     if (bootValuationOk) {
+      try {
+        await publishDailyValuations();
+        const { runInjuryFeeRealignmentOnce } = await import("./price-realignment");
+        const injuryFee = await runInjuryFeeRealignmentOnce();
+        if (injuryFee.status === "done") {
+          console.log("[realign] injury-fee completed", JSON.stringify({
+            realigned: injuryFee.realigned,
+            up: injuryFee.up,
+            down: injuryFee.down,
+            skippedHumanHeld: injuryFee.skippedHumanHeld ?? [],
+          }));
+        }
+      } catch (error) {
+        console.warn("[realign] injury-fee failed:", error instanceof Error ? error.message : String(error));
+      }
+    }
+    if (bootValuationOk) {
       const damped = await runDampedTargetRealignmentOnce();
       if (damped.status === "done") {
         console.log("[realign] damped-targets completed", JSON.stringify({

@@ -305,6 +305,54 @@ export default async function PlayerPage({
         </div>
       )}
 
+      {(() => {
+        const factors = player.priceFactors && typeof player.priceFactors === "object"
+          ? (player.priceFactors as Record<string, unknown>)
+          : null;
+        const availability = factors?.availabilityModel && typeof factors.availabilityModel === "object"
+          ? (factors.availabilityModel as {
+              unavailable?: boolean;
+              reason?: string | null;
+              fee?: {
+                fee: number;
+                date: string;
+                adjustedFee: number;
+                weight: number;
+                reported: boolean;
+                sourceName: string | null;
+                sourceUrl: string | null;
+                sourceDate: string | null;
+                fromTeam: string | null;
+                toTeam: string | null;
+              } | null;
+            })
+          : null;
+        if (!availability) return null;
+        const fee = availability.fee;
+        if (!availability.unavailable && !fee) return null;
+        return (
+          <div className="card" style={{ padding: 14, display: "grid", gap: 6 }}>
+            {availability.unavailable && availability.reason ? (
+              <p style={{ margin: 0, fontSize: 14 }}>{availability.reason}</p>
+            ) : null}
+            {fee ? (
+              <p className="muted" style={{ margin: 0, fontSize: 12, lineHeight: 1.45 }}>
+                Transfer fee anchor: {fee.date} {fee.fromTeam ?? "Unknown"} → {fee.toTeam ?? "Unknown"} · {formatPlayMoney(fee.fee)}
+                {fee.reported ? " · reported fee" : ""}
+                {fee.reported && fee.sourceUrl ? (
+                  <>
+                    {" · "}
+                    <a href={fee.sourceUrl} target="_blank" rel="noopener noreferrer">{fee.sourceName ?? "source"}</a>
+                    {fee.sourceDate ? " (" + fee.sourceDate + ")" : ""}
+                  </>
+                ) : null}
+                {" · blended weight " + Math.round(fee.weight * 100) + "%"}
+              </p>
+            ) : null}
+          </div>
+        );
+      })()}
+
       {/* Rich Season Stats */}
       <div className="card" style={{ padding: 16, display: "grid", gap: 12 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
