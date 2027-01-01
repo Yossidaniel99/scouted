@@ -1915,6 +1915,10 @@ async function publishDailyValuationsNow(
   let dampingContext: Awaited<ReturnType<typeof loadDampingContext>> | null = null;
   try {
     await refreshUnusedSeasonInjuryHistory();
+  } catch (error) {
+    console.warn("[damping] injury history refresh failed:", error instanceof Error ? error.message : String(error));
+  }
+  try {
     dampingContext = await loadDampingContext(europeanSeasonYear(), asOfDate);
   } catch (error) {
     console.warn("[damping] inputs unavailable:", error instanceof Error ? error.message : String(error));
