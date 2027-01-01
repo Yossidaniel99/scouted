@@ -112,26 +112,49 @@ function primarySeasonSlice(rows: ReconstructionSeasonStatRow[], season: number)
   };
 }
 
+function leagueForTeam(
+  fixtures: ReconstructionFixtureRow[],
+  teamId: number,
+  date: string,
+): number | null {
+  let leagueId: number | null = null;
+  let best = "";
+  for (const fixture of fixtures) {
+    if (fixture.match_date > date) continue;
+    if (fixture.home_team_id !== teamId && fixture.away_team_id !== teamId) continue;
+    if (fixture.match_date >= best) {
+      best = fixture.match_date;
+      leagueId = fixture.league_id;
+    }
+  }
+  return leagueId;
+}
+
 function clubOnDate(
   date: string,
   transfers: ReconstructionTransferRow[],
   matches: ReconstructionMatchRow[],
   fallback: ClubState,
+  fixtures: ReconstructionFixtureRow[] = [],
 ): ClubState {
   let teamId = fallback.teamId;
   let leagueId = fallback.leagueId;
-  for (const transfer of transfers) {
-    if (transfer.transfer_date <= date && transfer.to_team_id) {
-      teamId = transfer.to_team_id;
-    }
-  }
-  for (let i = matches.length - 1; i >= 0; i -= 1) {
-    const match = matches[i]!;
-    if (match.match_date <= date) {
+  let clubDate = "";
+  for (const match of matches) {
+    if (match.match_date <= date && match.match_date >= clubDate) {
+      clubDate = match.match_date;
       teamId = match.api_team_id || teamId;
       leagueId = match.league_id || leagueId;
-      break;
     }
+  }
+  // A later transfer wins over an older appearance. Rows with no destination
+  // club are ignored so an incomplete feed row cannot wipe the club.
+  for (const transfer of transfers) {
+    if (!transfer.to_team_id || transfer.transfer_date > date) continue;
+    if (transfer.transfer_date < clubDate) continue;
+    clubDate = transfer.transfer_date;
+    teamId = transfer.to_team_id;
+    leagueId = leagueForTeam(fixtures, teamId, date) ?? leagueId;
   }
   return { teamId, leagueId };
 }
@@ -262,7 +285,17 @@ function standingOnDate(
     if (snap) return snap;
     cursor = addUtcDays(cursor, -1);
   }
-  return standingOnDateFallback(timeline, leagueId, season - 1, teamId, date);
+  const previous = standingOnDateFallback(timeline, leagueId, season - 1, teamId, date);
+  if (previous) return previous;
+  // The club may have been looked up under the previous league after a transfer.
+  for (const key of timeline.keys()) {
+    const [keyLeague, keySeason] = key.split(":");
+    if (Number(keySeason) !== season && Number(keySeason) !== season - 1) continue;
+    if (Number(keyLeague) === leagueId) continue;
+    const snap = standingOnDateFallback(timeline, Number(keyLeague), Number(keySeason), teamId, date);
+    if (snap) return snap;
+  }
+  return null;
 }
 
 function standingOnDateFallback(
@@ -328,7 +361,7 @@ export function buildReconstructionDays(input: {
 
   for (const date of eachUtcDate(input.start, input.end)) {
     const labelledSeason = labelledSeasonForDate(date);
-    const club = clubOnDate(date, input.transfers, input.matches, fallbackClub);
+    const club = clubOnDate(date, input.transfers, input.matches, fallbackClub, input.fixtures);
     const clubFixtures = finishedClubFixtures(input.fixtures, club.teamId);
     const matchDates = clubMatchDates(clubFixtures, club.teamId);
     const idle = carriedDay != null && isClubIdleDay(matchDates, date) && !transferOnDate(input.transfers, date);
@@ -360,6 +393,18 @@ export function buildReconstructionDays(input: {
     }
 
     const standing = standingOnDate(timeline, club.leagueId, season, club.teamId, date);
+    const clubFixturesKnown = clubFixtures.length > 0;
+    // A destination club with no stored fixtures has no table to price from.
+    // Carrying the previous value avoids a fake drop while the player is between clubs.
+    if (carriedDay && !clubFixturesKnown && transferOnDate(input.transfers, date)) {
+      days.push({
+        date,
+        modelInput: { ...carriedDay.modelInput },
+        recentForm: { ...carriedDay.recentForm },
+        newsItems: [],
+      });
+      continue;
+    }
     const league = club.leagueId != null ? SYNC_LEAGUE_BY_ID.get(club.leagueId) : undefined;
     const prior1 = primarySeasonSlice(input.seasonStats, season - 1);
     const prior2 = primarySeasonSlice(input.seasonStats, season - 2);
