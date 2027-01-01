@@ -56,6 +56,8 @@ Weekly and monthly seasons rank scouts by % return and ignore bonus cash. Friend
 
 Daily scout reveals three real football players aged 21 or under once per user per day. A login streak credits small bonus cash through `cash_ledger` (`bonus`), which stays out of season and leaderboard return. The notification bell lists price moves, stored match events, season results, and streak reminders.
 
+Daily Calls (`/calls`) open at 08:00 Asia/Jerusalem and lock at 07:30 the next morning, before the daily price update. A signed-in human picks three football players expected to rise at that next update. A correct rise scores `100 × rarity`, where rarity is `1 / (human callers who picked that player / human callers)`, capped at 10×. Bots cannot submit calls and are excluded from rarity, caller counts, and the Daily Calls leaderboard. Calls are free and do not change cash or holdings. Rounds resolve after the next day's prices are stored.
+
 The site is an installable PWA. Web push stays off until `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY`, and `WEB_PUSH_SUBJECT` are set.
 
 The leaderboard includes about 300 labeled computer bots and the Exchange XI Index benchmark. Bots start with 10 play coins (€10M), trade only after launch through the same trade function as humans, respect the same XI slots and 20% cap, and never move prices. Each bot trades 1–2 times per Asia/Jerusalem day; later rounds on the same day log `attempted=0 filled=0` with `daily-quota` skips. They are marked BOT everywhere and are not counted as human users.

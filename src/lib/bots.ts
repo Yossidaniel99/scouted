@@ -372,6 +372,14 @@ async function runCompetitionMaintenanceUnlocked(reason: string): Promise<void> 
     );
   }
   try {
+    const { runDailyCallsMaintenance } = await import("./daily-calls");
+    await runDailyCallsMaintenance();
+  } catch (error) {
+    console.warn(
+      `[calls] update failed (${reason}): ${error instanceof Error ? error.message : "unknown error"}`,
+    );
+  }
+  try {
     const { rebuildRecommendations } = await import("./recommendations");
     await rebuildRecommendations();
   } catch (error) {

@@ -24,7 +24,7 @@ export default async function NotificationsPage() {
         <h1 style={{ margin: 0, letterSpacing: "-0.04em" }}>Notifications</h1>
         <p className="muted" style={{ margin: "6px 0 0", lineHeight: 1.5 }}>
           Price moves of 5% or more, stored match events for football players you hold, season
-          results, and streak reminders.
+          results, streak reminders, and Daily Calls scores.
         </p>
       </div>
       <NotificationCenter

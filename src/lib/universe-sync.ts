@@ -2511,6 +2511,14 @@ async function publishDailyValuationsNow(
   }
 
   console.log(`[valuation] atomically published ${computed.length} player valuations for ${asOfDate}`);
+  try {
+    const { runDailyCallsMaintenance } = await import("./daily-calls");
+    await runDailyCallsMaintenance();
+  } catch (error) {
+    console.warn(
+      `[calls] resolve after valuation failed: ${error instanceof Error ? error.message : "unknown error"}`,
+    );
+  }
   if (process.env.API_FOOTBALL_KEY?.trim() && process.env.NODE_ENV !== "test") {
     const timer = setTimeout(() => {
       void import("./club-lineup-repair").then((m) => m.startRemainingLineupRepair());

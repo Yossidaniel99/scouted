@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { DailyScoutBoard, StreakClaim } from "@/components/DailyScoutBoard";
 import { JoinCard } from "@/components/JoinCard";
 import { getSessionUser } from "@/lib/auth";
@@ -31,6 +32,12 @@ export default async function ScoutPage() {
         </p>
       </div>
       <StreakClaim />
+      <Link href="/calls" className="card" style={{ padding: 16 }}>
+        <strong>Daily Calls</strong>
+        <p className="muted" style={{ margin: "6px 0 0", fontSize: 13 }}>
+          Pick three football players to rise by the next daily update.
+        </p>
+      </Link>
       <DailyScoutBoard initialCards={null} />
     </div>
   );
