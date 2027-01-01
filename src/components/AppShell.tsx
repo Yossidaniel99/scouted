@@ -11,6 +11,7 @@ import { formatPlayMoney, playMoneyTitle } from "@/lib/format";
 
 const NAV = [
   { href: "/market", label: "Market" },
+  { href: "/calls", label: "Calls" },
   { href: "/scout", label: "Scout" },
   { href: "/portfolio", label: "Portfolio" },
   { href: "/leaderboard", label: "Ranks" },

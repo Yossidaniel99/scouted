@@ -3,7 +3,12 @@ import { dayKeyInZone } from "./day-key";
 import { seasonLabel } from "./season-calendar";
 import { sendPushToUser } from "./web-push";
 
-export type NotificationKind = "price_move" | "match_event" | "season_result" | "streak_reminder";
+export type NotificationKind =
+  | "price_move"
+  | "match_event"
+  | "season_result"
+  | "streak_reminder"
+  | "daily_call_result";
 
 export type NotificationView = {
   id: number;

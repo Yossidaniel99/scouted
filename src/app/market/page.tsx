@@ -1,3 +1,4 @@
+import { DailyCallsBanner } from "@/components/DailyCallsBanner";
 import { IndexPanel } from "@/components/IndexPanel";
 import { LiveDataNote } from "@/components/LiveDataNote";
 import { MarketBrowser } from "@/components/MarketBrowser";
@@ -105,6 +106,8 @@ export default async function MarketPage({
       </div>
 
       <IndexPanel index={index} compact />
+
+      <DailyCallsBanner />
 
       <MarketBrowser
         items={result.items}

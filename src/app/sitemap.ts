@@ -4,6 +4,7 @@ import { siteUrl } from "@/lib/legal";
 const PATHS = [
   "/",
   "/market",
+  "/calls",
   "/prospects",
   "/leaderboard",
   "/privacy",

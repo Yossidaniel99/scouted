@@ -25,3 +25,9 @@ export function previousDayKey(dayKey: string): string {
   const cursor = new Date(Date.UTC(year!, month! - 1, day! - 1));
   return cursor.toISOString().slice(0, 10);
 }
+
+export function nextDayKey(dayKey: string): string {
+  const [year, month, day] = dayKey.split("-").map(Number);
+  const cursor = new Date(Date.UTC(year!, month! - 1, day! + 1));
+  return cursor.toISOString().slice(0, 10);
+}
