@@ -260,6 +260,16 @@ export function availabilityFor(
   }
 
   if (!injury && !absent) return { ...none, absentStreak: streak };
+  if (!injury && absent) {
+    // Squad absence alone means not selected, not unavailable. Shown honestly, no injury label.
+    return {
+      unavailable: false,
+      via: "absent",
+      reason: "Not in matchday squad since " + streakStart,
+      since: streakStart,
+      absentStreak: streak,
+    };
+  }
   const via = injury && absent ? "injury+absent" : injury ? "injury" : "absent";
   let reason: string;
   if (injury) {

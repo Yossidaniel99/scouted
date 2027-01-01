@@ -329,10 +329,10 @@ export default async function PlayerPage({
           : null;
         if (!availability) return null;
         const fee = availability.fee;
-        if (!availability.unavailable && !fee) return null;
+        if (!availability.reason && !fee) return null;
         return (
           <div className="card" style={{ padding: 14, display: "grid", gap: 6 }}>
-            {availability.unavailable && availability.reason ? (
+            {availability.reason ? (
               <p style={{ margin: 0, fontSize: 14 }}>{availability.reason}</p>
             ) : null}
             {fee ? (
