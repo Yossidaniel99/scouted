@@ -163,16 +163,27 @@ export async function refreshUnusedSeasonInjuryHistory(now = new Date()): Promis
       const rows = await fetchJson<InjuryItem[]>("/injuries?league=" + league.id + "&season=" + season);
       if (!rows) continue;
       leagues[String(league.id)] = rows.length;
-      const payload = rows
-        .filter((r) => r.player?.id && r.fixture?.date)
-        .map((r) => ({
-          api_player_id: r.player!.id!,
+      const deduped = new Map<string, {
+        api_player_id: number;
+        league_id: number;
+        injury_date: string;
+        fixture_id: number;
+        reason: string | null;
+        injury_type: string | null;
+      }>();
+      for (const r of rows) {
+        if (!r.player?.id || !r.fixture?.date) continue;
+        const item = {
+          api_player_id: r.player.id,
           league_id: league.id,
-          injury_date: String(r.fixture!.date).slice(0, 10),
-          fixture_id: r.fixture?.id ?? 0,
-          reason: r.player?.reason ?? null,
-          injury_type: r.player?.type ?? null,
-        }));
+          injury_date: String(r.fixture.date).slice(0, 10),
+          fixture_id: r.fixture.id ?? 0,
+          reason: r.player.reason ?? null,
+          injury_type: r.player.type ?? null,
+        };
+        deduped.set([item.api_player_id, item.league_id, item.injury_date, item.fixture_id].join("|"), item);
+      }
+      const payload = [...deduped.values()];
       for (let i = 0; i < payload.length; i += 500) {
         await sql(
           "insert into player_injury_events (api_player_id, league_id, injury_date, fixture_id, reason, injury_type) " +
