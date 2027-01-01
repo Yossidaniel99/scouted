@@ -144,6 +144,10 @@ export async function GET(request: Request) {
         "select api_player_id, transfer_date::text, fee_millions::text, source_name, source_url, source_date::text from curated_transfer_fees order by api_player_id",
       ).catch(() => []);
       curatedFeesRealignment && Object.assign(curatedFeesRealignment, { curatedFees: curatedFeeRows });
+      const curated2Rows = await sql<{ value: string }>(
+        "select value from game_meta where key = 'price_realign_curated_fees_v2'",
+      );
+      const curatedFees2Realignment = curated2Rows[0] ? JSON.parse(curated2Rows[0].value) : null;
       const availabilityRows = await sql<{ via: string | null; unavailable: string | null; fee: string | null; reported: string | null; n: string | number }>(
         "select factors->'availabilityModel'->>'via' as via, factors->'availabilityModel'->>'unavailable' as unavailable, " +
           "case when factors->'availabilityModel'->'fee' is null or factors->'availabilityModel'->>'fee' is null then 'no' else 'yes' end as fee, " +
@@ -157,7 +161,7 @@ export async function GET(request: Request) {
       const floorRows = await sql<{ n: string | number }>(
         "select count(*) as n from price_history where price_date = (select max(price_date) from price_history) and jsonb_typeof(factors) = 'object' and factors->'unusedSeason'->>'substantialFloor' = 'true'",
       );
-      return Response.json({ ...simulation, realignment, dampedRealignment, correctedDataRealignment, dataRepair, substantialFloorCount: Number(floorRows[0]?.n ?? 0), injuryFeeRealignment, tightenedRealignment, feeWeightRealignment, curatedFeesRealignment, availabilitySummary }, {
+      return Response.json({ ...simulation, realignment, dampedRealignment, correctedDataRealignment, dataRepair, substantialFloorCount: Number(floorRows[0]?.n ?? 0), injuryFeeRealignment, tightenedRealignment, feeWeightRealignment, curatedFeesRealignment, curatedFees2Realignment, availabilitySummary }, {
         headers: { "cache-control": "no-store" },
       });
     } catch (error) {
