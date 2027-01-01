@@ -17,18 +17,18 @@ import { isInjuryReason, type SidelinedPeriod } from "./unused-season-damping";
  * (previous seasons only, current zero season excluded) and are not damped.
  * Long-absence decay: none for the first 3 months, then 2% per started month, floored at 85%.
  *
- * Fee anchor (all players): latest paid transfer within 3 seasons, decayed 15%/year since the
+ * Fee anchor (all players): latest paid transfer within 4 years, decayed 15%/year since the
  * transfer and by the model's age curve for ageing since the transfer, blended into V with
- * weight 0.30 * (1 - years/3).
+ * weight 0.50 * (1 - years/4).
  */
 
 export const ABSENCE_STREAK_FIXTURES = 3;
 export const ABSENCE_GRACE_DAYS = 91;
 export const ABSENCE_DECAY_PER_MONTH = 0.02;
 export const ABSENCE_DECAY_FLOOR = 0.85;
-export const FEE_WINDOW_YEARS = 3;
+export const FEE_WINDOW_YEARS = 4;
 export const FEE_TIME_DECAY_PER_YEAR = 0.15;
-export const FEE_MAX_WEIGHT = 0.3;
+export const FEE_MAX_WEIGHT = 0.5;
 
 export type AvailabilityStatus = {
   unavailable: boolean;
@@ -106,7 +106,7 @@ export async function loadAvailabilityContext(season: number, asOfDate: string):
       fee_text: string | null; from_team: string | null; to_team: string | null;
     }>(
       "select api_player_id, transfer_date, fee_millions, fee_text, from_team, to_team from player_transfers " +
-        "where transfer_date >= ($1::date - interval '3 years') and transfer_date <= $1::date",
+        "where transfer_date >= ($1::date - interval '4 years') and transfer_date <= $1::date",
       [asOfDate],
     ),
     sql<{
@@ -114,7 +114,7 @@ export async function loadAvailabilityContext(season: number, asOfDate: string):
       source_name: string; source_url: string; source_date: string | Date;
     }>(
       "select api_player_id, transfer_date, fee_millions, source_name, source_url, source_date from curated_transfer_fees " +
-        "where transfer_date >= ($1::date - interval '3 years') and transfer_date <= $1::date",
+        "where transfer_date >= ($1::date - interval '4 years') and transfer_date <= $1::date",
       [asOfDate],
     ).catch(() => []),
   ]);

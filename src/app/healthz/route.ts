@@ -132,6 +132,10 @@ export async function GET(request: Request) {
         "select value from game_meta where key = 'price_realign_injury_tightened_v1'",
       );
       const tightenedRealignment = tightenedRows[0] ? JSON.parse(tightenedRows[0].value) : null;
+      const feeWeightRows = await sql<{ value: string }>(
+        "select value from game_meta where key = 'price_realign_fee_weight_v1'",
+      );
+      const feeWeightRealignment = feeWeightRows[0] ? JSON.parse(feeWeightRows[0].value) : null;
       const availabilityRows = await sql<{ via: string | null; unavailable: string | null; fee: string | null; reported: string | null; n: string | number }>(
         "select factors->'availabilityModel'->>'via' as via, factors->'availabilityModel'->>'unavailable' as unavailable, " +
           "case when factors->'availabilityModel'->'fee' is null or factors->'availabilityModel'->>'fee' is null then 'no' else 'yes' end as fee, " +
@@ -145,7 +149,7 @@ export async function GET(request: Request) {
       const floorRows = await sql<{ n: string | number }>(
         "select count(*) as n from price_history where price_date = (select max(price_date) from price_history) and jsonb_typeof(factors) = 'object' and factors->'unusedSeason'->>'substantialFloor' = 'true'",
       );
-      return Response.json({ ...simulation, realignment, dampedRealignment, correctedDataRealignment, dataRepair, substantialFloorCount: Number(floorRows[0]?.n ?? 0), injuryFeeRealignment, tightenedRealignment, availabilitySummary }, {
+      return Response.json({ ...simulation, realignment, dampedRealignment, correctedDataRealignment, dataRepair, substantialFloorCount: Number(floorRows[0]?.n ?? 0), injuryFeeRealignment, tightenedRealignment, feeWeightRealignment, availabilitySummary }, {
         headers: { "cache-control": "no-store" },
       });
     } catch (error) {
