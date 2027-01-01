@@ -2140,7 +2140,22 @@ async function publishDailyValuationsNow(
       } else if (status.unavailable && Number(p.season_minutes) === 0) {
         dampedModelValue = performanceValue;
       }
+      // Unused players are never valued above the decayed recent fee, unless a floor is higher.
+      let feeCapApplied = false;
+      if (fee && Number(p.season_minutes) === 0) {
+        const beforeCap = dampedModelValue ?? performanceValue;
+        if (beforeCap > fee.adjustedFee) {
+          const floorGuard = unusedSeasonRecord?.floor ?? 0;
+          const capped = Math.max(fee.adjustedFee, Math.min(beforeCap, floorGuard));
+          if (capped < beforeCap) {
+            dampedModelValue = Math.round(capped * 100) / 100;
+            allowModelValueIncrease = true;
+            feeCapApplied = true;
+          }
+        }
+      }
       availabilityRecord = {
+        feeCapApplied,
         unavailable: status.unavailable,
         via: status.via,
         reason: status.reason,
@@ -2283,7 +2298,7 @@ async function publishDailyValuationsNow(
       (evalRes as DailyValuationResult & { realignment?: unknown }).realignment = publishedRealignment;
       const keptFactors = today.factors as Record<string, unknown>;
       const nextFactors = evalRes as unknown as Record<string, unknown>;
-      for (const key of ["realignmentCorrected", "realignmentDamped", "realignmentCorrectedData", "realignmentInjuryFee"]) {
+      for (const key of ["realignmentCorrected", "realignmentDamped", "realignmentCorrectedData", "realignmentInjuryFee", "realignmentInjuryTightened"]) {
         if (keptFactors[key] != null) nextFactors[key] = keptFactors[key];
       }
     }

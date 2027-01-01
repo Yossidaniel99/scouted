@@ -398,20 +398,8 @@ export function unusedDampingFor(
     currentlyInjured: player.injured,
     currentInjuryDate: player.injuryDate ? iso(player.injuryDate) : null,
   });
-  // Fixtures where the source has no entry for the player (not even an unused
-  // substitute) are treated as unavailable, not benched, and do not count toward k.
-  let absentMissed = 0;
-  if (player.apiPlayerId != null) {
-    const listedSet = ctx.listedByPlayer.get(player.apiPlayerId) ?? new Set<number>();
-    const playedSet = ctx.playedByPlayer.get(player.apiPlayerId) ?? new Set<number>();
-    for (const fx of teamFixtures) {
-      if (playedSet.has(fx.fixtureId)) continue;
-      const fixtureHasSquadList = (ctx.listedByPlayer.get(-1)?.has(fx.fixtureId) ?? false);
-      if (fixtureHasSquadList && !listedSet.has(fx.fixtureId)) absentMissed += 1;
-    }
-  }
-  const benchedNonInjury = Math.max(0, counts.nonInjuryMissed - absentMissed);
-  const k = kFromNonInjuryMissed(benchedNonInjury);
+  // Squad absence without an injury record is "not selected" and counts toward k like a benched match.
+  const k = kFromNonInjuryMissed(counts.nonInjuryMissed);
   const floorInput = {
     modelValue,
     careerEstimate: ctx.careerByPlayer.get(player.id) ?? null,
@@ -428,7 +416,6 @@ export function unusedDampingFor(
     substantialFloor,
     k,
     ...counts,
-    absentMissed,
   };
 }
 
