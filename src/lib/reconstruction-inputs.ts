@@ -398,17 +398,28 @@ export function buildReconstructionDays(input: {
   const fallbackClub: ClubState = { teamId: input.player.teamId, leagueId: input.player.leagueId };
   const transfers = usableTransfers(input.transfers, input.player.name, input.fixtures);
   let priorLeagueId: number | null = null;
+  let priorTeamId: number | null = null;
   let leagueMoveDate: string | null = null;
   let parentLeagueId: number | null = null;
+  let priorMove: NonNullable<ReconstructionDayInput["modelInput"]["priorMove"]> | null = null;
 
   for (const date of eachUtcDate(input.start, input.end)) {
     const labelledSeason = labelledSeasonForDate(date);
     const club = clubOnDate(date, transfers, input.matches, fallbackClub, input.fixtures);
     if (priorLeagueId == null) priorLeagueId = club.leagueId;
-    if (club.leagueId != null && priorLeagueId != null && club.leagueId !== priorLeagueId && leagueMoveDate == null) {
+    if (priorTeamId == null) priorTeamId = club.teamId;
+    if (club.teamId != null && priorTeamId != null && club.teamId !== priorTeamId && leagueMoveDate == null && carriedDay) {
       leagueMoveDate = date;
       const loan = transfers.find((transfer) => transfer.transfer_date === date && isLoanFee(transfer.fee_text));
       parentLeagueId = loan ? priorLeagueId : null;
+      priorMove = {
+        leagueId: carriedDay.modelInput.leagueId ?? priorLeagueId,
+        standingRank: carriedDay.modelInput.standingRank ?? null,
+        leagueTeamCount: carriedDay.modelInput.leagueTeamCount ?? null,
+        teamPlayed: carriedDay.modelInput.teamPlayed ?? null,
+        teamPoints: carriedDay.modelInput.teamPoints ?? null,
+        leagueStrength: leagueStrengthFor(carriedDay.modelInput.leagueId ?? priorLeagueId),
+      };
     }
     const clubFixtures = finishedClubFixtures(input.fixtures, club.teamId);
     const matchDates = clubMatchDates(clubFixtures, club.teamId);
@@ -484,6 +495,7 @@ export function buildReconstructionDays(input: {
         priorLeagueStrength: leagueMoveDate == null ? null : leagueStrengthFor(priorLeagueId),
         leagueChangeWeight: leagueMoveDate == null ? 1 : leagueChangeWeightFor(matchesAtNewClub),
         parentLeagueId,
+        priorMove,
         standingRank: standing?.rank ?? null,
         leagueTeamCount: standing?.teamCount ?? league?.teamCount ?? 20,
         teamPlayed: standing?.played ?? null,

@@ -192,6 +192,18 @@ export async function reconstructPlayerFromStoredData(
   ].find((value): value is string => Boolean(value));
   const start = firstDataDate && firstDataDate > window.start ? firstDataDate : window.start;
 
+  const curatedFees = await sql<{
+    transfer_date: string;
+    fee_millions: string | number;
+    rights_pct: string | number | null;
+  }>(
+    `select transfer_date::text as transfer_date, fee_millions, rights_pct
+     from curated_transfer_fees
+     where api_player_id = $1
+     order by transfer_date`,
+    [player.api_player_id],
+  ).catch(() => []);
+
   const days = buildReconstructionDays({
     start,
     end,
@@ -209,8 +221,26 @@ export async function reconstructPlayerFromStoredData(
     fixtures: fixtureRows,
   });
 
+  const { resolveFeeRights } = await import("./fee-rights");
+  const { FEE_MAX_WEIGHT, FEE_WINDOW_YEARS } = await import("./availability-value");
+  const pricedDays = days.map((day) => {
+    const latest = [...curatedFees]
+      .filter((fee) => (dateOnly(fee.transfer_date) ?? "") <= day.date)
+      .at(-1);
+    if (!latest) return day;
+    const feeDate = dateOnly(latest.transfer_date) ?? day.date;
+    const years = Math.max(0, (Date.parse(`${day.date}T00:00:00Z`) - Date.parse(`${feeDate}T00:00:00Z`)) / (365.25 * 86_400_000));
+    if (years > FEE_WINDOW_YEARS) return day;
+    const rights = resolveFeeRights(Number(latest.fee_millions), latest.rights_pct);
+    return {
+      ...day,
+      feeAnchorValue: rights.fee,
+      feeAnchorWeight: FEE_MAX_WEIGHT * Math.max(0, 1 - years / FEE_WINDOW_YEARS),
+    };
+  });
+
   const result = reconstructDailySeries({
-    days,
+    days: pricedDays,
     joinPrice: join.price,
     joinDate: join.date,
   });
