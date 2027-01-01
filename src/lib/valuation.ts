@@ -119,7 +119,31 @@ export type ModelValueInput = {
   baseline?: SeasonBaseline | null;
   /** Used by the fee calibration grid search. Live pricing leaves this unset. */
   leagueStrengthOverride?: number | null;
+  /**
+   * Live pricing only. For a known age above 28 with current-season minutes,
+   * replace the post-peak blend with the older-player blend below.
+   * Career values and league calibration leave this unset.
+   */
+  olderPlayerBlend?: boolean;
 };
+
+export const OLDER_PLAYER_BLEND = {
+  minAge: 28,
+  referenceAge: 28,
+  maxWeight: 0.75,
+  minutesShareFull: 0.6,
+  maxAdjustmentLog: Math.log(3),
+} as const;
+
+/** Fitted age contribution to log V, including the post-29 decline. */
+export function ageContribution(age: number): number {
+  const dev = (age - 24) / 5;
+  return (
+    MODEL_COEF.ageDev * dev +
+    MODEL_COEF.ageDev2 * dev * dev +
+    MODEL_COEF.ageOver29 * (Math.max(0, age - 29) / 5)
+  );
+}
 
 export type SeasonStatSlice = {
   season: number;
@@ -404,7 +428,21 @@ export function computeExchangeXIValue(input: ModelValueInput): ModelValueBreakd
       : Number.POSITIVE_INFINITY;
   let currentPerformanceWeight = 0;
   let ageAdjustmentLog = 0;
-  if (knownAge != null && age > peakAge) {
+  const olderBlend =
+    input.olderPlayerBlend === true &&
+    knownAge != null &&
+    knownAge > OLDER_PLAYER_BLEND.minAge &&
+    input.seasonMinutes > 0;
+  if (olderBlend && knownAge != null) {
+    const e = Math.max(
+      clamp((shrunkRating - CURRENT_PERFORMANCE.baselineRating) / CURRENT_PERFORMANCE.ratingRange, 0, 1),
+      clamp(posProd / CURRENT_PERFORMANCE.productionRange, 0, 1),
+    );
+    const m = clamp(minutesShare / OLDER_PLAYER_BLEND.minutesShareFull, 0, 1);
+    currentPerformanceWeight = OLDER_PLAYER_BLEND.maxWeight * e * m;
+    const decline = Math.max(0, ageContribution(OLDER_PLAYER_BLEND.referenceAge) - ageContribution(knownAge));
+    ageAdjustmentLog = Math.min(OLDER_PLAYER_BLEND.maxAdjustmentLog, currentPerformanceWeight * decline);
+  } else if (knownAge != null && age > peakAge) {
     const peakDev = (peakAge - 24) / 5;
     const peakAgeTerm =
       MODEL_COEF.ageDev * peakDev + MODEL_COEF.ageDev2 * peakDev * peakDev;
