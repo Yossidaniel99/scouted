@@ -30,13 +30,19 @@ export async function POST(request: Request) {
   try {
     if (action === "create") {
       const name = typeof body?.name === "string" ? body.name : "";
-      return Response.json(await createFriendLeague(user.id, name), {
+      const created = await createFriendLeague(user.id, name);
+      const { evaluateAchievements } = await import("@/lib/achievements");
+      await evaluateAchievements(user.id).catch(() => undefined);
+      return Response.json(created, {
         headers: { "cache-control": "no-store" },
       });
     }
     if (action === "join") {
       const code = typeof body?.code === "string" ? body.code : "";
-      return Response.json(await joinFriendLeague(user.id, code), {
+      const joined = await joinFriendLeague(user.id, code);
+      const { evaluateAchievements } = await import("@/lib/achievements");
+      await evaluateAchievements(user.id).catch(() => undefined);
+      return Response.json(joined, {
         headers: { "cache-control": "no-store" },
       });
     }
