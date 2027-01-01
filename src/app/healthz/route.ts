@@ -136,6 +136,14 @@ export async function GET(request: Request) {
         "select value from game_meta where key = 'price_realign_fee_weight_v1'",
       );
       const feeWeightRealignment = feeWeightRows[0] ? JSON.parse(feeWeightRows[0].value) : null;
+      const curatedRows = await sql<{ value: string }>(
+        "select value from game_meta where key = 'price_realign_curated_fees_v1'",
+      );
+      const curatedFeesRealignment = curatedRows[0] ? JSON.parse(curatedRows[0].value) : null;
+      const curatedFeeRows = await sql<{ api_player_id: number; transfer_date: string; fee_millions: string; source_name: string; source_url: string; source_date: string }>(
+        "select api_player_id, transfer_date::text, fee_millions::text, source_name, source_url, source_date::text from curated_transfer_fees order by api_player_id",
+      ).catch(() => []);
+      curatedFeesRealignment && Object.assign(curatedFeesRealignment, { curatedFees: curatedFeeRows });
       const availabilityRows = await sql<{ via: string | null; unavailable: string | null; fee: string | null; reported: string | null; n: string | number }>(
         "select factors->'availabilityModel'->>'via' as via, factors->'availabilityModel'->>'unavailable' as unavailable, " +
           "case when factors->'availabilityModel'->'fee' is null or factors->'availabilityModel'->>'fee' is null then 'no' else 'yes' end as fee, " +
@@ -149,7 +157,7 @@ export async function GET(request: Request) {
       const floorRows = await sql<{ n: string | number }>(
         "select count(*) as n from price_history where price_date = (select max(price_date) from price_history) and jsonb_typeof(factors) = 'object' and factors->'unusedSeason'->>'substantialFloor' = 'true'",
       );
-      return Response.json({ ...simulation, realignment, dampedRealignment, correctedDataRealignment, dataRepair, substantialFloorCount: Number(floorRows[0]?.n ?? 0), injuryFeeRealignment, tightenedRealignment, feeWeightRealignment, availabilitySummary }, {
+      return Response.json({ ...simulation, realignment, dampedRealignment, correctedDataRealignment, dataRepair, substantialFloorCount: Number(floorRows[0]?.n ?? 0), injuryFeeRealignment, tightenedRealignment, feeWeightRealignment, curatedFeesRealignment, availabilitySummary }, {
         headers: { "cache-control": "no-store" },
       });
     } catch (error) {
