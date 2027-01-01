@@ -380,6 +380,14 @@ async function runCompetitionMaintenanceUnlocked(reason: string): Promise<void> 
     );
   }
   try {
+    const { runDuelMaintenance } = await import("./duels");
+    await runDuelMaintenance();
+  } catch (error) {
+    console.warn(
+      `[duels] update failed (${reason}): ${error instanceof Error ? error.message : "unknown error"}`,
+    );
+  }
+  try {
     const { rebuildRecommendations } = await import("./recommendations");
     await rebuildRecommendations();
   } catch (error) {

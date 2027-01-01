@@ -7,6 +7,7 @@ const TABS = [
   { href: "/leaderboard?board=division", id: "division", label: "Division" },
   { href: "/leagues", id: "friends", label: "Friends" },
   { href: "/calls", id: "calls", label: "Calls" },
+  { href: "/duels", id: "duels", label: "Duels" },
 ] as const;
 
 export function CompetitionNav({ current }: { current: (typeof TABS)[number]["id"] }) {
