@@ -24,6 +24,8 @@ export async function POST(request: Request) {
     : [];
   try {
     const saved = await submitDailyCall(user.id, playerIds);
+    const { evaluateAchievements } = await import("@/lib/achievements");
+    await evaluateAchievements(user.id).catch(() => undefined);
     return Response.json(
       { saved, state: await readDailyCallsState(user.id) },
       { headers: { "cache-control": "no-store" } },

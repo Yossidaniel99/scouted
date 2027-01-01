@@ -2,6 +2,8 @@ import Link from "next/link";
 import { GuestSaveBanner } from "@/components/GuestSaveBanner";
 import { ProfileEditor } from "@/components/ProfileEditor";
 import { getSessionUser } from "@/lib/auth";
+import { TrophyCabinet } from "@/components/TrophyCabinet";
+import { evaluateAchievements } from "@/lib/achievements";
 
 export const dynamic = "force-dynamic";
 
@@ -33,6 +35,7 @@ export default async function ProfilePage() {
         avatarUrl={user.avatarUrl}
         isGuest={user.isGuest}
       />
+      <TrophyCabinet initial={await evaluateAchievements(user.id)} />
     </div>
   );
 }

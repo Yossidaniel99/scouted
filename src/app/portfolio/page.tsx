@@ -15,6 +15,8 @@ import { SeasonResultBanner } from "@/components/SeasonResultBanner";
 import { readUnseenSeasonResult } from "@/lib/seasons";
 import { RecommendationStrip } from "@/components/RecommendationBoard";
 import { readRecommendationBoard } from "@/lib/recommendations";
+import { TrophyCabinet } from "@/components/TrophyCabinet";
+import { evaluateAchievements } from "@/lib/achievements";
 
 export default async function PortfolioPage() {
   const user = await getSessionUser();
@@ -38,6 +40,7 @@ export default async function PortfolioPage() {
   const filled = portfolio.holdings.length;
   const unseen = await readUnseenSeasonResult(user.id).catch(() => null);
   const recommendations = await readRecommendationBoard(user.id);
+  const trophies = await evaluateAchievements(user.id);
 
   return (
     <div style={{ display: "grid", gap: 16, paddingTop: 8 }}>
@@ -98,6 +101,7 @@ export default async function PortfolioPage() {
       <RecommendationStrip board={recommendations} signedIn />
 
       <VsIndexCard vsIndex={portfolio.vsIndex} />
+      <TrophyCabinet initial={trophies} />
 
       {portfolio.holdings.length > 0 && (
         <section style={{ display: "grid", gap: 8 }}>

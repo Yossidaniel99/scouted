@@ -44,6 +44,8 @@ export async function POST(request: Request) {
     );
     const totalValue = Number(valueRows[0]?.portfolio_value ?? valueRows[0]?.cash ?? result.cash);
     const personalBest = await recordPeak(user.id, totalValue).catch(() => false);
+    const { evaluateAchievements } = await import("@/lib/achievements");
+    await evaluateAchievements(user.id).catch(() => undefined);
     return Response.json(
       { ...result, personalBest, profitableSell: side === "sell" && (result.realizedPnl ?? 0) > 0 },
       { headers: { "cache-control": "no-store" } },

@@ -8,7 +8,8 @@ export type NotificationKind =
   | "match_event"
   | "season_result"
   | "streak_reminder"
-  | "daily_call_result";
+  | "daily_call_result"
+  | "achievement_unlock";
 
 export type NotificationView = {
   id: number;
