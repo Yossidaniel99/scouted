@@ -127,7 +127,7 @@ export function RecommendationStrip({
     <section style={{ display: "grid", gap: 10 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
         <h2 style={{ margin: 0, fontSize: 18, letterSpacing: "-0.03em" }}>Recommendations</h2>
-        <Link href="/market?tab=foryou" className="muted" style={{ fontSize: 13 }}>
+        <Link href="/market?tab=foryou" className="tap-link muted" style={{ fontSize: 13 }}>
           For you
         </Link>
       </div>

@@ -1,6 +1,5 @@
-import { DailyCallsBanner } from "@/components/DailyCallsBanner";
-import { YesterdayBestCallCard } from "@/components/YesterdayBestCallCard";
-import { IndexPanel } from "@/components/IndexPanel";
+import { FirstSessionGuide } from "@/components/FirstSessionGuide";
+import { MarketStrip } from "@/components/MarketStrip";
 import { LiveDataNote } from "@/components/LiveDataNote";
 import { MarketBrowser } from "@/components/MarketBrowser";
 import { RecommendationBoardView } from "@/components/RecommendationBoard";
@@ -20,6 +19,7 @@ import { readIndexSnapshot } from "@/lib/exchange-index";
 import { ensureRefreshLoop } from "@/lib/refresh";
 import { readRefreshState } from "@/lib/refresh-state";
 import { readYesterdayBestCall } from "@/lib/yesterday-best-call";
+import { readStarterPicks, userTradeCount } from "@/lib/starter-picks";
 
 export const dynamic = "force-dynamic";
 
@@ -92,6 +92,8 @@ export default async function MarketPage({
     tab === "foryou" ? readRecommendationBoard(user?.id ?? null) : Promise.resolve(null),
     readYesterdayBestCall(),
   ]);
+  const tradeCount = user ? await userTradeCount(user.id).catch(() => 0) : 0;
+  const starterPicks = user && tradeCount === 0 ? await readStarterPicks().catch(() => []) : [];
 
   const showMedia = isMediaEnabled();
 
@@ -108,11 +110,9 @@ export default async function MarketPage({
         </div>
       </div>
 
-      <IndexPanel index={index} compact />
+      <MarketStrip index={index} yesterday={yesterdayBest} />
 
-      <DailyCallsBanner />
-
-      <YesterdayBestCallCard reveal={yesterdayBest} compact />
+      {starterPicks.length > 0 ? <FirstSessionGuide picks={starterPicks} /> : null}
 
       <MarketBrowser
         items={result.items}

@@ -6,7 +6,7 @@ import { Money } from "@/components/Money";
 import { TraderAvatar } from "@/components/TraderAvatar";
 import { VsIndexCard } from "@/components/VsIndexCard";
 import { BOT_BADGE_EXPLANATION } from "@/lib/bots-enabled";
-import { formatPct, formatShares, STARTING_CASH } from "@/lib/format";
+import { formatPct, formatShares } from "@/lib/format";
 import { getPublicTrader } from "@/lib/portfolio";
 import { sql } from "@/lib/db";
 import { readTraderBadges } from "@/lib/seasons";
@@ -144,7 +144,7 @@ export default async function TraderProfilePage({
       <section style={{ display: "grid", gap: 8 }}>
         <h2 style={{ margin: 0, fontSize: 18 }}>Trade history</h2>
         {trader.trades.length === 0 ? (
-          <p className="muted">No trades yet. This book started at {STARTING_CASH} coins with no backdated history.</p>
+          <p className="muted">No trades yet. This book started at €10M play money with no backdated history.</p>
         ) : (
           trader.trades.map((trade) => (
             <div

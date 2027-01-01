@@ -84,7 +84,7 @@ export function formatPlayMoneyPrecise(coins: number): string {
 }
 
 export function playMoneyTitle(coins: number): string {
-  return `${formatCoins(coins)} coins · ${formatPlayMoneyPrecise(coins)} play-money Exchange XI value`;
+  return `${formatPlayMoneyPrecise(coins)} play-money Exchange XI value`;
 }
 
 export function formatPct(value: number): string {

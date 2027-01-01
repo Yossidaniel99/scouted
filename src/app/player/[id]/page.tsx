@@ -81,7 +81,7 @@ export default async function PlayerPage({
 
   return (
     <div style={{ display: "grid", gap: 16, paddingTop: 8 }}>
-      <Link href="/market" className="muted" style={{ fontSize: 13 }}>
+      <Link href="/market" className="tap-link muted" style={{ fontSize: 13 }}>
         ← Market
       </Link>
 
@@ -233,6 +233,25 @@ export default async function PlayerPage({
         })()}
       </div>
 
+      <div className="xi-sticky-trade">
+        <a href="#trade-panel" className="lime-btn">Buy</a>
+        <a href="#trade-panel" className="ghost-btn">Sell</a>
+      </div>
+
+      {/* Trade panel */}
+      <TradePanel
+        playerId={player.id}
+        playerName={player.shortName}
+        price={player.price}
+        signedIn={Boolean(user)}
+        cash={user?.cash ?? 0}
+        sharesOwned={holding?.shares ?? 0}
+        active={player.active}
+        priceValued={player.priceValued}
+        maxBuyCoins={buyLimits?.maxCoins}
+        buyBlockReason={buyLimits?.slotReason ?? null}
+      />
+
       <CareerValueChart
         estimates={career.estimates}
         live={liveCareer}
@@ -243,10 +262,11 @@ export default async function PlayerPage({
 
       {/* Valuation Breakdown */}
       {breakdown && (
-        <div className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
-            <strong>Daily Valuation Breakdown</strong>
-          </div>
+        <details className="card" style={{ padding: 16 }}>
+          <summary style={{ cursor: "pointer", fontWeight: 700, minHeight: 44, display: "flex", alignItems: "center" }}>
+            How is this priced?
+          </summary>
+          <div style={{ display: "grid", gap: 10, marginTop: 10 }}>
           <div
             style={{
               display: "grid",
@@ -273,22 +293,9 @@ export default async function PlayerPage({
             ±{MODEL_META.dailyMoveCapPct}%/day{breakdown.capped ? " (cap applied today)" : ""}.
             No demand factor, no simulated drift.
           </div>
-        </div>
+          </div>
+        </details>
       )}
-
-      {/* Trade panel */}
-      <TradePanel
-        playerId={player.id}
-        playerName={player.shortName}
-        price={player.price}
-        signedIn={Boolean(user)}
-        cash={user?.cash ?? 0}
-        sharesOwned={holding?.shares ?? 0}
-        active={player.active}
-        priceValued={player.priceValued}
-        maxBuyCoins={buyLimits?.maxCoins}
-        buyBlockReason={buyLimits?.slotReason ?? null}
-      />
 
       {/* Availability: most recent dated stored source */}
       {player.injured && availability && (

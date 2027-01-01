@@ -22,6 +22,8 @@ export type SessionUser = {
   nickname: string;
   displayName: string;
   cash: number;
+  portfolioValue: number;
+  dayChangePct: number;
   isGuest: boolean;
   avatarUrl: string;
 };
@@ -41,12 +43,13 @@ type SessionRow = {
   cash: string | number;
   is_guest: boolean | null;
   photo_updated_at: string | Date | null;
+  portfolio_value: string | number | null;
 };
 
 async function userFromToken(token: string): Promise<SessionUser | null> {
   if (!token || token.length < 16 || token.length > 256) return null;
   const rows = await sql<SessionRow>(
-    `select u.id, u.nickname, u.display_name, u.cash, u.is_guest, p.updated_at as photo_updated_at
+    `select u.id, u.nickname, u.display_name, u.cash, u.is_guest, u.portfolio_value, p.updated_at as photo_updated_at
      from sessions s
      join users u on u.id = s.user_id
      left join profile_photos p on p.user_id = u.id
@@ -62,11 +65,24 @@ async function userFromToken(token: string): Promise<SessionUser | null> {
   if (!row) return null;
   const id = asNumber(row.id);
   const displayName = row.display_name || row.nickname;
+  const cash = asNumber(row.cash);
+  let portfolioValue = asNumber(row.portfolio_value ?? cash);
+  let dayChangePct = 0;
+  try {
+    const { readHeaderSnapshot } = await import("./header-snapshot");
+    const snap = await readHeaderSnapshot(id);
+    portfolioValue = snap.portfolioValue;
+    dayChangePct = snap.dayChangePct;
+  } catch {
+    portfolioValue = cash;
+  }
   return {
     id,
     nickname: row.nickname,
     displayName,
-    cash: asNumber(row.cash),
+    cash,
+    portfolioValue,
+    dayChangePct,
     isGuest: row.is_guest !== false,
     avatarUrl: avatarUrlFor(id, row.photo_updated_at ?? displayName),
   };
@@ -139,6 +155,8 @@ export async function createUserSession(nickname: string): Promise<{
       nickname: row.nickname,
       displayName: row.display_name,
       cash: asNumber(row.cash),
+      portfolioValue: asNumber(row.cash),
+      dayChangePct: 0,
       isGuest: true,
       avatarUrl: avatarUrlFor(id, row.display_name),
     };

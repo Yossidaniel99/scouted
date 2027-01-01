@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { formatPlayMoney, STARTING_CASH } from "@/lib/format";
 
-export function GuestJoinForm({ nextPath = "/market" }: { nextPath?: string }) {
+export function GuestJoinForm({ nextPath = "/market?start=1" }: { nextPath?: string }) {
   const router = useRouter();
   const [nickname, setNickname] = useState("");
   const [error, setError] = useState("");
@@ -52,7 +52,7 @@ export function GuestJoinForm({ nextPath = "/market" }: { nextPath?: string }) {
       <button className="lime-btn" type="submit" disabled={pending}>
         {pending
           ? "Opening the market…"
-          : `Play with ${formatPlayMoney(STARTING_CASH)} play money`}
+          : `Play now with ${formatPlayMoney(STARTING_CASH)} play money`}
       </button>
       {error ? (
         <p className="down" style={{ margin: 0, fontSize: 13 }}>

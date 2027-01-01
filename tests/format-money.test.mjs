@@ -35,6 +35,6 @@ test("form rankings require 3 of the last 5 matches and 180 minutes", () => {
 
 test("precise euro amount and hover title keep the ledger coins", () => {
   assert.equal(formatPlayMoneyPrecise(171.17), "€171,170,000");
-  assert.match(playMoneyTitle(171.17), /171\.17 coins/);
+  assert.doesNotMatch(playMoneyTitle(171.17), /coins/);
   assert.match(playMoneyTitle(171.17), /€171,170,000/);
 });

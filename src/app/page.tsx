@@ -63,7 +63,12 @@ export default async function HomePage() {
                 Welcome back, <strong>{user.displayName}</strong>
               </div>
             </div>
-            <div className="muted">Cash <Money coins={user.cash} /></div>
+            <div className="muted">
+              Portfolio <Money coins={user.portfolioValue || user.cash} />
+              {" · "}
+              {user.dayChangePct > 0 ? "+" : ""}
+              {user.dayChangePct.toFixed(2)}% today
+            </div>
             <GuestSaveBanner show={user.isGuest} />
             <Link href="/scout" className="lime-btn">
               Daily scout
@@ -132,7 +137,7 @@ function SectionHead({ title, href }: { title: string; href: string }) {
   return (
     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
       <h2 style={{ margin: 0, fontSize: 18, letterSpacing: "-0.03em" }}>{title}</h2>
-      <Link href={href} className="muted" style={{ fontSize: 13 }}>
+      <Link href={href} className="tap-link muted" style={{ fontSize: 13 }}>
         See all
       </Link>
     </div>
