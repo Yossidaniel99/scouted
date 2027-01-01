@@ -136,7 +136,7 @@ async function notifyPriceMoves(dayKey: string): Promise<void> {
      join users u on u.id = h.user_id
      join players p on p.id = h.player_id
      where u.is_bot = false and u.deleted_at is null
-       and abs(p.change_pct) >= 5`,
+       and abs(p.change_pct) >= 3`,
   );
   for (const row of rows) {
     const pct = asNumber(row.change_pct);
@@ -179,7 +179,7 @@ async function notifyMatchEvents(): Promise<void> {
      where u.is_bot = false and u.deleted_at is null
        and s.played = true
        and s.match_date >= $1::date
-       and (s.goals > 0 or s.assists > 0 or s.rating is not null)`,
+       and (s.goals > 0 or s.assists > 0)`,
     [after],
   );
   let maxDate = after;
@@ -243,18 +243,19 @@ async function notifyStreakReminders(dayKey: string): Promise<void> {
   const rows = await sql<{ id: string | number }>(
     `select u.id
      from users u
-     left join login_streaks s on s.user_id = u.id
+     left join play_streaks s on s.user_id = u.id
      where u.is_bot = false and u.is_house = false and u.deleted_at is null
-       and (s.last_claim_day is distinct from $1)`,
+       and coalesce(s.streak_count, 0) > 0
+       and (s.last_play_day is distinct from $1)`,
     [dayKey],
   );
   for (const row of rows) {
     await insertNotification({
       userId: asNumber(row.id),
       kind: "streak_reminder",
-      title: "Daily streak is ready",
-      body: "Claim today's play-money bonus. Missing a day resets the streak.",
-      href: "/scout",
+      title: "Play streak is waiting",
+      body: "Submit Daily Calls or make a trade to keep your play streak. A free freeze covers one missed day after each 7-day run.",
+      href: "/calls",
       dedupeKey: `streak:${dayKey}`,
     });
   }

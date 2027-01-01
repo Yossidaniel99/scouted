@@ -10,15 +10,17 @@ export async function GET(request: Request) {
   if (!user) return jsonError("Sign in to see your streak", 401);
   const timeZone = new URL(request.url).searchParams.get("tz");
   const streak = await readStreak(user.id, timeZone);
-  if (!streak.claimedToday) {
+  const { readPlayStreak } = await import("@/lib/play-streak");
+  const play = await readPlayStreak(user.id).catch(() => null);
+  if (play && play.streakCount > 0 && !play.playedToday) {
     const { insertNotification } = await import("@/lib/notifications");
     await insertNotification({
       userId: user.id,
       kind: "streak_reminder",
-      title: "Daily streak is ready",
-      body: "Claim today's play-money bonus. Missing a day resets the streak.",
-      href: "/scout",
-      dedupeKey: `streak:${streak.todayKey}`,
+      title: "Play streak is waiting",
+      body: "Submit Daily Calls or make a trade to keep your play streak.",
+      href: "/calls",
+      dedupeKey: `streak:${play.todayKey}`,
     }).catch(() => undefined);
   }
   return Response.json(streak, {

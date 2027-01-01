@@ -16,6 +16,9 @@ import { extraLeaguesEnabled } from "@/lib/extra-leagues-flag";
 import { universeLabel } from "@/lib/club-meta";
 import { ensureRefreshLoop } from "@/lib/refresh";
 import { readRefreshState } from "@/lib/refresh-state";
+import { TodayHome } from "@/components/TodayHome";
+import { readTodayHome } from "@/lib/today-home";
+import { recordAnalyticsEvent } from "@/lib/analytics";
 
 export const dynamic = "force-dynamic";
 
@@ -29,6 +32,12 @@ export default async function HomePage() {
   ]);
   const showMedia = isMediaEnabled();
   const providers = enabledOAuthProviders();
+  const today = user ? await readTodayHome(user.id).catch(() => null) : null;
+  await recordAnalyticsEvent({
+    kind: user ? "return_visit" : "landing",
+    userId: user?.id ?? null,
+    path: "/",
+  }).catch(() => undefined);
 
   return (
     <div style={{ display: "grid", gap: 22, paddingTop: 12 }}>
@@ -70,6 +79,7 @@ export default async function HomePage() {
               {user.dayChangePct.toFixed(2)}% today
             </div>
             <GuestSaveBanner show={user.isGuest} />
+            {today ? <TodayHome today={today} /> : null}
             <Link href="/scout" className="lime-btn">
               Daily scout
             </Link>

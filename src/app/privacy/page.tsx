@@ -40,9 +40,12 @@ export default function PrivacyPage() {
         <strong>How we use data</strong>
         <p className="muted" style={{ margin: 0 }}>
           We use this data to run the game, show leaderboards, keep your
-          portfolio, prevent abuse, and meet deletion requests. We do not sell
-          personal data. We do not use play-money activity for credit, lending,
-          or real-money trading.
+          portfolio, prevent abuse, and meet deletion requests. We also store
+          first-party event counts for landing, join, first trade, Daily Calls,
+          shares, duels, and return visits so we can see whether the game is
+          working. Those events stay on Exchange XI. We do not use third-party
+          trackers, and we do not sell personal data. We do not use play-money
+          activity for credit, lending, or real-money trading.
         </p>
       </section>
       <section className="card" style={{ padding: 16, display: "grid", gap: 8 }}>

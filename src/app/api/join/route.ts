@@ -40,6 +40,8 @@ export async function POST(request: Request) {
     const { user, token } = await createUserSession(nickname);
     const jar = await cookies();
     jar.set(SESSION_COOKIE, token, sessionCookieOptions());
+    const { recordAnalyticsEvent } = await import("@/lib/analytics");
+    await recordAnalyticsEvent({ kind: "join", userId: user.id, path: "/" }).catch(() => undefined);
     return Response.json(
       { nickname: user.nickname, cash: user.cash },
       { headers: { "cache-control": "no-store" } },

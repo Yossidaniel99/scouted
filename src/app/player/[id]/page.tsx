@@ -80,7 +80,7 @@ export default async function PlayerPage({
   const last5Mins = last5.reduce((s, m) => s + (m.minutes ?? 0), 0);
 
   return (
-    <div style={{ display: "grid", gap: 16, paddingTop: 8 }}>
+    <div className="player-page" style={{ display: "grid", gap: 16, paddingTop: 8 }}>
       <Link href="/market" className="tap-link muted" style={{ fontSize: 13 }}>
         ← Market
       </Link>

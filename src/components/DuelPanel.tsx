@@ -9,9 +9,15 @@ import type { DuelView } from "@/lib/duels";
 export function DuelPanel({
   duels,
   defaultCode = "",
+  joinPrimary = false,
+  shareCode,
+  shareLink,
 }: {
   duels: DuelView[];
   defaultCode?: string;
+  joinPrimary?: boolean;
+  shareCode?: string;
+  shareLink?: string;
 }) {
   const router = useRouter();
   const [code, setCode] = useState(defaultCode);
@@ -62,13 +68,43 @@ export function DuelPanel({
         />
         <button
           type="button"
-          className="ghost-btn"
+          className={joinPrimary ? "lime-btn" : "ghost-btn"}
           disabled={busy || code.trim().length !== 4}
           onClick={() => void act({ action: "join", code })}
         >
           Join duel
         </button>
       </div>
+      {shareCode ? (
+        <div className="card" style={{ padding: 16, display: "grid", gap: 8 }}>
+          <strong>Invite {shareCode}</strong>
+          <button
+            type="button"
+            className="ghost-btn"
+            onClick={() => {
+              const text = shareLink ?? shareCode;
+              void navigator.clipboard?.writeText(text);
+            }}
+          >
+            Copy invite
+          </button>
+          {typeof navigator !== "undefined" && "share" in navigator ? (
+            <button
+              type="button"
+              className="lime-btn"
+              onClick={() => {
+                void navigator.share?.({
+                  title: "Exchange XI duel",
+                  text: `Join my Exchange XI duel with code ${shareCode}`,
+                  url: shareLink,
+                });
+              }}
+            >
+              Share invite
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {error && <p className="down">{error}</p>}
       {duels.map((duel) => (
         <Link key={duel.id} href={`/duels/${duel.id}`} className="card" style={{ padding: 16, display: "grid", gap: 6 }}>

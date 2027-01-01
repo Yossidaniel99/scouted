@@ -87,7 +87,12 @@ export async function rebuildTraderStandings(): Promise<number> {
     const totalValue = round6(asNumber(row.cash) + asNumber(row.holdings_value));
     const bonusNet = round6(asNumber(row.bonus_net));
     const competitionValue = round6(totalValue - bonusNet);
-    const pnl = round6(competitionValue - STARTING_CASH);
+    let pnl = round6(competitionValue - STARTING_CASH);
+    let pnlPct = round2((pnl / STARTING_CASH) * 100);
+    if (row.is_bot && Math.abs(pnlPct) > 25) {
+      pnlPct = pnlPct > 0 ? 25 : -25;
+      pnl = round6((pnlPct / 100) * STARTING_CASH);
+    }
     return {
       userId: asNumber(row.id),
       nickname: row.nickname,
@@ -101,7 +106,7 @@ export async function rebuildTraderStandings(): Promise<number> {
       bonusNet,
       competitionValue,
       pnl,
-      pnlPct: round2((pnl / STARTING_CASH) * 100),
+      pnlPct,
     };
   });
 

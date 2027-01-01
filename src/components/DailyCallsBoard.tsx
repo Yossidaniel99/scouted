@@ -55,6 +55,7 @@ export function DailyCallsBoard({
   function addPick(player: CallPlayerView) {
     if (locked || picks.length >= 3 || pickedIds.has(player.id)) return;
     setPicks((current) => [...current, player]);
+    setQuery("");
   }
 
   async function submit() {
@@ -72,7 +73,7 @@ export function DailyCallsBoard({
         return;
       }
       if (data.state) setState(data.state);
-      celebrate("Daily Calls locked in");
+      celebrate("Locked in – results after tonight's close");
     } finally {
       setBusy(false);
     }
@@ -94,9 +95,9 @@ export function DailyCallsBoard({
         </div>
         <p className="muted" style={{ margin: 0, fontSize: 13, lineHeight: 1.45 }}>
           Pick three football players you think will rise at the next daily price update.
-          A correct rise scores 100 points times rarity. Rarity is 1 divided by the share of
-          human callers who picked that player, capped at 10×. Bots are excluded. Free, and
-          separate from your portfolio.
+          A correct rise scores 100 points times rarity. If only 5% pick him and he rises, that
+          call scores 1,000 pts after the 10× cap. The play streak continues when you submit
+          Daily Calls or make a trade. One free freeze is earned every 7 play days.
         </p>
         {signedIn && (
           <div style={{ display: "flex", gap: 16, flexWrap: "wrap", fontSize: 13 }}>
@@ -178,6 +179,11 @@ export function DailyCallsBoard({
                       <strong>{player.shortName}</strong>
                       <span className="muted" style={{ display: "block", fontSize: 12 }}>
                         {player.position} · {player.club}
+                        {player.pickShare != null
+                          ? ` · ${(player.pickShare * 100).toFixed(0)}% of callers`
+                          : player.humanCallers
+                            ? " · no callers yet"
+                            : " · rarity updates as humans call"}
                       </span>
                     </span>
                     <span className={player.changePct >= 0 ? "up" : "down"}>{formatPct(player.changePct)}</span>
@@ -213,25 +219,16 @@ export function DailyCallsBoard({
         </section>
       )}
 
-      {state.previous && (
+      {state.previous?.score != null && (
+        <YesterdayReveal picks={state.previous.picks} score={state.previous.score} />
+      )}
+
+      {state.previous && state.previous.score == null && (
         <section className="card" style={{ padding: 16, display: "grid", gap: 8 }}>
           <strong>Previous call day {state.previous.dayKey}</strong>
-          {state.previous.score == null ? (
-            <p className="muted" style={{ margin: 0 }}>
-              Waiting for the next daily price update to score these calls.
-            </p>
-          ) : (
-            <>
-              <div>Score {state.previous.score}</div>
-              {state.previous.picks.map((pick) => (
-                <div key={pick.id} className="muted" style={{ fontSize: 13 }}>
-                  {pick.shortName}: {pick.correct ? "rose" : "did not rise"}
-                  {pick.changePctResolved != null ? ` (${formatPct(pick.changePctResolved)})` : ""}
-                  {pick.callerCount != null ? ` · ${pick.callerCount} caller${pick.callerCount === 1 ? "" : "s"}` : ""}
-                </div>
-              ))}
-            </>
-          )}
+          <p className="muted" style={{ margin: 0 }}>
+            Waiting for the next daily price update to score these calls.
+          </p>
         </section>
       )}
 
@@ -261,5 +258,53 @@ export function DailyCallsBoard({
         )}
       </section>
     </div>
+  );
+}
+
+function YesterdayReveal({
+  picks,
+  score,
+}: {
+  picks: Array<{ id: string; shortName: string; correct: boolean | null; points: number | null }>;
+  score: number;
+}) {
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    if (shown >= picks.length) return;
+    const timer = window.setTimeout(() => setShown((value) => value + 1), 700);
+    return () => window.clearTimeout(timer);
+  }, [picks.length, shown]);
+  const squares = picks
+    .map((pick) => (pick.correct ? "🟩" : "⬛"))
+    .join("");
+  return (
+    <section className="card" style={{ padding: 16, display: "grid", gap: 8 }}>
+      <strong>Yesterday · {shown >= picks.length ? `${score} pts` : "Revealing…"}</strong>
+      {picks.slice(0, shown).map((pick) => (
+        <div key={pick.id} style={{ display: "flex", justifyContent: "space-between" }}>
+          <span>{pick.shortName}</span>
+          <span className={pick.correct ? "up" : "muted"}>
+            {pick.correct ? "Rose" : "No rise"} · {pick.points ?? 0} pts
+          </span>
+        </div>
+      ))}
+      {shown >= picks.length ? (
+        <button
+          type="button"
+          className="ghost-btn"
+          onClick={() => {
+            const text = `Exchange XI Daily Calls\n${squares}\nexchangexi.com`;
+            void navigator.clipboard?.writeText(text);
+            void fetch("/api/analytics", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ kind: "share" }),
+            }).catch(() => undefined);
+          }}
+        >
+          Copy spoiler-free share
+        </button>
+      ) : null}
+    </section>
   );
 }

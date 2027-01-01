@@ -33,7 +33,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: "calls_10", title: "Ten call days", detail: "Submit Daily Calls on 10 days.", target: 10 },
   { id: "calls_50", title: "Fifty call days", detail: "Submit Daily Calls on 50 days.", target: 50 },
   { id: "call_day_100", title: "Hundred-point day", detail: "Score 100 or more on one Daily Calls day.", target: 1 },
-  { id: "calls_week", title: "Seven call days", detail: "Submit Daily Calls on seven days.", target: 7 },
+  { id: "calls_week", title: "Seven call days", detail: "Submit Daily Calls on seven separate days.", target: 7 },
   { id: "join_league", title: "Friend league", detail: "Join someone else's friend league.", target: 1 },
   { id: "create_league", title: "League founder", detail: "Create a friend league.", target: 1 },
   { id: "join_duel", title: "Duel accepted", detail: "Join a weekly duel as the opponent.", target: 1 },
