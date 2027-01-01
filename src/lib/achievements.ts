@@ -5,6 +5,16 @@ import { STARTING_CASH } from "./format";
 import { insertNotification } from "./notifications";
 import { userVsIndex } from "./exchange-index";
 
+function dayKey(value: string | Date): string {
+  if (value instanceof Date) {
+    const y = value.getFullYear();
+    const m = String(value.getMonth() + 1).padStart(2, "0");
+    const d = String(value.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+  return String(value).slice(0, 10);
+}
+
 export type AchievementView = AchievementDef & {
   progress: number;
   unlocked: boolean;
@@ -156,10 +166,10 @@ async function collectProgress(userId: number): Promise<ProgressMap> {
          max(price_date) filter (where price >= $3) as recovered_on
        from price_history
        where player_id = $1 and price_date >= $2::date`,
-      [holding.player_id, String(firstBuy[0].bought_on).slice(0, 10), cost],
+      [holding.player_id, dayKey(firstBuy[0].bought_on), cost],
     );
-    const dippedOn = path[0]?.dipped_on ? String(path[0].dipped_on).slice(0, 10) : null;
-    const recoveredOn = path[0]?.recovered_on ? String(path[0].recovered_on).slice(0, 10) : null;
+    const dippedOn = path[0]?.dipped_on ? dayKey(path[0].dipped_on) : null;
+    const recoveredOn = path[0]?.recovered_on ? dayKey(path[0].recovered_on) : null;
     if (dippedOn && recoveredOn && recoveredOn > dippedOn && asNumber(holding.current_price) >= cost) {
       recovered = 1;
       break;
