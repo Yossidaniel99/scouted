@@ -43,7 +43,7 @@ function realEmail(email: string | null | undefined): string | null {
   return value;
 }
 
-async function uniqueNickname(
+export async function uniqueNickname(
   tx: Queryable,
   preferred: string,
 ): Promise<string> {
@@ -62,7 +62,7 @@ async function uniqueNickname(
   return `s${randomBytes(6).toString("hex")}`.slice(0, 16);
 }
 
-async function uniqueDisplayName(
+export async function uniqueDisplayName(
   tx: Queryable,
   preferred: string,
   exceptUserId?: number,

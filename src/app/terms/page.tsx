@@ -5,7 +5,7 @@ export default function TermsPage() {
     <article style={{ display: "grid", gap: 14, paddingTop: 8, lineHeight: 1.55 }}>
       <h1 style={{ margin: 0, letterSpacing: "-0.04em" }}>Terms of Use</h1>
       <p className="muted" style={{ margin: 0 }}>
-        Last updated: 30 December 2026.
+        Last updated: 1 January 2027.
       </p>
       <section className="card" style={{ padding: 16, display: "grid", gap: 8 }}>
         <strong>Operator</strong>
@@ -32,11 +32,13 @@ export default function TermsPage() {
       <section className="card" style={{ padding: 16, display: "grid", gap: 8 }}>
         <strong>Accounts</strong>
         <p className="muted" style={{ margin: 0 }}>
-          You may play as a guest with a nickname or sign in with Google, X, or
-          Facebook. Guest progress is stored against this device session. If you
-          sign in on the same device, that guest portfolio can be linked to the
-          social account. Display names must follow the in-app rules. Do not
-          impersonate other people.
+          You may play as a guest with a nickname, create a username and
+          password, or sign in with Google, X, or Facebook. Guest progress is
+          stored against this device session. If you sign in on the same device,
+          that guest portfolio can be linked to the new account. Username
+          accounts do not require an email, and a forgotten password cannot be
+          recovered unless Google is also linked. Display names must follow the
+          in-app rules. Do not impersonate other people.
         </p>
       </section>
       <section className="card" style={{ padding: 16, display: "grid", gap: 8 }}>

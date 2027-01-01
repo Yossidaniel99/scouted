@@ -1,9 +1,12 @@
 import Link from "next/link";
+import { AccountSecurity } from "@/components/AccountSecurity";
 import { GuestSaveBanner } from "@/components/GuestSaveBanner";
 import { ProfileEditor } from "@/components/ProfileEditor";
 import { getSessionUser } from "@/lib/auth";
 import { TrophyCabinet } from "@/components/TrophyCabinet";
 import { evaluateAchievements } from "@/lib/achievements";
+import { enabledOAuthProviders } from "@/lib/oauth-providers";
+import { getPasswordAccount } from "@/lib/password-accounts";
 
 export const dynamic = "force-dynamic";
 
@@ -34,8 +37,22 @@ export default async function ProfilePage() {
         displayName={user.displayName}
         avatarUrl={user.avatarUrl}
         isGuest={user.isGuest}
-      />
+      >
+        {!user.isGuest ? <SignedInSecurity userId={user.id} /> : null}
+      </ProfileEditor>
       <TrophyCabinet initial={await evaluateAchievements(user.id)} />
     </div>
+  );
+}
+
+async function SignedInSecurity({ userId }: { userId: number }) {
+  const account = await getPasswordAccount(userId);
+  return (
+    <AccountSecurity
+      username={account?.username ?? null}
+      hasPassword={Boolean(account?.hasPassword)}
+      hasGoogle={Boolean(account?.hasGoogle)}
+      providers={enabledOAuthProviders()}
+    />
   );
 }

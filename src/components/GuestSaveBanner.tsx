@@ -14,8 +14,8 @@ export function GuestSaveBanner({ show }: { show: boolean }) {
       }}
     >
       <p className="muted" style={{ margin: 0, fontSize: 13, lineHeight: 1.4 }}>
-        Guest progress stays on this device. Sign in to keep it if you switch
-        phones or browsers.
+        Guest progress stays on this device. Sign in with Google or a username
+        to keep it if you switch phones or browsers.
       </p>
       <Link href="/signin" className="chip" data-active="true">
         Save

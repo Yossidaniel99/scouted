@@ -37,8 +37,8 @@ export default async function DataDeletionPage({
         <strong>Delete your account in the app</strong>
         <p className="muted" style={{ margin: 0 }}>
           Sign in, open Profile, and choose Delete account. This removes the
-          account, sessions, linked Google/X/Facebook ids, uploaded photo,
-          holdings, and trades.
+          account, sessions, username and password hash, linked
+          Google/X/Facebook ids, uploaded photo, holdings, and trades.
         </p>
       </section>
       <section className="card" style={{ padding: 16, display: "grid", gap: 8 }}>
