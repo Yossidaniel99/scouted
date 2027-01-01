@@ -450,7 +450,13 @@ export async function runReconstructionSlice(asOf = new Date().toISOString().sli
         "update price_reconstruction_meta set rebuilt_after_fixtures = true, updated_at = now() where singleton = true",
       );
     }
-    await markReconstructionPendingIfDataGrew();
+    // Finish an in-flight rebuild before requeueing players with newer match
+    // rows. Requeueing during the rebuild kept sending the same high-priced
+    // players back to the front of the queue.
+    const rebuild = await reconstructionProgress();
+    if (rebuild.pending === 0 && rebuild.error === 0) {
+      await markReconstructionPendingIfDataGrew();
+    }
     processed += await reconstructPendingPlayers(120);
   } else {
     // Reconstruct from whatever real data is already stored so charts can fill
