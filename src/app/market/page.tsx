@@ -1,4 +1,5 @@
 import { DailyCallsBanner } from "@/components/DailyCallsBanner";
+import { YesterdayBestCallCard } from "@/components/YesterdayBestCallCard";
 import { IndexPanel } from "@/components/IndexPanel";
 import { LiveDataNote } from "@/components/LiveDataNote";
 import { MarketBrowser } from "@/components/MarketBrowser";
@@ -18,6 +19,7 @@ import { isMediaEnabled } from "@/lib/media-flag";
 import { readIndexSnapshot } from "@/lib/exchange-index";
 import { ensureRefreshLoop } from "@/lib/refresh";
 import { readRefreshState } from "@/lib/refresh-state";
+import { readYesterdayBestCall } from "@/lib/yesterday-best-call";
 
 export const dynamic = "force-dynamic";
 
@@ -71,7 +73,7 @@ export default async function MarketPage({
   const page = Number.isInteger(pageRaw) && pageRaw > 0 ? pageRaw : 1;
 
   const user = await getSessionUser();
-  const [result, refreshState, index, recommendations] = await Promise.all([
+  const [result, refreshState, index, recommendations, yesterdayBest] = await Promise.all([
     tab === "foryou"
       ? Promise.resolve({ items: [], total: 0, page: 1, totalPages: 1, clubs: [] })
       : queryMarketPlayers({
@@ -88,6 +90,7 @@ export default async function MarketPage({
     readRefreshState(),
     readIndexSnapshot(),
     tab === "foryou" ? readRecommendationBoard(user?.id ?? null) : Promise.resolve(null),
+    readYesterdayBestCall(),
   ]);
 
   const showMedia = isMediaEnabled();
@@ -108,6 +111,8 @@ export default async function MarketPage({
       <IndexPanel index={index} compact />
 
       <DailyCallsBanner />
+
+      <YesterdayBestCallCard reveal={yesterdayBest} compact />
 
       <MarketBrowser
         items={result.items}

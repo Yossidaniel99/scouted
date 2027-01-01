@@ -5,6 +5,7 @@ const PATHS = [
   "/",
   "/market",
   "/calls",
+  "/calls/yesterday",
   "/prospects",
   "/leaderboard",
   "/privacy",

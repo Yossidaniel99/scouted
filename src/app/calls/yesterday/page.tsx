@@ -1,0 +1,55 @@
+import { ShareBestCall } from "@/components/ShareBestCall";
+import { YesterdayBestCallCard } from "@/components/YesterdayBestCallCard";
+import { siteUrl } from "@/lib/legal";
+import { readYesterdayBestCall } from "@/lib/yesterday-best-call";
+import { ensureRefreshLoop } from "@/lib/refresh";
+
+export const dynamic = "force-dynamic";
+
+export async function generateMetadata() {
+  const reveal = await readYesterdayBestCall();
+  const title =
+    reveal.status === "ready" && reveal.best
+      ? `Yesterday's best call: ${reveal.best.shortName}`
+      : "Yesterday's best call";
+  const image = `${siteUrl()}/api/calls/card`;
+  return {
+    title,
+    description: "The rarest successful Daily Call from the last scored day on Exchange XI.",
+    openGraph: {
+      title,
+      images: [{ url: image, width: 1200, height: 675 }],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      images: [image],
+    },
+  };
+}
+
+export default async function YesterdayBestCallPage() {
+  ensureRefreshLoop();
+  const reveal = await readYesterdayBestCall();
+  const shareUrl = `${siteUrl()}/calls/yesterday`;
+  return (
+    <div style={{ display: "grid", gap: 16, paddingTop: 8 }}>
+      <div>
+        <h1 style={{ margin: 0, letterSpacing: "-0.04em" }}>Yesterday&apos;s best call</h1>
+        <p className="muted" style={{ margin: "6px 0 0", lineHeight: 1.5 }}>
+          The rarest successful Daily Call from {reveal.callDay}. Human callers only.
+        </p>
+      </div>
+      <YesterdayBestCallCard reveal={reveal} />
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src="/api/calls/card"
+        alt="Yesterday's best call card"
+        width={1200}
+        height={675}
+        style={{ width: "100%", height: "auto", borderRadius: 20, border: "1px solid var(--line)" }}
+      />
+      <ShareBestCall url={shareUrl} title="Yesterday's best call on Exchange XI" />
+    </div>
+  );
+}
