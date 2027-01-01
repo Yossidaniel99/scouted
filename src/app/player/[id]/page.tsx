@@ -4,6 +4,7 @@ import { notFound, permanentRedirect } from "next/navigation";
 import { CareerValueChart } from "@/components/CareerValueChart";
 import { PlayerCollectibleCard } from "@/components/PlayerCollectibleCard";
 import { SharePriceChart } from "@/components/SharePriceChart";
+import { StickyTradeBar } from "@/components/StickyTradeBar";
 import { TradePanel } from "@/components/TradePanel";
 import { getSessionUser } from "@/lib/auth";
 import { Money } from "@/components/Money";
@@ -233,10 +234,7 @@ export default async function PlayerPage({
         })()}
       </div>
 
-      <div className="xi-sticky-trade">
-        <a href="#trade-panel" className="lime-btn">Buy</a>
-        <a href="#trade-panel" className="ghost-btn">Sell</a>
-      </div>
+      <StickyTradeBar />
 
       {/* Trade panel */}
       <TradePanel
