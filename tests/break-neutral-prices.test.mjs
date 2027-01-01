@@ -201,6 +201,25 @@ test("a summer transfer uses the new club table instead of walking the price dow
   );
 });
 
+test("a transfer onto a club with no stored table carries the previous price", () => {
+  const fixtures = [
+    { match_date: "2026-05-17", league_id: 88, season: 2025, home_team_id: 194, away_team_id: 195, home_goals: 1, away_goals: 0, status: "FT" },
+  ];
+  const days = buildReconstructionDays({
+    start: "2026-06-21",
+    end: "2026-07-19",
+    player: { birthDate: "2007-01-01", storedAge: 19, positionGroup: "DF", teamId: 420, leagueId: 88 },
+    matches: [],
+    transfers: [{ transfer_date: "2026-06-30", from_team_id: 194, to_team_id: 420 }],
+    seasonStats: [{ season: 2025, league_id: 88, team_id: 194, minutes: 900, rating: 6.8, goals: 0, assists: 1, team_played: 34 }],
+    fixtures,
+  });
+  const series = reconstructDailySeries({ days });
+  const before = series.points.find((point) => point.date === "2026-06-28").price;
+  const after = series.points.find((point) => point.date === "2026-07-19").price;
+  assert.equal(after, before);
+});
+
 test("missing current-season standings collapse club strength if the previous table is dropped", () => {
   const baseline = buildSeasonBaseline([
     { season: 2025, minutes: 1800, rating: 7.1, goals: 6, assists: 9, teamPlayed: 38 },
