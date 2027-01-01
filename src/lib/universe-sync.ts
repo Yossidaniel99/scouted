@@ -1,6 +1,11 @@
 import { countedApiFootballFetch } from "./api-football-client";
 import { collectLineups, knownCount, resolveLineups, saveLineups, startedFromSubstitute, type StoredLineup } from "./player-lineups";
 import {
+  loadDampingContext,
+  refreshUnusedSeasonInjuryHistory,
+  unusedDampingFor,
+} from "./unused-season-damping";
+import {
   canSpendApiFootball,
   remainingApiFootballBudget,
 } from "./api-football-usage";
@@ -33,7 +38,7 @@ import { extraLeaguesEnabled } from "./extra-leagues-flag";
 import { loadCalibratedLeagueStrengths } from "./league-calibration";
 import { asNumber, sql, withTransaction } from "./db";
 import { getNewsFeed } from "./news";
-import { buildSeasonBaseline, evaluatePlayerDaily, MODEL_META, stepDailyPrice, usesLegacyDailyMove, MODEL_ROLLOUT_DAYS, type DailyValuationResult, type PriceReset, type RecentFormInput, type SeasonStatSlice, type SourcedNewsInput } from "./valuation";
+import { buildSeasonBaseline, computeExchangeXIValue, evaluatePlayerDaily, MODEL_META, stepDailyPrice, usesLegacyDailyMove, MODEL_ROLLOUT_DAYS, type DailyValuationResult, type PriceReset, type RecentFormInput, type SeasonStatSlice, type SourcedNewsInput } from "./valuation";
 import { loadPriorSeasonStatsIfNeeded } from "./prior-seasons";
 import { repairDisplayedQuotesFromHistory } from "./quote-repair";
 import { dayKeyInZone } from "./day-key";
@@ -1730,11 +1735,14 @@ async function publishDailyValuationsNow(
         rollout_started_on: string | Date | null;
         merged_into: string | null;
         squad_updated_at: string | Date | null;
+        injured: boolean;
+        injury_date: string | Date | null;
       }>(
         `select id, api_player_id, age, birth_date, position_group, api_team_id, league_id,
                 active, price_valued, current_price, season_minutes, season_rating,
                 season_goals, season_assists, rebase_pending, valued_model_version,
-                rollout_from_price, rollout_started_on, merged_into, squad_updated_at
+                rollout_from_price, rollout_started_on, merged_into, squad_updated_at,
+                injured, injury_date
          from players
          where merged_into is null`,
       ),
@@ -1904,6 +1912,13 @@ async function publishDailyValuationsNow(
 
   const extraEnabled = extraLeaguesEnabled();
   const computed: ComputedRow[] = [];
+  let dampingContext: Awaited<ReturnType<typeof loadDampingContext>> | null = null;
+  try {
+    await refreshUnusedSeasonInjuryHistory();
+    dampingContext = await loadDampingContext(europeanSeasonYear(), asOfDate);
+  } catch (error) {
+    console.warn("[damping] inputs unavailable:", error instanceof Error ? error.message : String(error));
+  }
   for (const p of playerRows) {
     // Do not consume the one-time reset before real data for an outside-league
     // legacy player has been fetched.
@@ -1957,8 +1972,7 @@ async function publishDailyValuationsNow(
               : null;
 
     const legacyDailyMove = usesLegacyDailyMove(asOfDate, today?.factors, today != null);
-    const evalRes = evaluatePlayerDaily({
-      modelInput: {
+    const modelInput = {
         age: resolvePlayerAge({
           birthDate:
             p.birth_date instanceof Date
@@ -2003,7 +2017,68 @@ async function publishDailyValuationsNow(
                 priorSeasons.get(p.api_player_id)?.get(currentSeason - 2) ?? null,
               ]);
             })(),
-      },
+    };
+    let dampedModelValue: number | null = null;
+    let unusedDampingDetail: {
+      undampedModelValue: number;
+      floor: number;
+      k: number;
+      missed: number;
+      injuryMissed: number;
+      nonInjuryMissed: number;
+    } | undefined;
+    let unusedSeasonRecord: {
+      applied: boolean;
+      undampedModelValue: number;
+      floor: number | null;
+      k: number;
+      missed: number;
+      injuryMissed: number;
+      nonInjuryMissed: number;
+      injured: boolean;
+    } | undefined;
+    if (dampingContext && Number(p.season_minutes) === 0) {
+      const undampedValue = computeExchangeXIValue(modelInput).modelValue;
+      const damping = unusedDampingFor(
+        dampingContext,
+        {
+          id: p.id,
+          apiPlayerId: p.api_player_id,
+          teamId: p.api_team_id,
+          leagueId: p.league_id,
+          seasonMinutes: p.season_minutes,
+          injured: Boolean(p.injured),
+          injuryDate: p.injury_date,
+        },
+        undampedValue,
+      );
+      unusedSeasonRecord = {
+        applied: damping.applied,
+        undampedModelValue: undampedValue,
+        floor: damping.floor,
+        k: damping.k,
+        missed: damping.missed,
+        injuryMissed: damping.injuryMissed,
+        nonInjuryMissed: damping.nonInjuryMissed,
+        injured: Boolean(p.injured),
+      };
+      if (damping.applied && damping.floor != null) {
+        dampedModelValue = damping.modelValue;
+        unusedDampingDetail = {
+          undampedModelValue: undampedValue,
+          floor: damping.floor,
+          k: damping.k,
+          missed: damping.missed,
+          injuryMissed: damping.injuryMissed,
+          nonInjuryMissed: damping.nonInjuryMissed,
+        };
+      }
+    }
+
+    const evalRes = evaluatePlayerDaily({
+      modelInput,
+      dampedModelValue,
+      unusedDampingDetail,
       recentForm,
       newsItems: newsByPid.get(p.id) ?? [],
       prevPrice,
@@ -2137,7 +2212,7 @@ async function publishDailyValuationsNow(
       prevPrice: evalRes.prevPrice,
       changePct: evalRes.changePct,
       weekChangePct,
-      factorsJson: JSON.stringify(evalRes),
+      factorsJson: JSON.stringify(unusedSeasonRecord ? { ...evalRes, unusedSeason: unusedSeasonRecord } : evalRes),
       sparkJson: JSON.stringify(spark),
       origin,
       rolloutFrom,
