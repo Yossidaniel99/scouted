@@ -1,3 +1,4 @@
+import { latestResetNote } from "@/lib/reset-note";
 import Link from "next/link";
 import { notFound, permanentRedirect } from "next/navigation";
 import { CareerValueChart } from "@/components/CareerValueChart";
@@ -212,22 +213,16 @@ export default async function PlayerPage({
             Season stats, ratings, and match log below update as matches finish.
           </p>
         )}
-        {priceHistory
-          .filter((h) =>
-            h.factors != null &&
-            typeof h.factors === "object" &&
-            !Array.isArray(h.factors) &&
-            "reset" in (h.factors as Record<string, unknown>),
-          )
-          .map((h) => {
-            const reset = (h.factors as DailyValuationResult).reset;
-            return reset ? (
-              <p key={h.date} className="muted" style={{ margin: "10px 0 0", fontSize: 12, lineHeight: 1.45 }}>
-                {h.date} · One-time reset to Exchange XI model target: {formatPlayMoney(reset.previousPrice)} → {formatPlayMoney(reset.resetPrice)}. Daily % ignores this reset.
-                Pre-launch days on the share-price chart are a model reconstruction on the current formula, not trades. Earlier published prices from a previous model stay in history and are not plotted.
-              </p>
-            ) : null;
-          })}
+        {(() => {
+          const note = latestResetNote(priceHistory);
+          if (!note) return null;
+          return (
+            <p className="muted" style={{ margin: "10px 0 0", fontSize: 12, lineHeight: 1.45 }}>
+              {note.date} · {note.kind === "realignment" ? "One-time realignment to the Exchange XI model target" : "One-time reset to Exchange XI model target"}: {formatPlayMoney(note.previousPrice)} → {formatPlayMoney(note.newPrice)}. Daily % ignores this change.
+              Pre-launch days on the share-price chart are a model reconstruction on the current formula, not trades. Earlier published prices from a previous model stay in history and are not plotted.
+            </p>
+          );
+        })()}
       </div>
 
       <CareerValueChart
@@ -448,7 +443,9 @@ export default async function PlayerPage({
                     </td>
                     <td style={{ padding: "8px 6px" }}>{m.fixtureLabel}</td>
                     <td style={{ padding: "8px 6px", textAlign: "right", whiteSpace: "nowrap" }}>
-                      {m.played && m.minutes != null ? (
+                      {m.sourceMissing ? (
+                        <span className="muted">No source entry</span>
+                      ) : m.played && m.minutes != null ? (
                         `${m.minutes}'`
                       ) : (
                         <span className="muted">Did not play</span>

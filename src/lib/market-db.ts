@@ -115,6 +115,7 @@ export type PlayerMatchLogRow = {
   redCards: number;
   played: boolean;
   source: string;
+  sourceMissing?: boolean;
 };
 
 export type PlayerDetail = {
@@ -381,6 +382,95 @@ export async function getMergedPlayerRedirect(id: string): Promise<string | null
   return rows[0]?.merged_into ?? null;
 }
 
+type MatchLogDbRow = {
+  api_fixture_id: number;
+  match_date: string | Date;
+  league_id: number;
+  opponent_name: string;
+  fixture_label: string;
+  minutes: number | null;
+  rating: string | number | null;
+  goals: number;
+  assists: number;
+  yellow_cards: number;
+  red_cards: number;
+  played: boolean;
+  source: string;
+};
+
+function matchDateText(value: string | Date): string {
+  return value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
+}
+
+/**
+ * Finished fixtures of the player's current club that the source returned no
+ * player entry for are shown as "No source entry". They are not stored and are
+ * not labelled "Did not play", because the source did not say that.
+ */
+async function withMissingSourceFixtures(
+  row: { api_player_id: number | null; api_team_id: number | null },
+  matchRows: MatchLogDbRow[],
+): Promise<PlayerDetail["matchLog"]> {
+  const stored = matchRows.map((m) => ({
+    apiFixtureId: m.api_fixture_id,
+    matchDate: matchDateText(m.match_date),
+    leagueId: m.league_id,
+    opponentName: m.opponent_name,
+    fixtureLabel: m.fixture_label,
+    minutes: m.minutes,
+    rating: m.rating == null ? null : asNumber(m.rating),
+    goals: m.goals,
+    assists: m.assists,
+    yellowCards: m.yellow_cards,
+    redCards: m.red_cards,
+    played: m.played,
+    source: m.source,
+    sourceMissing: false,
+  }));
+  if (row.api_player_id == null || row.api_team_id == null) return stored;
+  const since = stored.length > 0 ? stored[stored.length - 1].matchDate : "2026-08-01";
+  const missing = await sql<{
+    api_fixture_id: number;
+    match_date: string | Date;
+    league_id: number;
+    home_team_id: number;
+    home_team_name: string;
+    away_team_name: string;
+    home_goals: number | null;
+    away_goals: number | null;
+  }>(
+    "select f.api_fixture_id, f.match_date, f.league_id, f.home_team_id, f.home_team_name, f.away_team_name, f.home_goals, f.away_goals " +
+      "from fixtures f " +
+      "where (f.home_team_id = $1 or f.away_team_id = $1) and f.status in ('FT','AET','PEN') and f.players_fetched = true " +
+      "and f.match_date >= $3::date " +
+      "and not exists (select 1 from player_match_stats s where s.api_fixture_id = f.api_fixture_id and s.api_player_id = $2) " +
+      "order by f.match_date desc limit 15",
+    [row.api_team_id, row.api_player_id, since],
+  ).catch(() => []);
+  const extra = missing.map((f) => {
+    const score = f.home_goals != null && f.away_goals != null ? " (" + f.home_goals + "-" + f.away_goals + ")" : "";
+    return {
+      apiFixtureId: f.api_fixture_id,
+      matchDate: matchDateText(f.match_date),
+      leagueId: f.league_id,
+      opponentName: f.home_team_id === row.api_team_id ? f.away_team_name : f.home_team_name,
+      fixtureLabel: f.home_team_name + " vs " + f.away_team_name + score,
+      minutes: null,
+      rating: null,
+      goals: 0,
+      assists: 0,
+      yellowCards: 0,
+      redCards: 0,
+      played: false,
+      source: "none",
+      sourceMissing: true,
+    };
+  });
+  return [...stored, ...extra]
+    .sort((a, b) => b.matchDate.localeCompare(a.matchDate) || b.apiFixtureId - a.apiFixtureId)
+    .slice(0, 15);
+}
+
 export async function getPlayerDetailById(id: string): Promise<PlayerDetail | null> {
   await seedLegacyPlayersIfNeeded();
   const cachedDetail = readMarketCache<PlayerDetail>(`player-detail:${id}`);
@@ -477,17 +567,46 @@ export async function getPlayerDetailById(id: string): Promise<PlayerDetail | nu
       h,
     ]),
   );
+  const realignmentRows = await sql<{
+    price_date: string | Date;
+    price: string | number;
+    change_pct: string | number;
+    factors: unknown;
+    origin: string;
+  }>(
+    "select price_date, price, change_pct, factors, origin from price_history " +
+      "where player_id = $1 and jsonb_typeof(factors) = 'object' " +
+      "and (factors ? 'realignment' or factors ? 'realignmentCorrected' or factors ? 'realignmentDamped' or factors ? 'realignmentCorrectedData') " +
+      "order by price_date",
+    [row.id],
+  ).catch(() => []);
+
+  const realignmentByDate = new Map(
+    realignmentRows.map((h) => [
+      h.price_date instanceof Date
+        ? h.price_date.toISOString().slice(0, 10)
+        : String(h.price_date).slice(0, 10),
+      h,
+    ]),
+  );
   const priceHistory: PlayerDetail["priceHistory"] = chartPoints.map((point) => {
     const reset = resetByDate.get(point.date);
+    const realigned = realignmentByDate.get(point.date);
+    const base = reset?.factors && typeof reset.factors === "object" && !Array.isArray(reset.factors)
+      ? (reset.factors as Record<string, unknown>)
+      : {};
+    const extra = realigned?.factors && typeof realigned.factors === "object" && !Array.isArray(realigned.factors)
+      ? (realigned.factors as Record<string, unknown>)
+      : {};
     return {
       date: point.date,
       price: point.price,
-      changePct: reset ? asNumber(reset.change_pct) : 0,
-      factors: reset?.factors ?? {},
+      changePct: reset ? asNumber(reset.change_pct) : realigned ? asNumber(realigned.change_pct) : 0,
+      factors: reset || realigned ? { ...base, ...extra } : {},
       origin: point.origin,
     };
   });
-  for (const reset of resetRows) {
+  for (const reset of [...resetRows, ...realignmentRows]) {
     const date =
       reset.price_date instanceof Date
         ? reset.price_date.toISOString().slice(0, 10)
@@ -564,24 +683,7 @@ export async function getPlayerDetailById(id: string): Promise<PlayerDetail | nu
       assists: seasonRow.assists,
       source: seasonRow.source,
     })),
-    matchLog: matchRows.map((m) => ({
-      apiFixtureId: m.api_fixture_id,
-      matchDate:
-        m.match_date instanceof Date
-          ? m.match_date.toISOString().slice(0, 10)
-          : String(m.match_date).slice(0, 10),
-      leagueId: m.league_id,
-      opponentName: m.opponent_name,
-      fixtureLabel: m.fixture_label,
-      minutes: m.minutes,
-      rating: m.rating == null ? null : asNumber(m.rating),
-      goals: m.goals,
-      assists: m.assists,
-      yellowCards: m.yellow_cards,
-      redCards: m.red_cards,
-      played: m.played,
-      source: m.source,
-    })),
+    matchLog: await withMissingSourceFixtures(row, matchRows),
     priceHistory,
     career,
   };

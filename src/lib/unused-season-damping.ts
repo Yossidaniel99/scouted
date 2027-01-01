@@ -19,11 +19,21 @@ import { europeanSeasonYear } from "./league-season";
  */
 export const UNUSED_DAMPING_RATE = 0.08;
 export const UNUSED_DAMPING_FREE_MISSES = 6;
+/**
+ * A zero-minute player who played a substantial recent league season keeps at least
+ * half of his pre-damping value. 1,500 league minutes is about 17 full matches,
+ * roughly a regular starter's or strong rotation player's season, so a short spell
+ * on the bench this season should not erase most of that established value.
+ */
+export const SUBSTANTIAL_RECENT_SEASON_MINUTES = 1500;
+export const SUBSTANTIAL_SEASON_MIN_SHARE = 0.5;
 
 export type UnusedDamping = {
   applied: boolean;
   modelValue: number;
   floor: number | null;
+  /** True when the substantial-recent-season rule raised the floor above the career/fallback floor. */
+  substantialFloor?: boolean;
   k: number;
   missed: number;
   injuryMissed: number;
@@ -50,11 +60,28 @@ export function unusedSeasonFloor(input: {
   modelValue: number;
   careerEstimate: number | null;
   leagueId: number | null;
+  /** Highest domestic-league minutes in either of the previous two seasons. */
+  recentSeasonMinutes?: number | null;
 }): number {
-  if (input.careerEstimate != null && Number.isFinite(input.careerEstimate) && input.careerEstimate > 0) {
-    return Math.max(0.5, input.careerEstimate);
+  const base =
+    input.careerEstimate != null && Number.isFinite(input.careerEstimate) && input.careerEstimate > 0
+      ? Math.max(0.5, input.careerEstimate)
+      : Math.max(leagueFloorFor(input.leagueId), 0.5 * input.modelValue);
+  if ((input.recentSeasonMinutes ?? 0) >= SUBSTANTIAL_RECENT_SEASON_MINUTES) {
+    return Math.max(base, SUBSTANTIAL_SEASON_MIN_SHARE * input.modelValue);
   }
-  return Math.max(leagueFloorFor(input.leagueId), 0.5 * input.modelValue);
+  return base;
+}
+
+export function substantialSeasonFloorApplied(input: {
+  modelValue: number;
+  careerEstimate: number | null;
+  leagueId: number | null;
+  recentSeasonMinutes?: number | null;
+}): boolean {
+  if ((input.recentSeasonMinutes ?? 0) < SUBSTANTIAL_RECENT_SEASON_MINUTES) return false;
+  const base = unusedSeasonFloor({ ...input, recentSeasonMinutes: 0 });
+  return SUBSTANTIAL_SEASON_MIN_SHARE * input.modelValue > base;
 }
 
 export function dampUnusedValue(modelValue: number, floor: number, k: number): number {
@@ -236,6 +263,7 @@ export type DampingContext = {
   injuriesByPlayer: Map<number, InjuryEvent[]>;
   sidelinedByPlayer: Map<number, SidelinedPeriod[]>;
   careerByPlayer: Map<string, number>;
+  recentMinutesByPlayer: Map<number, number>;
 };
 
 function iso(value: string | Date | null | undefined): string {
@@ -254,7 +282,7 @@ export async function loadDampingContext(season: number, asOfDate: string): Prom
   const apiIds = zeroPlayers.map((p) => p.api_player_id).filter((x): x is number => x != null);
   const playerIds = zeroPlayers.map((p) => p.id);
 
-  const [fixtures, played, injuries, sidelined, career] = await Promise.all([
+  const [fixtures, played, injuries, sidelined, career, recent] = await Promise.all([
     sql<{ api_fixture_id: number; match_date: string | Date; home_team_id: number; away_team_id: number }>(
       "select api_fixture_id, match_date, home_team_id, away_team_id from fixtures " +
         "where season = $1 and league_id = any($2::int[]) and status in ('FT','AET','PEN') " +
@@ -283,6 +311,13 @@ export async function loadDampingContext(season: number, asOfDate: string): Prom
       ? sql<{ player_id: string; model_value: string | number }>(
           "select distinct on (player_id) player_id, model_value from player_career_values where player_id = any($1::text[]) order by player_id, as_of desc",
           [playerIds],
+        )
+      : Promise.resolve([]),
+    apiIds.length
+      ? sql<{ api_player_id: number; minutes: number }>(
+          "select api_player_id, max(minutes)::int as minutes from player_season_stats " +
+            "where season in ($1, $2) and api_player_id = any($3::int[]) group by api_player_id",
+          [season - 1, season - 2, apiIds],
         )
       : Promise.resolve([]),
   ]);
@@ -316,7 +351,9 @@ export async function loadDampingContext(season: number, asOfDate: string): Prom
   }
   const careerByPlayer = new Map<string, number>();
   for (const c of career) careerByPlayer.set(c.player_id, asNumber(c.model_value));
-  return { fixturesByTeam, playedByPlayer, injuriesByPlayer, sidelinedByPlayer, careerByPlayer };
+  const recentMinutesByPlayer = new Map<number, number>();
+  for (const r of recent) recentMinutesByPlayer.set(r.api_player_id, Number(r.minutes) || 0);
+  return { fixturesByTeam, playedByPlayer, injuriesByPlayer, sidelinedByPlayer, careerByPlayer, recentMinutesByPlayer };
 }
 
 export function unusedDampingFor(
@@ -345,16 +382,20 @@ export function unusedDampingFor(
     currentInjuryDate: player.injuryDate ? iso(player.injuryDate) : null,
   });
   const k = kFromNonInjuryMissed(counts.nonInjuryMissed);
-  const floor = unusedSeasonFloor({
+  const floorInput = {
     modelValue,
     careerEstimate: ctx.careerByPlayer.get(player.id) ?? null,
     leagueId: player.leagueId,
-  });
+    recentSeasonMinutes: player.apiPlayerId != null ? (ctx.recentMinutesByPlayer.get(player.apiPlayerId) ?? 0) : 0,
+  };
+  const floor = unusedSeasonFloor(floorInput);
+  const substantialFloor = substantialSeasonFloorApplied(floorInput);
   const damped = dampUnusedValue(modelValue, floor, k);
   return {
     applied: damped < modelValue,
     modelValue: damped,
     floor,
+    substantialFloor,
     k,
     ...counts,
   };

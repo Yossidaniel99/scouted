@@ -118,7 +118,16 @@ export async function GET(request: Request) {
         "select value from game_meta where key = 'price_realign_damped_targets_v1'",
       );
       const dampedRealignment = dampedRows[0] ? JSON.parse(dampedRows[0].value) : null;
-      return Response.json({ ...simulation, realignment, dampedRealignment }, {
+      const correctedRows = await sql<{ value: string }>(
+        "select value from game_meta where key = 'price_realign_corrected_data_v1'",
+      );
+      const correctedDataRealignment = correctedRows[0] ? JSON.parse(correctedRows[0].value) : null;
+      const { readDataRepairState } = await import("@/lib/data-repair");
+      const dataRepair = await readDataRepairState().catch(() => null);
+      const floorRows = await sql<{ n: string | number }>(
+        "select count(*) as n from price_history where price_date = (select max(price_date) from price_history) and jsonb_typeof(factors) = 'object' and factors->'unusedSeason'->>'substantialFloor' = 'true'",
+      );
+      return Response.json({ ...simulation, realignment, dampedRealignment, correctedDataRealignment, dataRepair, substantialFloorCount: Number(floorRows[0]?.n ?? 0) }, {
         headers: { "cache-control": "no-store" },
       });
     } catch (error) {
