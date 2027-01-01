@@ -144,6 +144,10 @@ export async function GET(request: Request) {
         "select api_player_id, transfer_date::text, fee_millions::text, source_name, source_url, source_date::text from curated_transfer_fees order by api_player_id",
       ).catch(() => []);
       curatedFeesRealignment && Object.assign(curatedFeesRealignment, { curatedFees: curatedFeeRows });
+      const curated3Rows = await sql<{ value: string }>(
+        "select value from game_meta where key = 'price_realign_curated_fees_v3'",
+      );
+      const curatedFees3Realignment = curated3Rows[0] ? JSON.parse(curated3Rows[0].value) : null;
       const curated2Rows = await sql<{ value: string }>(
         "select value from game_meta where key = 'price_realign_curated_fees_v2'",
       );
@@ -161,7 +165,7 @@ export async function GET(request: Request) {
       const floorRows = await sql<{ n: string | number }>(
         "select count(*) as n from price_history where price_date = (select max(price_date) from price_history) and jsonb_typeof(factors) = 'object' and factors->'unusedSeason'->>'substantialFloor' = 'true'",
       );
-      return Response.json({ ...simulation, realignment, dampedRealignment, correctedDataRealignment, dataRepair, substantialFloorCount: Number(floorRows[0]?.n ?? 0), injuryFeeRealignment, tightenedRealignment, feeWeightRealignment, curatedFeesRealignment, curatedFees2Realignment, availabilitySummary }, {
+      return Response.json({ ...simulation, realignment, dampedRealignment, correctedDataRealignment, dataRepair, substantialFloorCount: Number(floorRows[0]?.n ?? 0), injuryFeeRealignment, tightenedRealignment, feeWeightRealignment, curatedFeesRealignment, curatedFees2Realignment, curatedFees3Realignment, availabilitySummary }, {
         headers: { "cache-control": "no-store" },
       });
     } catch (error) {
