@@ -36,7 +36,7 @@ export function latestResetNote(history: HistoryPoint[]): ResetNote | null {
         events.push({ date: point.date, kind: "reset", previousPrice, newPrice });
       }
     }
-    for (const key of ["realignmentCorrectedData", "realignmentDamped", "realignmentCorrected", "realignment"]) {
+    for (const key of ["realignmentInjuryFee", "realignmentCorrectedData", "realignmentDamped", "realignmentCorrected", "realignment"]) {
       const marker = asRecord(factors[key]);
       if (!marker) continue;
       const previousPrice = num(marker.oldPrice);

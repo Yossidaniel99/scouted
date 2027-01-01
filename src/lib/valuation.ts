@@ -662,13 +662,17 @@ export function evaluatePlayerDaily(input: {
   /** Damped model value for a player unused this season. Ignored when not below the computed V. */
   dampedModelValue?: number | null;
   unusedDampingDetail?: DailyValuationResult["unusedDamping"];
+  /** Allow the adjusted value to be above the computed V (injury-aware anchor and fee blend). */
+  allowModelValueIncrease?: boolean;
 }): DailyValuationResult {
   const legacyDailyMove = input.legacyDailyMove ?? usesLegacyDailyMove(input.asOfDate);
   const undampedComponents = computeExchangeXIValue(input.modelInput);
   const damped =
     input.dampedModelValue != null &&
     Number.isFinite(input.dampedModelValue) &&
-    input.dampedModelValue < undampedComponents.modelValue;
+    (input.allowModelValueIncrease
+      ? Math.abs(input.dampedModelValue - undampedComponents.modelValue) > 0.0001
+      : input.dampedModelValue < undampedComponents.modelValue);
   const modelComponents = damped
     ? { ...undampedComponents, modelValue: Math.round(Math.max(0.5, input.dampedModelValue!) * 100) / 100 }
     : undampedComponents;

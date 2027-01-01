@@ -576,7 +576,7 @@ export async function getPlayerDetailById(id: string): Promise<PlayerDetail | nu
   }>(
     "select price_date, price, change_pct, factors, origin from price_history " +
       "where player_id = $1 and jsonb_typeof(factors) = 'object' " +
-      "and (factors ? 'realignment' or factors ? 'realignmentCorrected' or factors ? 'realignmentDamped' or factors ? 'realignmentCorrectedData') " +
+      "and (factors ? 'realignment' or factors ? 'realignmentCorrected' or factors ? 'realignmentDamped' or factors ? 'realignmentCorrectedData' or factors ? 'realignmentInjuryFee') " +
       "order by price_date",
     [row.id],
   ).catch(() => []);

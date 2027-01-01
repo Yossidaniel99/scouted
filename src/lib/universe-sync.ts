@@ -6,6 +6,17 @@ import {
   unusedDampingFor,
 } from "./unused-season-damping";
 import {
+  absenceDecay,
+  availabilityFor,
+  blendFee,
+  feeAnchorFor,
+  loadAvailabilityContext,
+  type AvailabilityContext,
+  type AvailabilityStatus,
+  type FeeAnchor,
+} from "./availability-value";
+import { buildSeasonBaseline as buildBaselineForAvailability } from "./valuation";
+import {
   canSpendApiFootball,
   remainingApiFootballBudget,
 } from "./api-football-usage";
@@ -1918,6 +1929,12 @@ async function publishDailyValuationsNow(
   } catch (error) {
     console.warn("[damping] injury history refresh failed:", error instanceof Error ? error.message : String(error));
   }
+  let availabilityContext: AvailabilityContext | null = null;
+  try {
+    availabilityContext = await loadAvailabilityContext(europeanSeasonYear(), asOfDate);
+  } catch (error) {
+    console.warn("[availability] inputs unavailable:", error instanceof Error ? error.message : String(error));
+  }
   try {
     dampingContext = await loadDampingContext(europeanSeasonYear(), asOfDate);
   } catch (error) {
@@ -2081,10 +2098,80 @@ async function publishDailyValuationsNow(
       }
     }
 
+    let allowModelValueIncrease = false;
+    let availabilityRecord: Record<string, unknown> | undefined;
+    if (availabilityContext) {
+      const status: AvailabilityStatus = availabilityFor(
+        availabilityContext,
+        { apiPlayerId: p.api_player_id, teamId: p.api_team_id },
+        asOfDate,
+      );
+      const baseValue = dampedModelValue ?? computeExchangeXIValue(modelInput).modelValue;
+      let performanceValue = baseValue;
+      let anchoredValue: number | null = null;
+      let decay = 1;
+      if (status.unavailable && Number(p.season_minutes) === 0) {
+        const league = p.league_id != null ? SYNC_LEAGUE_BY_ID.get(p.league_id) : undefined;
+        const currentSeason = league
+          ? (leagueSeasonCache.get(league.id) ?? heuristicSeasonYear(league))
+          : europeanSeasonYear();
+        const priorBaseline = p.api_player_id == null ? null : buildBaselineForAvailability([
+          null,
+          priorSeasons.get(p.api_player_id)?.get(currentSeason - 1) ?? null,
+          priorSeasons.get(p.api_player_id)?.get(currentSeason - 2) ?? null,
+        ]);
+        if (priorBaseline) {
+          anchoredValue = computeExchangeXIValue({ ...modelInput, baseline: priorBaseline }).modelValue;
+          decay = absenceDecay(status.since, asOfDate);
+          performanceValue = Math.round(anchoredValue * decay * 100) / 100;
+        } else {
+          // No previous-season evidence: keep the undamped value rather than the bench damping.
+          performanceValue = computeExchangeXIValue(modelInput).modelValue;
+        }
+        dampedModelValue = performanceValue;
+        allowModelValueIncrease = true;
+      }
+      const age = modelInput.age;
+      const fee: FeeAnchor | null = feeAnchorFor(availabilityContext, p.api_player_id, asOfDate, age);
+      const blended = blendFee(performanceValue, fee);
+      if (fee && Math.abs(blended - performanceValue) > 0.0001) {
+        dampedModelValue = blended;
+        allowModelValueIncrease = true;
+      } else if (status.unavailable && Number(p.season_minutes) === 0) {
+        dampedModelValue = performanceValue;
+      }
+      availabilityRecord = {
+        unavailable: status.unavailable,
+        via: status.via,
+        reason: status.reason,
+        since: status.since,
+        absentStreak: status.absentStreak,
+        anchoredValue,
+        decay: Math.round(decay * 1000) / 1000,
+        performanceValue,
+        fee: fee
+          ? {
+              fee: fee.fee,
+              date: fee.date,
+              adjustedFee: fee.adjustedFee,
+              weight: fee.weight,
+              reported: fee.reported,
+              sourceName: fee.sourceName,
+              sourceUrl: fee.sourceUrl,
+              sourceDate: fee.sourceDate,
+              fromTeam: fee.fromTeam,
+              toTeam: fee.toTeam,
+            }
+          : null,
+        finalValue: dampedModelValue ?? performanceValue,
+      };
+    }
+
     const evalRes = evaluatePlayerDaily({
       modelInput,
       dampedModelValue,
       unusedDampingDetail,
+      allowModelValueIncrease,
       recentForm,
       newsItems: newsByPid.get(p.id) ?? [],
       prevPrice,
@@ -2196,7 +2283,7 @@ async function publishDailyValuationsNow(
       (evalRes as DailyValuationResult & { realignment?: unknown }).realignment = publishedRealignment;
       const keptFactors = today.factors as Record<string, unknown>;
       const nextFactors = evalRes as unknown as Record<string, unknown>;
-      for (const key of ["realignmentCorrected", "realignmentDamped", "realignmentCorrectedData"]) {
+      for (const key of ["realignmentCorrected", "realignmentDamped", "realignmentCorrectedData", "realignmentInjuryFee"]) {
         if (keptFactors[key] != null) nextFactors[key] = keptFactors[key];
       }
     }
@@ -2223,7 +2310,11 @@ async function publishDailyValuationsNow(
       prevPrice: evalRes.prevPrice,
       changePct: evalRes.changePct,
       weekChangePct,
-      factorsJson: JSON.stringify(unusedSeasonRecord ? { ...evalRes, unusedSeason: unusedSeasonRecord } : evalRes),
+      factorsJson: JSON.stringify({
+        ...evalRes,
+        ...(unusedSeasonRecord ? { unusedSeason: unusedSeasonRecord } : {}),
+        ...(availabilityRecord ? { availabilityModel: availabilityRecord } : {}),
+      }),
       sparkJson: JSON.stringify(spark),
       origin,
       rolloutFrom,
