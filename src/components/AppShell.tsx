@@ -96,7 +96,7 @@ export function AppShell({
         label={user && !user.isGuest ? user.displayName : null}
       />
       <main className="shell">{children}</main>
-      <footer className="shell" style={{ paddingTop: 0, paddingBottom: 120 }}>
+      <footer className="shell" style={{ paddingTop: 0, paddingBottom: 200 }}>
         <p className="muted" style={{ margin: 0, fontSize: 12, lineHeight: 1.5 }}>
           Play money only · 18+ ·{" "}
           <Link href="/privacy" className="tap-link">Privacy</Link>
