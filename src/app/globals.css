@@ -466,6 +466,11 @@ select {
   display: none;
 }
 
+.xi-sticky-trade[data-hidden="true"],
+.xi-sticky-trade[hidden] {
+  display: none !important;
+}
+
 @media (max-width: 799px) {
   .xi-sticky-trade {
     display: grid;

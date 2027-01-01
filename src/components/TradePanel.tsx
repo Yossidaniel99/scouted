@@ -105,7 +105,7 @@ export function TradePanel({
 
   if (!signedIn) {
     return (
-      <div className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
+      <div id="trade-panel" className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
         <strong>Trade {playerName}</strong>
         <p className="muted" style={{ margin: 0, fontSize: 14 }}>
           Pick a nickname to get {startLabel} play-money Exchange XI value and trade
