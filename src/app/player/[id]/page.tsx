@@ -316,6 +316,8 @@ export default async function PlayerPage({
               fee?: {
                 fee: number;
                 date: string;
+                reportedFee?: number;
+                rightsPct?: number;
                 adjustedFee: number;
                 weight: number;
                 reported: boolean;
@@ -337,7 +339,9 @@ export default async function PlayerPage({
             ) : null}
             {fee ? (
               <p className="muted" style={{ margin: 0, fontSize: 12, lineHeight: 1.45 }}>
-                Transfer fee anchor: {fee.date} {fee.fromTeam ?? "Unknown"} → {fee.toTeam ?? "Unknown"} · {formatPlayMoney(fee.fee)}
+                Transfer fee anchor: {fee.date} {fee.fromTeam ?? "Unknown"} → {fee.toTeam ?? "Unknown"} · {fee.rightsPct != null && fee.rightsPct < 100 && fee.reportedFee != null
+                  ? formatPlayMoney(fee.reportedFee) + " for " + Number(fee.rightsPct) + "% of economic rights (implied 100%: " + formatPlayMoney(fee.fee) + ")"
+                  : formatPlayMoney(fee.fee)}
                 {fee.reported ? " · reported fee" : ""}
                 {fee.reported && fee.sourceUrl ? (
                   <>

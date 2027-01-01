@@ -1,4 +1,5 @@
 import { asNumber, sql } from "./db";
+import { resolveFeeRights } from "./fee-rights";
 import { SYNC_LEAGUES } from "./club-meta";
 import { isInjuryReason, type SidelinedPeriod } from "./unused-season-damping";
 
@@ -39,7 +40,11 @@ export type AvailabilityStatus = {
 };
 
 export type FeeAnchor = {
+  /** Anchor fee for 100% of the economic rights. */
   fee: number;
+  /** Actual reported payment, only for partial-rights deals. */
+  reportedFee?: number;
+  rightsPct?: number;
   date: string;
   adjustedFee: number;
   weight: number;
@@ -112,8 +117,9 @@ export async function loadAvailabilityContext(season: number, asOfDate: string):
     sql<{
       api_player_id: number; transfer_date: string | Date; fee_millions: string | number;
       source_name: string; source_url: string; source_date: string | Date;
+      rights_pct: string | number | null;
     }>(
-      "select api_player_id, transfer_date, fee_millions, source_name, source_url, source_date from curated_transfer_fees " +
+      "select api_player_id, transfer_date, fee_millions, source_name, source_url, source_date, rights_pct from curated_transfer_fees " +
         "where transfer_date >= ($1::date - interval '4 years') and transfer_date <= $1::date",
       [asOfDate],
     ).catch(() => []),
@@ -188,8 +194,14 @@ export async function loadAvailabilityContext(season: number, asOfDate: string):
     const date = iso(c.transfer_date);
     if (sourceFeeKeys.has(c.api_player_id + "|" + date)) continue;
     const match = transfers.find((t) => t.api_player_id === c.api_player_id && iso(t.transfer_date) === date);
+    let rights: ReturnType<typeof resolveFeeRights>;
+    try {
+      rights = resolveFeeRights(asNumber(c.fee_millions), c.rights_pct);
+    } catch {
+      continue;
+    }
     push(c.api_player_id, {
-      fee: asNumber(c.fee_millions), date, adjustedFee: 0, weight: 0, reported: true,
+      ...rights, date, adjustedFee: 0, weight: 0, reported: true,
       sourceName: c.source_name, sourceUrl: c.source_url, sourceDate: iso(c.source_date),
       fromTeam: match?.from_team ?? null, toTeam: match?.to_team ?? null,
     });

@@ -2171,6 +2171,7 @@ async function publishDailyValuationsNow(
               adjustedFee: fee.adjustedFee,
               weight: fee.weight,
               reported: fee.reported,
+              ...(fee.rightsPct != null ? { reportedFee: fee.reportedFee, rightsPct: fee.rightsPct } : {}),
               sourceName: fee.sourceName,
               sourceUrl: fee.sourceUrl,
               sourceDate: fee.sourceDate,
@@ -2298,7 +2299,7 @@ async function publishDailyValuationsNow(
       (evalRes as DailyValuationResult & { realignment?: unknown }).realignment = publishedRealignment;
       const keptFactors = today.factors as Record<string, unknown>;
       const nextFactors = evalRes as unknown as Record<string, unknown>;
-      for (const key of ["realignmentCorrected", "realignmentDamped", "realignmentCorrectedData", "realignmentInjuryFee", "realignmentInjuryTightened", "realignmentFeeWeight", "realignmentCuratedFees", "realignmentCuratedFees2", "realignmentCuratedFees3"]) {
+      for (const key of ["realignmentCorrected", "realignmentDamped", "realignmentCorrectedData", "realignmentInjuryFee", "realignmentInjuryTightened", "realignmentFeeWeight", "realignmentCuratedFees", "realignmentCuratedFees2", "realignmentCuratedFees3", "realignmentPartialRights"]) {
         if (keptFactors[key] != null) nextFactors[key] = keptFactors[key];
       }
     }
