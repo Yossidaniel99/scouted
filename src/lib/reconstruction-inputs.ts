@@ -10,9 +10,15 @@ import {
 import { addUtcDays, eachUtcDate, type ReconstructionDayInput } from "./price-reconstruction";
 import {
   buildSeasonBaseline,
+  leagueChangeWeightFor,
+  leagueStrengthFor,
   type RecentFormInput,
   type SeasonStatSlice,
 } from "./valuation";
+import {
+  isLoanFee,
+  transferDestinationRejected,
+} from "./transfer-guard";
 
 export type ReconstructionMatchRow = {
   match_date: string;
@@ -32,6 +38,9 @@ export type ReconstructionTransferRow = {
   transfer_date: string;
   from_team_id: number;
   to_team_id: number;
+  from_team?: string | null;
+  to_team?: string | null;
+  fee_text?: string | null;
 };
 
 export type ReconstructionSeasonStatRow = {
@@ -62,6 +71,7 @@ export type ReconstructionPlayerBio = {
   positionGroup: PositionGroup;
   teamId: number | null;
   leagueId: number | null;
+  name?: string | null;
 };
 
 type ClubState = {
@@ -128,6 +138,32 @@ function leagueForTeam(
     }
   }
   return leagueId;
+}
+
+function knownTeamIds(fixtures: ReconstructionFixtureRow[]): Set<number> {
+  const ids = new Set<number>();
+  for (const fixture of fixtures) {
+    ids.add(fixture.home_team_id);
+    ids.add(fixture.away_team_id);
+  }
+  return ids;
+}
+
+function usableTransfers(
+  transfers: ReconstructionTransferRow[],
+  playerName: string | null | undefined,
+  fixtures: ReconstructionFixtureRow[],
+): ReconstructionTransferRow[] {
+  const known = knownTeamIds(fixtures);
+  return transfers.filter(
+    (transfer) =>
+      !transferDestinationRejected({
+        toTeamId: transfer.to_team_id,
+        toTeam: transfer.to_team,
+        playerName,
+        knownTeamIds: known,
+      }),
+  );
 }
 
 function clubOnDate(
@@ -333,6 +369,8 @@ function finishedClubFixtures(
   return out;
 }
 
+const LEAGUE_CHANGE_FULL_MATCHES_SAFE = 10;
+
 function transferOnDate(transfers: ReconstructionTransferRow[], date: string): boolean {
   return transfers.some((row) => row.transfer_date === date && row.to_team_id);
 }
@@ -358,13 +396,23 @@ export function buildReconstructionDays(input: {
   let carriedForm = emptyForm();
   let carriedDay: ReconstructionDayInput | null = null;
   const fallbackClub: ClubState = { teamId: input.player.teamId, leagueId: input.player.leagueId };
+  const transfers = usableTransfers(input.transfers, input.player.name, input.fixtures);
+  let priorLeagueId: number | null = null;
+  let leagueMoveDate: string | null = null;
+  let parentLeagueId: number | null = null;
 
   for (const date of eachUtcDate(input.start, input.end)) {
     const labelledSeason = labelledSeasonForDate(date);
-    const club = clubOnDate(date, input.transfers, input.matches, fallbackClub, input.fixtures);
+    const club = clubOnDate(date, transfers, input.matches, fallbackClub, input.fixtures);
+    if (priorLeagueId == null) priorLeagueId = club.leagueId;
+    if (club.leagueId != null && priorLeagueId != null && club.leagueId !== priorLeagueId && leagueMoveDate == null) {
+      leagueMoveDate = date;
+      const loan = transfers.find((transfer) => transfer.transfer_date === date && isLoanFee(transfer.fee_text));
+      parentLeagueId = loan ? priorLeagueId : null;
+    }
     const clubFixtures = finishedClubFixtures(input.fixtures, club.teamId);
     const matchDates = clubMatchDates(clubFixtures, club.teamId);
-    const idle = carriedDay != null && isClubIdleDay(matchDates, date) && !transferOnDate(input.transfers, date);
+    const idle = carriedDay != null && isClubIdleDay(matchDates, date) && !transferOnDate(transfers, date);
     if (idle && carriedDay) {
       days.push({
         date,
@@ -395,7 +443,7 @@ export function buildReconstructionDays(input: {
     const standing = standingOnDate(timeline, club.leagueId, season, club.teamId, date);
     // A club with no stored table cannot be priced. Carrying the previous
     // inputs keeps a summer move from walking the price down on a missing rank.
-    const movedClub = input.transfers.some(
+    const movedClub = transfers.some(
       (transfer) => transfer.to_team_id && transfer.transfer_date <= date,
     );
     if (carriedDay && standing == null && movedClub) {
@@ -419,6 +467,10 @@ export function buildReconstructionDays(input: {
       prior2,
     ]);
 
+    const matchesAtNewClub =
+      leagueMoveDate == null
+        ? LEAGUE_CHANGE_FULL_MATCHES_SAFE
+        : clubFixtures.filter((fixture) => fixture.date >= (leagueMoveDate ?? date) && fixture.date <= date).length;
     const day: ReconstructionDayInput = {
       date,
       modelInput: {
@@ -429,6 +481,9 @@ export function buildReconstructionDays(input: {
         }),
         positionGroup: input.player.positionGroup,
         leagueId: club.leagueId,
+        priorLeagueStrength: leagueMoveDate == null ? null : leagueStrengthFor(priorLeagueId),
+        leagueChangeWeight: leagueMoveDate == null ? 1 : leagueChangeWeightFor(matchesAtNewClub),
+        parentLeagueId,
         standingRank: standing?.rank ?? null,
         leagueTeamCount: standing?.teamCount ?? league?.teamCount ?? 20,
         teamPlayed: standing?.played ?? null,

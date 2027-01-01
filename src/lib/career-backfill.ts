@@ -10,6 +10,7 @@ import {
 } from "./career-backfill-budget";
 import { rebuildCareerValuesForPlayer } from "./career-store";
 import { parseTransferFeeMillions } from "./career-value";
+import { transferDestinationRejected } from "./transfer-guard";
 import { TRADEABLE_LEAGUE_BY_ID } from "./club-meta";
 import { asNumber, sql } from "./db";
 import { withBackgroundJob } from "./job-lock";
@@ -265,6 +266,22 @@ async function storeTransfers(apiPlayerId: number, item: TransferItem | undefine
     const date = transfer.date?.slice(0, 10);
     if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
     const feeText = transfer.type?.trim() || null;
+    const toTeamId = transfer.teams?.in?.id ?? 0;
+    const toTeam = transfer.teams?.in?.name ?? null;
+    const playerName = await sql<{ name: string }>("select name from players where api_player_id = $1 limit 1", [apiPlayerId]);
+    const known = toTeamId
+      ? await sql<{ api_team_id: number }>("select api_team_id from teams where api_team_id = $1", [toTeamId])
+      : [];
+    if (
+      transferDestinationRejected({
+        toTeamId,
+        toTeam,
+        playerName: playerName[0]?.name ?? null,
+        knownTeamIds: new Set(known.map((row) => row.api_team_id)),
+      })
+    ) {
+      continue;
+    }
     await sql(
       `insert into player_transfers (
          api_player_id, transfer_date, from_team_id, from_team, to_team_id, to_team, fee_text, fee_millions

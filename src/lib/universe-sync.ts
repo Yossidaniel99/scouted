@@ -15,7 +15,12 @@ import {
   type AvailabilityStatus,
   type FeeAnchor,
 } from "./availability-value";
-import { buildSeasonBaseline as buildBaselineForAvailability } from "./valuation";
+import {
+  buildSeasonBaseline as buildBaselineForAvailability,
+  leagueChangeWeightFor,
+  leagueStrengthFor,
+} from "./valuation";
+import { applyTransferOverrides, isLoanFee, transferDestinationRejected } from "./transfer-guard";
 import {
   canSpendApiFootball,
   remainingApiFootballBudget,
@@ -1671,6 +1676,90 @@ export function publishDailyValuations(
   return run;
 }
 
+async function loadLeagueChangeContext(asOfDate: string): Promise<
+  Map<number, { priorLeagueStrength: number; weight: number; parentLeagueId: number | null }>
+> {
+  const out = new Map<number, { priorLeagueStrength: number; weight: number; parentLeagueId: number | null }>();
+  const [teams, players, transfers, overrides, fixtures] = await Promise.all([
+    sql<{ api_team_id: number; league_id: number }>("select api_team_id, league_id from teams"),
+    sql<{ api_player_id: number; name: string; api_team_id: number | null; league_id: number | null }>(
+      "select api_player_id, name, api_team_id, league_id from players where merged_into is null and api_player_id is not null",
+    ),
+    sql<{
+      api_player_id: number;
+      transfer_date: string;
+      from_team_id: number;
+      to_team_id: number;
+      from_team: string | null;
+      to_team: string | null;
+      fee_text: string | null;
+    }>(
+      `select api_player_id, transfer_date::text as transfer_date, from_team_id, to_team_id, from_team, to_team, fee_text
+       from player_transfers where transfer_date <= $1::date order by transfer_date`,
+      [asOfDate],
+    ),
+    sql<{
+      api_player_id: number;
+      stored_date: string;
+      from_team: string | null;
+      to_team: string | null;
+      action: "suppress" | "redate";
+      corrected_date: string | null;
+    }>(
+      `select api_player_id, stored_date::text as stored_date, from_team, to_team, action, corrected_date::text as corrected_date
+       from transfer_row_overrides`,
+    ).catch(() => []),
+    sql<{ match_date: string; home_team_id: number; away_team_id: number }>(
+      `select match_date::text as match_date, home_team_id, away_team_id
+       from fixtures where status in ('FT', 'AET', 'PEN') and match_date <= $1::date`,
+      [asOfDate],
+    ),
+  ]);
+  const leagueByTeam = new Map(teams.map((team) => [team.api_team_id, team.league_id]));
+  const known = new Set(teams.map((team) => team.api_team_id));
+  const overridesByPlayer = new Map<number, typeof overrides>();
+  for (const row of overrides) {
+    const list = overridesByPlayer.get(row.api_player_id) ?? [];
+    list.push(row);
+    overridesByPlayer.set(row.api_player_id, list);
+  }
+  const transfersByPlayer = new Map<number, typeof transfers>();
+  for (const row of transfers) {
+    const list = transfersByPlayer.get(row.api_player_id) ?? [];
+    list.push(row);
+    transfersByPlayer.set(row.api_player_id, list);
+  }
+  for (const player of players) {
+    const usable = applyTransferOverrides(
+      transfersByPlayer.get(player.api_player_id) ?? [],
+      overridesByPlayer.get(player.api_player_id) ?? [],
+    ).filter(
+      (row) =>
+        !transferDestinationRejected({
+          toTeamId: row.to_team_id,
+          toTeam: row.to_team,
+          playerName: player.name,
+          knownTeamIds: known,
+        }),
+    );
+    const latest = usable.filter((row) => row.to_team_id === player.api_team_id).at(-1);
+    if (!latest || player.league_id == null) continue;
+    const fromLeague = leagueByTeam.get(latest.from_team_id) ?? null;
+    if (fromLeague == null || fromLeague === player.league_id) continue;
+    const matches = fixtures.filter(
+      (fixture) =>
+        fixture.match_date >= latest.transfer_date &&
+        (fixture.home_team_id === player.api_team_id || fixture.away_team_id === player.api_team_id),
+    ).length;
+    out.set(player.api_player_id, {
+      priorLeagueStrength: leagueStrengthFor(fromLeague),
+      weight: leagueChangeWeightFor(matches),
+      parentLeagueId: isLoanFee(latest.fee_text) ? fromLeague : null,
+    });
+  }
+  return out;
+}
+
 async function publishDailyValuationsNow(
   asOfDate: string,
 ): Promise<{ valued: number }> {
@@ -1986,6 +2075,7 @@ async function publishDailyValuationsNow(
   } catch (error) {
     console.warn("[damping] inputs unavailable:", error instanceof Error ? error.message : String(error));
   }
+  const leagueChangeByPlayer = await loadLeagueChangeContext(asOfDate).catch(() => new Map());
   for (const p of playerRows) {
     // Do not consume the one-time reset before real data for an outside-league
     // legacy player has been fetched.
@@ -2094,6 +2184,9 @@ async function publishDailyValuationsNow(
         }),
         positionGroup: p.position_group,
         leagueId: p.league_id,
+        priorLeagueStrength: leagueChangeByPlayer.get(p.api_player_id ?? -1)?.priorLeagueStrength ?? null,
+        leagueChangeWeight: leagueChangeByPlayer.get(p.api_player_id ?? -1)?.weight ?? 1,
+        parentLeagueId: leagueChangeByPlayer.get(p.api_player_id ?? -1)?.parentLeagueId ?? null,
         standingRank,
         leagueTeamCount: standingTeamCount,
         teamPlayed: standingPlayed,
