@@ -61,6 +61,7 @@ export function MarketBrowser({
 }) {
   const router = useRouter();
   const [searchInput, setSearchInput] = useState(current.q);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   function navigate(next: Partial<typeof current> & { page?: number }) {
     const merged = {
@@ -135,8 +136,19 @@ export function MarketBrowser({
         )}
       </form>
 
+      <button
+        type="button"
+        className="chip market-filters-toggle"
+        onClick={() => setFiltersOpen((open) => !open)}
+      >
+        {filtersOpen ? "Hide filters" : "Filters"}
+      </button>
       {/* Filters */}
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+      <div
+        className="market-filters-extra"
+        data-open={filtersOpen ? "true" : "false"}
+        style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}
+      >
         <select
           className="input"
           aria-label="League"

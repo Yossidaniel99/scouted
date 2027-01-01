@@ -37,7 +37,7 @@ html,
 body {
   min-height: 100%;
   max-width: 100%;
-  overflow-x: hidden;
+  overflow-x: clip;
   background: var(--bg);
   color: var(--text);
 }
@@ -471,10 +471,33 @@ select {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 8px;
-    position: sticky;
-    bottom: 72px;
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: calc(72px + env(safe-area-inset-bottom));
     z-index: 15;
-    padding: 8px 0;
+    padding: 8px;
+    background: rgba(7, 8, 11, 0.92);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+  }
+
+  .market-filters-extra {
+    display: flex;
+  }
+
+  .market-filters-extra[data-open="false"] {
+    display: none;
+  }
+}
+
+@media (min-width: 800px) {
+  .market-filters-toggle {
+    display: none;
+  }
+
+  .market-filters-extra {
+    display: flex;
   }
 }
 
