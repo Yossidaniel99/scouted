@@ -446,6 +446,24 @@ export async function readOpenSeason(kind: SeasonKind): Promise<SeasonRow | null
   return (await loadSeason(kind, window.periodKey)) ?? (await loadSeasonByStart(kind, window.startsAt));
 }
 
+export async function listSeasons(limit = 24): Promise<SeasonRow[]> {
+  const rows = await sql<{
+    id: string | number;
+    kind: SeasonKind;
+    period_key: string;
+    starts_at: string | Date;
+    ends_at: string | Date;
+    status: "open" | "closed";
+  }>(
+    `select id, kind, period_key, starts_at, ends_at, status
+     from seasons
+     order by starts_at desc, id desc
+     limit $1`,
+    [limit],
+  );
+  return rows.map(mapSeason);
+}
+
 export async function readSeasonById(id: number): Promise<SeasonRow | null> {
   const rows = await sql<{
     id: string | number;

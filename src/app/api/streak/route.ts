@@ -40,6 +40,13 @@ export async function POST(request: Request) {
     );
     const { scheduleStandingsRefresh } = await import("@/lib/standings-refresh");
     scheduleStandingsRefresh("streak");
+    const { sql } = await import("@/lib/db");
+    await sql(
+      `update notifications
+       set read_at = now()
+       where user_id = $1 and kind = 'streak_reminder' and read_at is null`,
+      [user.id],
+    ).catch(() => undefined);
     return Response.json(result, { headers: { "cache-control": "no-store" } });
   } catch (error) {
     return jsonError(error instanceof Error ? error.message : "Claim failed", 400);

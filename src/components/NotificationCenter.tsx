@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { NotificationView } from "@/lib/notifications";
 
@@ -20,6 +21,7 @@ export function NotificationCenter({
   pushEnabled: boolean;
   publicKey: string | null;
 }) {
+  const router = useRouter();
   const [items, setItems] = useState(initial);
   const [pushNote, setPushNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -31,6 +33,8 @@ export function NotificationCenter({
       body: JSON.stringify({}),
     });
     setItems((current) => current.map((item) => ({ ...item, readAt: item.readAt ?? new Date().toISOString() })));
+    window.dispatchEvent(new Event("xi-notifications-refresh"));
+    router.refresh();
   }
 
   async function enablePush() {
@@ -106,6 +110,14 @@ export function NotificationCenter({
                 <strong>{item.title}</strong>
                 <span className="muted" style={{ fontSize: 13, lineHeight: 1.45 }}>
                   {item.body}
+                </span>
+                <span className="muted" style={{ fontSize: 12 }}>
+                  {new Date(item.createdAt).toLocaleString("en-GB", {
+                    day: "numeric",
+                    month: "short",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
                 </span>
               </div>
             );

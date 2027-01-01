@@ -111,12 +111,17 @@ export function RecommendationStrip({
   board: RecommendationBoard;
   signedIn: boolean;
 }) {
+  const seen = new Set<string>();
   const cards = [
-    ...board.inForm.slice(0, 1),
-    ...board.risers.slice(0, 1),
-    ...board.youngModel.slice(0, 1),
-    ...(signedIn ? board.fitsXi.slice(0, 1) : []),
-  ];
+    ...board.inForm,
+    ...board.risers,
+    ...board.youngModel,
+    ...(signedIn ? board.fitsXi : []),
+  ].filter((card) => {
+    if (seen.has(card.playerId)) return false;
+    seen.add(card.playerId);
+    return true;
+  }).slice(0, 4);
   if (cards.length === 0) return null;
   return (
     <section style={{ display: "grid", gap: 10 }}>

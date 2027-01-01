@@ -8,7 +8,7 @@ import { VsIndexCard } from "@/components/VsIndexCard";
 import { getSessionUser } from "@/lib/auth";
 import { enabledOAuthProviders } from "@/lib/oauth-providers";
 import { formatPct } from "@/lib/market";
-import { formatPlayMoney, formatShares, STARTING_CASH } from "@/lib/format";
+import { formatPlayMoney, formatShareQuantity, STARTING_CASH } from "@/lib/format";
 import { Money } from "@/components/Money";
 import { getPortfolio } from "@/lib/portfolio";
 import { SeasonResultBanner } from "@/components/SeasonResultBanner";
@@ -16,7 +16,7 @@ import { readUnseenSeasonResult } from "@/lib/seasons";
 import { RecommendationStrip } from "@/components/RecommendationBoard";
 import { readRecommendationBoard } from "@/lib/recommendations";
 import { TrophyCabinet } from "@/components/TrophyCabinet";
-import { evaluateAchievements } from "@/lib/achievements";
+import { evaluateAchievementsForRequest } from "@/lib/achievements";
 
 export default async function PortfolioPage() {
   const user = await getSessionUser();
@@ -40,7 +40,7 @@ export default async function PortfolioPage() {
   const filled = portfolio.holdings.length;
   const unseen = await readUnseenSeasonResult(user.id).catch(() => null);
   const recommendations = await readRecommendationBoard(user.id);
-  const trophies = await evaluateAchievements(user.id);
+  const trophies = await evaluateAchievementsForRequest(user.id);
 
   return (
     <div style={{ display: "grid", gap: 16, paddingTop: 8 }}>
@@ -77,6 +77,11 @@ export default async function PortfolioPage() {
         <div className="muted" style={{ fontSize: 13 }}>
           Cash <Money coins={portfolio.cash} /> · Shares <Money coins={portfolio.holdingsValue} />
         </div>
+        {portfolio.bonusNet > 0 ? (
+          <p className="muted" style={{ margin: 0, fontSize: 12 }}>
+            Trading return excludes <Money coins={portfolio.bonusNet} /> bonus cash.
+          </p>
+        ) : null}
         <Link href={`/trader/${encodeURIComponent(portfolio.nickname)}`} className="muted" style={{ fontSize: 13 }}>
           Public profile
         </Link>
@@ -121,8 +126,7 @@ export default async function PortfolioPage() {
               <div>
                 <strong>{holding.shortName}</strong>
                 <div className="muted" style={{ fontSize: 12 }}>
-                  {holding.position} · {formatShares(holding.shares)}{" "}
-                  {holding.shares === 1 ? "share" : "shares"} · avg{" "}
+                  {holding.position} · {formatShareQuantity(holding.shares)} · avg{" "}
                   <Money coins={holding.avgCost} />
                 </div>
               </div>
@@ -161,7 +165,14 @@ export default async function PortfolioPage() {
                   {trade.side === "buy" ? "Bought" : "Sold"} {trade.shortName}
                 </strong>
                 <div className="muted" style={{ fontSize: 12 }}>
-                  {formatShares(trade.shares)} @ <Money coins={trade.price} />
+                  {formatShareQuantity(trade.shares)} @ <Money coins={trade.price} />
+                  {" · "}
+                  {new Date(trade.createdAt).toLocaleString("en-GB", {
+                    day: "numeric",
+                    month: "short",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
                 </div>
               </div>
               <div><Money coins={trade.total} /></div>

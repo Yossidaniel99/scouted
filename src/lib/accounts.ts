@@ -246,11 +246,14 @@ export async function prepareOAuthUser(input: {
     if (guestId) {
       const guestRows = await tx.query<{
         id: string | number;
+        nickname: string;
+        display_name: string;
         is_guest: boolean;
         is_house: boolean;
         deleted_at: string | Date | null;
+        name_changed_at: string | Date | null;
       }>(
-        `select id, is_guest, is_house, deleted_at
+        `select id, nickname, display_name, is_guest, is_house, deleted_at, name_changed_at
          from users where id = $1 limit 1`,
         [guestId],
       );
@@ -273,6 +276,14 @@ export async function prepareOAuthUser(input: {
           },
           { setDisplayName: false },
         );
+        const { defaultDisplayNameOnRegister } = await import("./registration-name");
+        await defaultDisplayNameOnRegister(tx, {
+          userId: guestId,
+          preferred: input.name?.trim() || guest.nickname,
+          displayName: guest.display_name,
+          nickname: guest.nickname,
+          nameChangedAt: guest.name_changed_at,
+        });
         const linked = await tx.query<{
           id: string | number;
           nickname: string;
@@ -355,8 +366,9 @@ export async function resolveOAuthSignIn(input: {
         is_guest: boolean;
         is_house: boolean;
         deleted_at: string | Date | null;
+        name_changed_at: string | Date | null;
       }>(
-        `select id, nickname, display_name, email, oauth_image_url, is_guest, is_house, deleted_at
+        `select id, nickname, display_name, email, oauth_image_url, is_guest, is_house, deleted_at, name_changed_at
          from users where id = $1 limit 1`,
         [guestId],
       );
@@ -370,6 +382,14 @@ export async function resolveOAuthSignIn(input: {
         await attachAccount(tx, guestId, input.profile);
         await applyOAuthProfile(tx, guestId, input.profile, {
           setDisplayName: false,
+        });
+        const { defaultDisplayNameOnRegister } = await import("./registration-name");
+        await defaultDisplayNameOnRegister(tx, {
+          userId: guestId,
+          preferred: input.profile.name?.trim() || guest.nickname,
+          displayName: guest.display_name,
+          nickname: guest.nickname,
+          nameChangedAt: guest.name_changed_at,
         });
         const linked = await tx.query<{
           id: string | number;

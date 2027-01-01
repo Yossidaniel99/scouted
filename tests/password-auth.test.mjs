@@ -110,6 +110,7 @@ test("guest portfolio carries over when that guest creates a username account", 
   assert.equal(created.linkedGuest, true);
   assert.equal(created.user.id, guest.id);
   assert.equal(created.user.username, "CarryScout");
+  assert.equal(created.user.displayName, "CarryScout");
 
   const rows = await sql(
     `select u.is_guest, u.cash, h.shares

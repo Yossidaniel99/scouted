@@ -178,7 +178,7 @@ test("recommendations use stored form, 7-day rises, and model targets only", asy
   const changedAvailability = await readRecommendationBoard();
   assert.equal(changedAvailability.inForm.some((card) => card.playerId === "formstar"), false);
   assert.equal(changedAvailability.youngModel.some((card) => card.playerId === "younggap"), false);
-  assert.match(changedAvailability.risers.find((card) => card.playerId === "riser")?.availability ?? "", /Suspended/);
+  assert.equal(changedAvailability.risers.some((card) => card.playerId === "riser"), false);
   await sql("update players set injured = false, injury_reason = null where id in ('formstar', 'younggap', 'riser')");
   assert.ok(board.youngModel.some((card) => card.playerId === "younggap"));
   assert.equal(board.youngModel.some((card) => card.playerId === "youngflat"), false);

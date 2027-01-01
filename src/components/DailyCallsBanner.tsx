@@ -10,7 +10,7 @@ export async function DailyCallsBanner() {
     <section className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "baseline" }}>
         <strong>Daily Calls</strong>
-        <Link href="/calls" className="muted" style={{ fontSize: 13 }}>
+        <Link href="/calls" className="chip" data-active="true">
           Play
         </Link>
       </div>

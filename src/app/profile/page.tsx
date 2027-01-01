@@ -4,7 +4,7 @@ import { GuestSaveBanner } from "@/components/GuestSaveBanner";
 import { ProfileEditor } from "@/components/ProfileEditor";
 import { getSessionUser } from "@/lib/auth";
 import { TrophyCabinet } from "@/components/TrophyCabinet";
-import { evaluateAchievements } from "@/lib/achievements";
+import { evaluateAchievementsForRequest } from "@/lib/achievements";
 import { enabledOAuthProviders } from "@/lib/oauth-providers";
 import { getPasswordAccount } from "@/lib/password-accounts";
 
@@ -40,7 +40,7 @@ export default async function ProfilePage() {
       >
         {!user.isGuest ? <SignedInSecurity userId={user.id} /> : null}
       </ProfileEditor>
-      <TrophyCabinet initial={await evaluateAchievements(user.id)} />
+      <TrophyCabinet initial={await evaluateAchievementsForRequest(user.id)} />
     </div>
   );
 }

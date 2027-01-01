@@ -63,7 +63,7 @@ export function JoinCard({
           <div>
             <strong>Save your progress</strong>
             <p className="muted" style={{ margin: "6px 0 0", fontSize: 13 }}>
-              Sign in with Google, X, Facebook, or a username and password to
+              Sign in with Google or a username and password to
               keep this portfolio on any device.
             </p>
           </div>

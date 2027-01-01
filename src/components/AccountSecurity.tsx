@@ -25,6 +25,7 @@ export function AccountSecurity({
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   async function setCredentials(event: React.FormEvent) {
     event.preventDefault();
@@ -122,13 +123,24 @@ export function AccountSecurity({
           <input
             className="field"
             name="password"
-            type="password"
+            type={showPassword ? "text" : "password"}
             autoComplete="new-password"
             maxLength={128}
+            minLength={8}
             placeholder="Password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
           />
+          <p className="muted" style={{ margin: 0, fontSize: 12 }}>
+            Use at least 8 characters.
+          </p>
+          <button
+            type="button"
+            className="ghost-btn"
+            onClick={() => setShowPassword((current) => !current)}
+          >
+            {showPassword ? "Hide password" : "Show password"}
+          </button>
           <button className="lime-btn" type="submit" disabled={pending}>
             Save username and password
           </button>
@@ -141,7 +153,7 @@ export function AccountSecurity({
           <input
             className="field"
             name="currentPassword"
-            type="password"
+            type={showPassword ? "text" : "password"}
             autoComplete="current-password"
             maxLength={128}
             placeholder="Current password"
@@ -151,13 +163,24 @@ export function AccountSecurity({
           <input
             className="field"
             name="newPassword"
-            type="password"
+            type={showPassword ? "text" : "password"}
             autoComplete="new-password"
             maxLength={128}
+            minLength={8}
             placeholder="New password"
             value={nextPassword}
             onChange={(event) => setNextPassword(event.target.value)}
           />
+          <p className="muted" style={{ margin: 0, fontSize: 12 }}>
+            Use at least 8 characters.
+          </p>
+          <button
+            type="button"
+            className="ghost-btn"
+            onClick={() => setShowPassword((current) => !current)}
+          >
+            {showPassword ? "Hide password" : "Show password"}
+          </button>
           <button className="lime-btn" type="submit" disabled={pending}>
             Change password
           </button>

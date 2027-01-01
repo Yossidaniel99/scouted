@@ -28,8 +28,8 @@ export default function PrivacyPage() {
           If you play as a guest we store the nickname you choose, a session
           cookie, play-money cash, holdings, and trades. If you create a
           username and password we store the username and a slow password hash,
-          not the password itself. If you sign in with Google, X, or Facebook we
-          store the provider account id, and when the provider supplies them,
+          not the password itself. If you sign in with Google we
+          store the provider account id, and when Google supplies them,
           your name, email address, and profile photo URL. You can also upload a
           profile photo and choose a display name. We store a session cookie so
           you stay signed in. Failed password sign-in attempts are counted by
@@ -48,17 +48,15 @@ export default function PrivacyPage() {
       <section className="card" style={{ padding: 16, display: "grid", gap: 8 }}>
         <strong>Sign-in providers</strong>
         <p className="muted" style={{ margin: 0 }}>
-          Google, X, and Facebook receive the fact that you chose to sign in.
-          Their own privacy policies apply to those accounts. We request only
-          basic profile and email scopes where the provider offers them. X may
-          not provide an email address.
+          Google receives the fact that you chose to sign in.
+          Google&apos;s own privacy policy applies to that account. We request only
+          basic profile and email scopes.
         </p>
       </section>
       <section className="card" style={{ padding: 16, display: "grid", gap: 8 }}>
         <strong>Retention and deletion</strong>
         <p className="muted" style={{ margin: 0 }}>
-          You can delete your account from the profile page. Facebook users can
-          also use the data-deletion callback. Deletion removes the account,
+          You can delete your account from the profile page. Deletion removes the account,
           sessions, linked social ids, uploaded photo, holdings, and trades.
           See <a href="/data-deletion">/data-deletion</a>.
         </p>

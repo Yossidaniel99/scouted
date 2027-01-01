@@ -97,6 +97,7 @@ test("guest nickname progress links to the first social sign-in on that device",
   assert.equal(first.linkedGuest, true);
   assert.equal(first.user.id, guest.user.id);
   assert.equal(first.user.nickname, "linkguest");
+  assert.equal(first.user.displayName, "Maya Cohen");
 
   const restored = await resolveOAuthSignIn({
     guestUserId: null,

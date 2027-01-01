@@ -33,7 +33,7 @@ export default function TermsPage() {
         <strong>Accounts</strong>
         <p className="muted" style={{ margin: 0 }}>
           You may play as a guest with a nickname, create a username and
-          password, or sign in with Google, X, or Facebook. Guest progress is
+          password, or sign in with Google. Guest progress is
           stored against this device session. If you sign in on the same device,
           that guest portfolio can be linked to the new account. Username
           accounts do not require an email, and a forgotten password cannot be

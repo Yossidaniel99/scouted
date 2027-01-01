@@ -49,6 +49,7 @@ type PasswordRow = {
   is_guest: boolean;
   is_house: boolean;
   deleted_at: string | Date | null;
+  name_changed_at?: string | Date | null;
 };
 
 function toPasswordUser(row: PasswordRow): PasswordUser {
@@ -87,7 +88,8 @@ async function loadPasswordRow(
 ): Promise<PasswordRow | null> {
   const rows = await tx.query<PasswordRow>(
     `select id, nickname, display_name, email, oauth_image_url, username,
-            username_normalized, password_hash, is_guest, is_house, deleted_at
+            username_normalized, password_hash, is_guest, is_house, deleted_at,
+            name_changed_at
      from users
      where id = $1
      limit 1`,
@@ -187,6 +189,14 @@ export async function registerPasswordAccount(input: {
            where id = $1`,
           [guestId, username.username, username.normalized, passwordHash],
         );
+        const { defaultDisplayNameOnRegister } = await import("./registration-name");
+        await defaultDisplayNameOnRegister(tx, {
+          userId: guestId,
+          preferred: username.username,
+          displayName: guest.display_name,
+          nickname: guest.nickname,
+          nameChangedAt: guest.name_changed_at,
+        });
         const linked = await loadPasswordRow(tx, guestId);
         if (!linked) throw new PasswordAuthError("Could not create the account", 500);
         return { user: toPasswordUser(linked), linkedGuest: true };

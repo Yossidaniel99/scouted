@@ -19,7 +19,7 @@ import { getHolding } from "@/lib/portfolio";
 import { getBuyLimits } from "@/lib/lineup-store";
 import { postResetHistory, sharePriceChartSeries } from "@/lib/quote-change";
 import { ensureRefreshLoop } from "@/lib/refresh";
-import { injuryAvailabilityLabel } from "@/lib/injury-label";
+import { pickAvailabilitySource } from "@/lib/availability-source";
 
 export const dynamic = "force-dynamic";
 
@@ -43,7 +43,15 @@ export default async function PlayerPage({
     : null;
   if (!isVisibleLeague(player.leagueId, extraLeaguesEnabled()) && !holding) notFound();
   const newsItems = newsForPlayer(newsFeed, player.id);
+  const availability = pickAvailabilitySource({
+    injured: player.injured,
+    injuryReason: player.injuryReason,
+    injuryDate: player.injuryDate,
+    news: newsItems,
+  });
   const showMedia = isMediaEnabled();
+  const matchRows = matchLog.filter((row) => !row.sourceMissing);
+  const omittedMatchRows = matchLog.length - matchRows.length;
 
   const season = player.season;
   const shareChart = sharePriceChartSeries(priceHistory);
@@ -282,26 +290,33 @@ export default async function PlayerPage({
         buyBlockReason={buyLimits?.slotReason ?? null}
       />
 
-      {/* Injury banner (if any) */}
-      {player.injured && (
+      {/* Availability: most recent dated stored source */}
+      {player.injured && availability && (
         <div
           className="card"
           style={{
             padding: 14,
-            borderColor: "rgba(255, 92, 92, 0.35)",
-            background: "rgba(255, 92, 92, 0.06)",
+            borderColor: availability.kind === "injury" ? "rgba(255, 92, 92, 0.35)" : "var(--line)",
+            background: availability.kind === "injury" ? "rgba(255, 92, 92, 0.06)" : undefined,
           }}
         >
-          <strong style={{ color: "#ff7b7b" }}>Injury / availability report</strong>
+          <strong style={{ color: availability.kind === "injury" ? "#ff7b7b" : "var(--text)" }}>
+            {availability.kind === "injury" ? "Injury / availability report" : "Latest sourced update"}
+          </strong>
           <div style={{ marginTop: 4, fontSize: 14 }}>
-            {player.injuryReason ?? "Listed as unavailable"}
-            {injuryAvailabilityLabel(player.injuryDate)
-              ? ` · ${injuryAvailabilityLabel(player.injuryDate)}`
-              : ""}
+            {availability.url ? (
+              <a href={availability.url} target="_blank" rel="noreferrer">
+                {availability.label}
+              </a>
+            ) : (
+              availability.label
+            )}
           </div>
-          <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-            Availability report
-          </div>
+          {availability.date ? (
+            <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+              Source date {availability.date}
+            </div>
+          ) : null}
         </div>
       )}
 
@@ -453,13 +468,13 @@ export default async function PlayerPage({
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
           <strong>Match Log</strong>
           <span className="muted" style={{ fontSize: 12 }}>
-            {matchLog.length > 0
-              ? `Last ${matchLog.length} fixture${matchLog.length === 1 ? "" : "s"}`
+            {matchRows.length > 0
+              ? `Last ${matchRows.length} fixture${matchRows.length === 1 ? "" : "s"}`
               : "Match log"}
           </span>
         </div>
 
-        {matchLog.length === 0 ? (
+        {matchRows.length === 0 ? (
           <p className="muted" style={{ margin: 0, fontSize: 13 }}>
             No finished fixture stats cached for this player yet.
           </p>
@@ -485,7 +500,7 @@ export default async function PlayerPage({
                 </tr>
               </thead>
               <tbody>
-                {matchLog.map((m) => (
+                {matchRows.map((m) => (
                   <tr
                     key={m.apiFixtureId}
                     style={{ borderBottom: "1px solid rgba(255,255,255,0.05)" }}
@@ -495,9 +510,7 @@ export default async function PlayerPage({
                     </td>
                     <td style={{ padding: "8px 6px" }}>{m.fixtureLabel}</td>
                     <td style={{ padding: "8px 6px", textAlign: "right", whiteSpace: "nowrap" }}>
-                      {m.sourceMissing ? (
-                        <span className="muted">No source entry</span>
-                      ) : m.played && m.minutes != null ? (
+                      {m.played && m.minutes != null ? (
                         `${m.minutes}'`
                       ) : (
                         <span className="muted">Did not play</span>
@@ -533,6 +546,11 @@ export default async function PlayerPage({
             </table>
           </div>
         )}
+        {omittedMatchRows > 0 ? (
+          <p className="muted" style={{ margin: 0, fontSize: 12, lineHeight: 1.45 }}>
+            {omittedMatchRows} club fixture{omittedMatchRows === 1 ? "" : "s"} omitted because the stored source had no player entry.
+          </p>
+        ) : null}
       </div>
 
       {/* Sourced news (if any) */}

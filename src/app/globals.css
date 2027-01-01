@@ -36,6 +36,8 @@
 html,
 body {
   min-height: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
   background: var(--bg);
   color: var(--text);
 }
@@ -61,8 +63,10 @@ select {
 
 .shell {
   width: min(720px, 100%);
+  max-width: 100%;
   margin: 0 auto;
   padding: 16px 16px 108px;
+  overflow-x: clip;
 }
 
 .card {
@@ -132,7 +136,7 @@ select {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 34px;
+  min-height: 44px;
   padding: 0 12px;
   border-radius: 999px;
   border: 1px solid var(--line);
@@ -151,10 +155,11 @@ select {
 
 .bottom-nav {
   position: fixed;
-  left: 50%;
+  left: 0;
+  right: 0;
   bottom: 0;
-  transform: translateX(-50%);
-  width: min(720px, 100%);
+  width: 100%;
+  max-width: 100%;
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 2px;
@@ -489,6 +494,65 @@ select {
   white-space: nowrap;
 }
 
+.xi-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 48px;
+  min-width: 0;
+}
+
+.xi-header-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.xi-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.xi-cash {
+  max-width: 28vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tap-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 44px;
+}
+
+footer.shell a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 2px;
+}
+
+.danger-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid #7a2a34;
+  background: rgba(255, 107, 122, 0.12);
+  color: #ff8b96;
+  cursor: pointer;
+  font-weight: 700;
+}
+
 .xi-name {
   max-width: 72px;
   overflow: hidden;
@@ -498,6 +562,15 @@ select {
 @media (max-width: 420px) {
   .xi-name {
     display: none;
+  }
+
+  .xi-brand {
+    font-size: 15px;
+  }
+
+  .shell {
+    padding-left: 12px;
+    padding-right: 12px;
   }
 }
 
