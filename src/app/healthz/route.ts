@@ -45,6 +45,22 @@ export async function GET(request: Request) {
       return Response.json({ status: "error", message: "Club audit failed" }, { status: 500 });
     }
   }
+  if (url.searchParams.get("dampingAudit") === "1") {
+    const { socialApiToken, socialRequestAuthorized } = await import("@/lib/social/auth");
+    if (!socialApiToken()) {
+      return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
+    }
+    if (!socialRequestAuthorized(request)) {
+      return new Response("Forbidden", { status: 403, headers: { "cache-control": "no-store" } });
+    }
+    try {
+      const { readUnusedSeasonDampingAudit } = await import("@/lib/unused-season-damping");
+      return Response.json(await readUnusedSeasonDampingAudit(), { headers: { "cache-control": "no-store" } });
+    } catch (error) {
+      console.error("[healthz] damping audit failed", error);
+      return Response.json({ status: "error", message: "Damping audit failed" }, { status: 500 });
+    }
+  }
   if (url.searchParams.get("simulate") === "1") {
     const { socialApiToken, socialRequestAuthorized } = await import("@/lib/social/auth");
     if (!socialApiToken()) {

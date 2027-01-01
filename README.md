@@ -10,6 +10,19 @@ Pages read a Postgres snapshot of matches, headlines, injuries, and ratings. A b
 
 From 2027-01-01 (Asia/Jerusalem), each live daily price closes 30% of the remaining gap to its model target (MODEL_META.dailyGapFraction), snapping to the target when less than 0.3% remains. Moves are capped at ±6% per day with a floor of 0.50 coins. Same-day reruns recompute from the previous day's price using the rule that day was first published with. Pre-launch reconstruction retains the original direct-to-target step, and stored history is not rewritten. GET /healthz?simulate=1 returns a read-only simulation of the next daily move from current prices and targets.
 
+
+## Unused-season damping
+
+A football player with a recorded 0 minutes this season has his model value V moved toward a floor F:
+
+V' = F + (V − F) × 0.92^k, only when V > F.
+
+F is the latest in-app career estimate, and never below 0.5. If there is no career estimate, F = max(league floor, 50% of V).
+
+k counts only the club's league matches that the player missed while not injured or ill. Matches missed during an injury or illness listing, or inside an injury sidelined period, do not count. Card suspensions, coach decisions, rest and other non-injury absences still count. The first 6 non-injury missed matches are free: k = max(0, non-injury missed − 6). A player who is currently injured gets no additional damping while injured, and keeps the k accumulated before that injury. Any minutes played this season remove the damping.
+
+The damped value replaces V in the target, T = V' × form × news. Prices then move toward that target with the normal daily rule. This does not realign prices and does not change the model version.
+
 ## Local
 
 ```bash

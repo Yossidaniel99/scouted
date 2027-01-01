@@ -207,6 +207,15 @@ export type DailyValuationResult = {
   /** Present on live prices calculated with fractional daily movement. */
   dailyGapFraction?: number;
   reset?: PriceReset;
+  /** Unused-season damping applied to V before form and news. */
+  unusedDamping?: {
+    undampedModelValue: number;
+    floor: number;
+    k: number;
+    missed: number;
+    injuryMissed: number;
+    nonInjuryMissed: number;
+  };
 };
 
 export type PriceReset = {
@@ -650,9 +659,19 @@ export function evaluatePlayerDaily(input: {
   prevPrice: number | null;
   asOfDate: string;
   legacyDailyMove?: boolean;
+  /** Damped model value for a player unused this season. Ignored when not below the computed V. */
+  dampedModelValue?: number | null;
+  unusedDampingDetail?: DailyValuationResult["unusedDamping"];
 }): DailyValuationResult {
   const legacyDailyMove = input.legacyDailyMove ?? usesLegacyDailyMove(input.asOfDate);
-  const modelComponents = computeExchangeXIValue(input.modelInput);
+  const undampedComponents = computeExchangeXIValue(input.modelInput);
+  const damped =
+    input.dampedModelValue != null &&
+    Number.isFinite(input.dampedModelValue) &&
+    input.dampedModelValue < undampedComponents.modelValue;
+  const modelComponents = damped
+    ? { ...undampedComponents, modelValue: Math.round(Math.max(0.5, input.dampedModelValue!) * 100) / 100 }
+    : undampedComponents;
   const { factor: p, detail: formDetail } = formFactor(
     input.recentForm,
     input.modelInput.positionGroup,
@@ -679,6 +698,7 @@ export function evaluatePlayerDaily(input: {
       changePct: 0,
       capped: false,
       ...(legacyDailyMove ? {} : { dailyGapFraction: MODEL_META.dailyGapFraction }),
+      ...(damped && input.unusedDampingDetail ? { unusedDamping: input.unusedDampingDetail } : {}),
     };
   }
 
@@ -698,5 +718,6 @@ export function evaluatePlayerDaily(input: {
     changePct: stepped.changePct,
     capped: stepped.capped,
     ...(legacyDailyMove ? {} : { dailyGapFraction: MODEL_META.dailyGapFraction }),
+      ...(damped && input.unusedDampingDetail ? { unusedDamping: input.unusedDampingDetail } : {}),
   };
 }
