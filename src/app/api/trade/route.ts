@@ -45,9 +45,17 @@ export async function POST(request: Request) {
     const totalValue = Number(valueRows[0]?.portfolio_value ?? valueRows[0]?.cash ?? result.cash);
     const personalBest = await recordPeak(user.id, totalValue).catch(() => false);
     const { evaluateAchievements } = await import("@/lib/achievements");
-    await evaluateAchievements(user.id).catch(() => undefined);
+    const cabinet = await evaluateAchievements(user.id).catch(() => null);
+    const { userTradeCount } = await import("@/lib/starter-picks");
+    const trades = await userTradeCount(user.id).catch(() => 0);
     return Response.json(
-      { ...result, personalBest, profitableSell: side === "sell" && (result.realizedPnl ?? 0) > 0 },
+      {
+        ...result,
+        personalBest: trades > 1 ? personalBest : false,
+        firstTrade: trades === 1,
+        newlyUnlocked: cabinet?.newlyUnlocked ?? [],
+        profitableSell: side === "sell" && (result.realizedPnl ?? 0) > 0,
+      },
       { headers: { "cache-control": "no-store" } },
     );
   } catch (error) {

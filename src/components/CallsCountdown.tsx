@@ -17,9 +17,11 @@ function formatRemain(ms: number): string {
 export function CallsCountdown({
   targetIso,
   label,
+  compact = false,
 }: {
   targetIso: string;
   label: string;
+  compact?: boolean;
 }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -27,6 +29,13 @@ export function CallsCountdown({
     return () => window.clearInterval(timer);
   }, []);
   const remain = Date.parse(targetIso) - now;
+  if (compact) {
+    return (
+      <strong style={{ letterSpacing: "-0.03em", color: "var(--lime)", fontSize: 13 }}>
+        {formatRemain(remain)}
+      </strong>
+    );
+  }
   return (
     <div className="card" style={{ padding: "12px 14px", display: "flex", justifyContent: "space-between", gap: 12 }}>
       <span className="muted" style={{ fontSize: 13 }}>

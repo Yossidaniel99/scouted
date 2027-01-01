@@ -446,6 +446,38 @@ select {
   transform: rotateY(0deg);
 }
 
+.xi-toast {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 45;
+  max-width: min(420px, calc(100% - 24px));
+  padding: 10px 14px;
+  border-radius: 999px;
+  background: rgba(7, 8, 11, 0.92);
+  border: 1px solid #3d4d1c;
+  color: var(--lime);
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.xi-sticky-trade {
+  display: none;
+}
+
+@media (max-width: 799px) {
+  .xi-sticky-trade {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    position: sticky;
+    bottom: 72px;
+    z-index: 15;
+    padding: 8px 0;
+  }
+}
+
 .xi-confetti {
   pointer-events: none;
   position: fixed;

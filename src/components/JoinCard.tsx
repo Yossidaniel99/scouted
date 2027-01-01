@@ -8,7 +8,7 @@ import type { EnabledProviders } from "@/lib/oauth-providers";
 
 export function JoinCard({
   compact = false,
-  nextPath = "/market",
+  nextPath = "/market?start=1",
   providers,
 }: {
   compact?: boolean;
@@ -58,34 +58,16 @@ export function JoinCard({
       className="card"
       style={{ padding: compact ? 16 : 18, display: "grid", gap: 12 }}
     >
-      {showSocial ? (
-        <>
-          <div>
-            <strong>Save your progress</strong>
-            <p className="muted" style={{ margin: "6px 0 0", fontSize: 13 }}>
-              Sign in with Google or a username and password to
-              keep this portfolio on any device.
-            </p>
-          </div>
-          <SocialSignIn providers={social} callbackUrl={nextPath} />
-        </>
-      ) : (
-        <div>
-          <strong>Save your progress</strong>
-          <p className="muted" style={{ margin: "6px 0 0", fontSize: 13 }}>
-            Create a username and password to keep this portfolio on any device.
-          </p>
-        </div>
-      )}
-      <a href="/signin" className="ghost-btn">
-        Use a username and password
-      </a>
-      <div className="muted" style={{ fontSize: 12, textAlign: "center" }}>
-        or play as a guest
+      <div>
+        <strong>Play now with {formatPlayMoney(STARTING_CASH)} play money</strong>
+        <p className="muted" style={{ margin: "6px 0 0", fontSize: 13 }}>
+          Pick a nickname and trade fractional football shares. No password needed
+          to start.
+        </p>
       </div>
       <form onSubmit={onSubmit} style={{ display: "grid", gap: 10 }}>
         <label htmlFor="nickname" className="muted" style={{ fontSize: 13 }}>
-          Pick a nickname — no password
+          Nickname
         </label>
         <input
           id="nickname"
@@ -98,7 +80,7 @@ export function JoinCard({
           onChange={(event) => setNickname(event.target.value)}
         />
         <button className="lime-btn" type="submit" disabled={pending}>
-          {pending ? "Opening the market…" : `Play with ${formatPlayMoney(STARTING_CASH)} play money`}
+          {pending ? "Opening the market…" : `Play now with ${formatPlayMoney(STARTING_CASH)} play money`}
         </button>
         {error ? (
           <p className="down" style={{ margin: 0, fontSize: 13 }}>
@@ -111,6 +93,13 @@ export function JoinCard({
           </p>
         )}
       </form>
+      <div className="muted" style={{ fontSize: 12, textAlign: "center" }}>
+        or keep a portfolio across devices
+      </div>
+      {showSocial ? <SocialSignIn providers={social} callbackUrl={nextPath} /> : null}
+      <a href="/signin" className="ghost-btn">
+        Use a username and password
+      </a>
     </div>
   );
 }

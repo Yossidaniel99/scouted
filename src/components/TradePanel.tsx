@@ -21,7 +21,7 @@ import {
   roundShares,
   sharesFromEuroAmount,
 } from "@/lib/trade-math";
-import { celebrate } from "@/components/CelebrationHost";
+import { celebrate, toast } from "@/components/CelebrationHost";
 
 type SizeMode = "amount" | "shares";
 
@@ -53,7 +53,7 @@ export function TradePanel({
   const startLabel = formatPlayMoney(STARTING_CASH);
   const [side, setSide] = useState<"buy" | "sell">(canBuy ? "buy" : "sell");
   const [mode, setMode] = useState<SizeMode>("amount");
-  const [amountEuros, setAmountEuros] = useState("100000");
+  const [amountEuros, setAmountEuros] = useState("500000");
   const [sharesInput, setSharesInput] = useState("0.05");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -166,8 +166,16 @@ export function TradePanel({
       );
       setAmountEuros("");
       setSharesInput("");
-      if (data.profitableSell) celebrate("Profitable sell");
-      if (data.personalBest) celebrate("New personal best");
+      if (data.firstTrade) celebrate("First trade");
+      else if (data.profitableSell) celebrate("Profitable sell");
+      else if (data.personalBest) celebrate("New personal best");
+      if (Array.isArray(data.newlyUnlocked) && data.newlyUnlocked.length > 0) {
+        toast(
+          data.newlyUnlocked.length === 1
+            ? `Trophy unlocked: ${data.newlyUnlocked[0].title}`
+            : `${data.newlyUnlocked.length} trophies unlocked`,
+        );
+      }
       router.refresh();
       window.dispatchEvent(new Event("xi-session-refresh"));
     } finally {
@@ -176,7 +184,7 @@ export function TradePanel({
   }
 
   return (
-    <div className="card" style={{ padding: 16, display: "grid", gap: 12 }}>
+    <div id="trade-panel" className="card" style={{ padding: 16, display: "grid", gap: 12 }}>
       {!active && (
         <div
           style={{
