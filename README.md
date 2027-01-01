@@ -11,6 +11,10 @@ Pages read a Postgres snapshot of matches, headlines, injuries, and ratings. A b
 From 2027-01-01 (Asia/Jerusalem), each live daily price closes 30% of the remaining gap to its model target (MODEL_META.dailyGapFraction), snapping to the target when less than 0.3% remains. Moves are capped at ±6% per day with a floor of 0.50 coins. Same-day reruns recompute from the previous day's price using the rule that day was first published with. Pre-launch reconstruction retains the original direct-to-target step, and stored history is not rewritten. GET /healthz?simulate=1 returns a read-only simulation of the next daily move from current prices and targets.
 
 
+## Breaks and season rollover
+
+Share-price reconstruction measures form from the player's last appearances and a club's own matches, not from empty calendar days. After a club's last league match of a season, and through international breaks, the last reconstructed value is carried forward. A player who misses his club's matches can still be damped; a week with no scheduled club match does not. When a new season starts, current-season evidence is weighted by club matches / 10 until that sample is large enough. Live prices are not reset when this reconstruction is rebuilt; any target change follows the normal daily gap close.
+
 ## Unused-season damping
 
 A football player with a recorded 0 minutes this season has his model value V moved toward a floor F:

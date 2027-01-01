@@ -1,24 +1,24 @@
 import { asNumber, sql, withTransaction } from "./db";
 import { extraLeaguesEnabled } from "./extra-leagues-flag";
-import { visibleLeagues, SYNC_LEAGUE_BY_ID, type PositionGroup } from "./club-meta";
-import { europeanSeasonYear } from "./league-season";
-import { resolvePlayerAge } from "./player-age";
+import { visibleLeagues, type PositionGroup } from "./club-meta";
 import { loadCalibratedLeagueStrengths } from "./league-calibration";
-import {
-  buildSeasonBaseline,
-  type RecentFormInput,
-  type SeasonStatSlice,
-} from "./valuation";
 import {
   RECONSTRUCTION_METHOD,
   addUtcDays,
-  eachUtcDate,
   reconstructDailySeries,
   reconstructionWindow,
-  type ReconstructionDayInput,
 } from "./price-reconstruction";
+import {
+  buildReconstructionDays,
+  type ReconstructionFixtureRow,
+  type ReconstructionMatchRow,
+  type ReconstructionSeasonStatRow,
+  type ReconstructionTransferRow,
+} from "./reconstruction-inputs";
 import { mergeQuoteHistory, type QuoteHistoryPoint } from "./quote-change";
 import { invalidateMarketCache } from "./market-cache";
+
+export const RECONSTRUCTION_BREAK_NEUTRAL_VERSION = 1;
 
 type PlayerRow = {
   id: string;
@@ -32,58 +32,14 @@ type PlayerRow = {
   price_valued: boolean;
 };
 
-type MatchRow = {
-  match_date: string;
-  api_team_id: number;
-  league_id: number;
-  minutes: number | null;
-  rating: string | number | null;
-  goals: number;
-  assists: number;
-  yellow_cards: number;
-  red_cards: number;
-  played: boolean;
-  season: number;
-};
-
-type TransferRow = {
-  transfer_date: string;
-  from_team_id: number;
-  to_team_id: number;
-};
-
-type SeasonStatRow = {
-  season: number;
-  league_id: number;
-  team_id: number;
-  minutes: number;
-  rating: string | number | null;
-  goals: number;
-  assists: number;
-  team_played: number | null;
-};
-
-type FixtureRow = {
-  match_date: string;
-  league_id: number;
-  season: number;
-  home_team_id: number;
-  away_team_id: number;
-  home_goals: number | null;
-  away_goals: number | null;
-  status: string;
-};
+type MatchRow = ReconstructionMatchRow;
+type TransferRow = ReconstructionTransferRow;
+type SeasonStatRow = ReconstructionSeasonStatRow;
+type FixtureRow = ReconstructionFixtureRow;
 
 type LiveJoin = {
   date: string;
   price: number;
-};
-
-type StandingSnap = {
-  rank: number;
-  points: number;
-  played: number;
-  teamCount: number;
 };
 
 function dateOnly(value: string | Date | null | undefined): string | null {
@@ -91,193 +47,6 @@ function dateOnly(value: string | Date | null | undefined): string | null {
   if (value instanceof Date) return value.toISOString().slice(0, 10);
   const text = String(value).slice(0, 10);
   return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : null;
-}
-
-function seasonForDate(date: string): number {
-  return europeanSeasonYear(new Date(`${date}T12:00:00Z`));
-}
-
-function emptyForm(): RecentFormInput {
-  return {
-    gamesPlayed: 0,
-    avgRating: null,
-    totalMinutes: 0,
-    goals: 0,
-    assists: 0,
-    yellowCards: 0,
-    redCards: 0,
-  };
-}
-
-function primarySeasonSlice(rows: SeasonStatRow[], season: number): SeasonStatSlice | null {
-  const matching = rows.filter((row) => row.season === season && row.minutes > 0);
-  if (matching.length === 0) return null;
-  const best = [...matching].sort((a, b) => b.minutes - a.minutes)[0]!;
-  return {
-    season,
-    minutes: best.minutes,
-    rating: best.rating == null ? null : asNumber(best.rating),
-    goals: best.goals,
-    assists: best.assists,
-    teamPlayed: best.team_played,
-  };
-}
-
-type ClubState = {
-  teamId: number | null;
-  leagueId: number | null;
-};
-
-function clubOnDate(
-  date: string,
-  transfers: TransferRow[],
-  matches: MatchRow[],
-  fallback: ClubState,
-): ClubState {
-  let teamId = fallback.teamId;
-  let leagueId = fallback.leagueId;
-  for (const transfer of transfers) {
-    if (transfer.transfer_date <= date && transfer.to_team_id) {
-      teamId = transfer.to_team_id;
-    }
-  }
-  for (let i = matches.length - 1; i >= 0; i -= 1) {
-    const match = matches[i]!;
-    if (match.match_date <= date) {
-      teamId = match.api_team_id || teamId;
-      leagueId = match.league_id || leagueId;
-      break;
-    }
-  }
-  return { teamId, leagueId };
-}
-
-function ytdFromMatches(matches: MatchRow[], season: number, asOf: string): {
-  slice: SeasonStatSlice;
-  form: RecentFormInput;
-  hadMatchData: boolean;
-} {
-  const seasonMatches = matches.filter((row) => row.season === season && row.match_date <= asOf);
-  const played = seasonMatches.filter((row) => row.played && (row.minutes ?? 0) > 0);
-  let minutes = 0;
-  let goals = 0;
-  let assists = 0;
-  let ratingNum = 0;
-  let ratingDen = 0;
-  for (const row of played) {
-    const mins = row.minutes ?? 0;
-    minutes += mins;
-    goals += row.goals;
-    assists += row.assists;
-    if (row.rating != null) {
-      ratingNum += asNumber(row.rating) * mins;
-      ratingDen += mins;
-    }
-  }
-  const recent = played.slice(-5);
-  const form: RecentFormInput = recent.length === 0
-    ? emptyForm()
-    : {
-        gamesPlayed: recent.length,
-        avgRating: (() => {
-          const rated = recent.filter((row) => row.rating != null);
-          if (rated.length === 0) return null;
-          return rated.reduce((sum, row) => sum + asNumber(row.rating), 0) / rated.length;
-        })(),
-        totalMinutes: recent.reduce((sum, row) => sum + (row.minutes ?? 0), 0),
-        goals: recent.reduce((sum, row) => sum + row.goals, 0),
-        assists: recent.reduce((sum, row) => sum + row.assists, 0),
-        yellowCards: recent.reduce((sum, row) => sum + row.yellow_cards, 0),
-        redCards: recent.reduce((sum, row) => sum + row.red_cards, 0),
-      };
-  return {
-    slice: {
-      season,
-      minutes,
-      rating: ratingDen > 0 ? ratingNum / ratingDen : null,
-      goals,
-      assists,
-      teamPlayed: null,
-    },
-    form,
-    hadMatchData: seasonMatches.length > 0,
-  };
-}
-
-function buildStandingsTimeline(fixtures: FixtureRow[]): Map<string, Map<number, StandingSnap>> {
-  const byLeagueSeason = new Map<string, FixtureRow[]>();
-  for (const fixture of fixtures) {
-    if (!["FT", "AET", "PEN"].includes(fixture.status)) continue;
-    if (fixture.home_goals == null || fixture.away_goals == null) continue;
-    const key = `${fixture.league_id}:${fixture.season}`;
-    const list = byLeagueSeason.get(key) ?? [];
-    list.push(fixture);
-    byLeagueSeason.set(key, list);
-  }
-
-  const timeline = new Map<string, Map<number, StandingSnap>>();
-  for (const [key, list] of byLeagueSeason) {
-    list.sort((a, b) => a.match_date.localeCompare(b.match_date));
-    const table = new Map<number, { points: number; played: number; gd: number }>();
-    const ensure = (teamId: number) => {
-      const row = table.get(teamId) ?? { points: 0, played: 0, gd: 0 };
-      table.set(teamId, row);
-      return row;
-    };
-    let cursor = 0;
-    const dates = [...new Set(list.map((row) => row.match_date))].sort();
-    for (const date of dates) {
-      while (cursor < list.length && list[cursor]!.match_date <= date) {
-        const fixture = list[cursor]!;
-        const home = ensure(fixture.home_team_id);
-        const away = ensure(fixture.away_team_id);
-        home.played += 1;
-        away.played += 1;
-        home.gd += (fixture.home_goals ?? 0) - (fixture.away_goals ?? 0);
-        away.gd += (fixture.away_goals ?? 0) - (fixture.home_goals ?? 0);
-        if ((fixture.home_goals ?? 0) > (fixture.away_goals ?? 0)) home.points += 3;
-        else if ((fixture.home_goals ?? 0) < (fixture.away_goals ?? 0)) away.points += 3;
-        else {
-          home.points += 1;
-          away.points += 1;
-        }
-        cursor += 1;
-      }
-      const ranked = [...table.entries()].sort((a, b) => {
-        if (b[1].points !== a[1].points) return b[1].points - a[1].points;
-        if (b[1].gd !== a[1].gd) return b[1].gd - a[1].gd;
-        return a[0] - b[0];
-      });
-      const snap = new Map<number, StandingSnap>();
-      ranked.forEach(([teamId, row], index) => {
-        snap.set(teamId, {
-          rank: index + 1,
-          points: row.points,
-          played: row.played,
-          teamCount: ranked.length,
-        });
-      });
-      timeline.set(`${key}:${date}`, snap);
-    }
-  }
-  return timeline;
-}
-
-function standingOnDate(
-  timeline: Map<string, Map<number, StandingSnap>>,
-  leagueId: number | null,
-  season: number,
-  teamId: number | null,
-  date: string,
-): StandingSnap | null {
-  if (leagueId == null || teamId == null) return null;
-  let cursor = date;
-  for (let i = 0; i < 400; i += 1) {
-    const snap = timeline.get(`${leagueId}:${season}:${cursor}`)?.get(teamId);
-    if (snap) return snap;
-    cursor = addUtcDays(cursor, -1);
-  }
-  return null;
 }
 
 async function liveJoinForPlayer(playerId: string): Promise<LiveJoin | null> {
@@ -356,7 +125,7 @@ export async function reconstructPlayerFromStoredData(
          and s.match_date >= $2::date
          and s.match_date <= $3::date
        order by s.match_date asc, s.api_fixture_id asc`,
-      [player.api_player_id, addUtcDays(window.start, -40), end],
+      [player.api_player_id, addUtcDays(window.start, -400), end],
     ),
     sql<TransferRow>(
       `select transfer_date::text as transfer_date, from_team_id, to_team_id
@@ -377,7 +146,7 @@ export async function reconstructPlayerFromStoredData(
        from fixtures
        where match_date >= $1::date and match_date <= $2::date
          and league_id = any($3::int[])`,
-      [window.start, end, visibleLeagues(true).map((league) => league.id)],
+      [addUtcDays(window.start, -400), end, visibleLeagues(true).map((league) => league.id)],
     ),
   ]);
 
@@ -393,8 +162,8 @@ export async function reconstructPlayerFromStoredData(
   const fixtureRows = fixtures.map((row) => ({
     ...row,
     match_date: dateOnly(row.match_date) ?? "",
+    season: Number(row.season),
   }));
-  const timeline = buildStandingsTimeline(fixtureRows);
 
   const firstDataDate = [
     matchRows.find((row) => row.match_date >= window.start)?.match_date,
@@ -402,68 +171,21 @@ export async function reconstructPlayerFromStoredData(
   ].find((value): value is string => Boolean(value));
   const start = firstDataDate && firstDataDate > window.start ? firstDataDate : window.start;
 
-  const days: ReconstructionDayInput[] = [];
-  let carriedSlice: SeasonStatSlice | null = null;
-  let carriedForm = emptyForm();
-  const fallbackClub: ClubState = { teamId: player.api_team_id, leagueId: player.league_id };
-
-  for (const date of eachUtcDate(start, end)) {
-    const season = seasonForDate(date);
-    const club = clubOnDate(date, transferRows, matchRows, fallbackClub);
-    const ytd = ytdFromMatches(matchRows, season, date);
-    let currentSlice = ytd.slice;
-    let form = ytd.form;
-    let carried = false;
-    if (!ytd.hadMatchData && carriedSlice && carriedSlice.season === season) {
-      currentSlice = carriedSlice;
-      form = carriedForm;
-      carried = true;
-    } else if (ytd.hadMatchData) {
-      carriedSlice = currentSlice;
-      carriedForm = form;
-    }
-
-    const standing = standingOnDate(timeline, club.leagueId, season, club.teamId, date);
-    const league = club.leagueId != null ? SYNC_LEAGUE_BY_ID.get(club.leagueId) : undefined;
-    const prior1 = primarySeasonSlice(seasonStats, season - 1);
-    const prior2 = primarySeasonSlice(seasonStats, season - 2);
-    const baseline = buildSeasonBaseline([
-      currentSlice.minutes > 0
-        ? { ...currentSlice, teamPlayed: standing?.played ?? currentSlice.teamPlayed }
-        : null,
-      prior1,
-      prior2,
-    ]);
-
-    const birthDate = dateOnly(player.birth_date);
-    days.push({
-      date,
-      modelInput: {
-        age: resolvePlayerAge({
-          birthDate,
-          storedAge: player.age,
-          asOfDate: date,
-        }),
-        positionGroup: player.position_group,
-        leagueId: club.leagueId,
-        standingRank: standing?.rank ?? null,
-        leagueTeamCount: standing?.teamCount ?? league?.teamCount ?? 20,
-        teamPlayed: standing?.played ?? null,
-        teamPoints: standing?.points ?? null,
-        seasonMinutes: currentSlice.minutes,
-        seasonRating: currentSlice.rating,
-        seasonGoals: currentSlice.goals,
-        seasonAssists: currentSlice.assists,
-        recentAvgRating: form.avgRating,
-        recentGamesCount: form.gamesPlayed,
-        recentMinutes: form.totalMinutes,
-        baseline,
-      },
-      recentForm: form,
-      newsItems: [],
-    });
-    void carried;
-  }
+  const days = buildReconstructionDays({
+    start,
+    end,
+    player: {
+      birthDate: dateOnly(player.birth_date),
+      storedAge: player.age,
+      positionGroup: player.position_group,
+      teamId: player.api_team_id,
+      leagueId: player.league_id,
+    },
+    matches: matchRows,
+    transfers: transferRows,
+    seasonStats,
+    fixtures: fixtureRows,
+  });
 
   const result = reconstructDailySeries({
     days,
