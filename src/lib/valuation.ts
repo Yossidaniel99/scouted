@@ -170,6 +170,8 @@ export type SeasonStatSlice = {
   goals: number;
   assists: number;
   teamPlayed: number | null;
+  /** When set, used instead of minutes / (teamPlayed * 90). */
+  minutesShare?: number | null;
 };
 
 export type SeasonBaseline = {
@@ -359,7 +361,10 @@ export function buildSeasonBaseline(slices: Array<SeasonStatSlice | null | undef
   for (const { slice, weight } of used) {
     const w = weight / weightSum;
     const played = slice.teamPlayed && slice.teamPlayed > 0 ? slice.teamPlayed : 34;
-    share += w * clamp(slice.minutes / (played * 90), 0, 1);
+    const sliceShare = slice.minutesShare != null && Number.isFinite(slice.minutesShare)
+      ? slice.minutesShare
+      : slice.minutes / (played * 90);
+    share += w * clamp(sliceShare, 0, 1);
     evidence += w * slice.minutes;
     minutes += slice.minutes;
     goals += slice.goals;
