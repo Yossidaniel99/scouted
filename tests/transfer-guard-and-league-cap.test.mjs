@@ -302,3 +302,40 @@ test("minutes from before a move are not divided by the new club's earlier match
   );
   assert.ok(trough >= pre * 0.6 - 0.05, `registration gap fell past the cap: ${pre} -> ${trough}`);
 });
+
+test("a move onto a club that has already started the season stays inside the cap", () => {
+  const fixtures = [];
+  for (const date of ["2026-05-17"]) {
+    fixtures.push({
+      match_date: date, league_id: 78, season: 2025, home_team_id: 173, away_team_id: 174,
+      home_goals: 1, away_goals: 0, status: "FT",
+    });
+  }
+  for (const date of ["2026-08-09", "2026-08-16", "2026-08-23", "2026-08-30", "2026-09-13"]) {
+    fixtures.push({
+      match_date: date, league_id: 88, season: 2026, home_team_id: 197, away_team_id: 198,
+      home_goals: 1, away_goals: 0, status: "FT",
+    });
+  }
+  const days = buildReconstructionDays({
+    start: "2026-08-01",
+    end: "2026-09-13",
+    player: { birthDate: "1999-07-01", storedAge: 26, positionGroup: "DF", teamId: 197, leagueId: 88, name: "Lutsharel Geertruida" },
+    matches: [
+      { match_date: "2026-05-17", api_team_id: 173, league_id: 78, minutes: 90, rating: 7.0, goals: 0, assists: 1, yellow_cards: 0, red_cards: 0, played: true, season: 2025 },
+    ],
+    transfers: [
+      { transfer_date: "2026-08-21", from_team_id: 173, to_team_id: 197, from_team: "RB Leipzig", to_team: "PSV", fee_text: "Loan" },
+    ],
+    seasonStats: [
+      { season: 2025, league_id: 39, team_id: 71, minutes: 1715, rating: 6.83, goals: 0, assists: 0, team_played: 30 },
+      { season: 2024, league_id: 78, team_id: 173, minutes: 3041, rating: 7.41, goals: 8, assists: 5, team_played: 34 },
+    ],
+    fixtures,
+  });
+  const before = computeExchangeXIValue(days.find((day) => day.date === "2026-08-16").modelInput).modelValue;
+  for (const day of days.filter((item) => item.date >= "2026-08-21")) {
+    const value = computeExchangeXIValue(day.modelInput).modelValue;
+    assert.ok(value >= before * 0.6 - 0.05, `${day.date} fell past the cap: ${before} -> ${value}`);
+  }
+});
