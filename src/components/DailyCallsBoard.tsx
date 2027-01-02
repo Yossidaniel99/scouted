@@ -6,6 +6,7 @@ import { CallsCountdown } from "@/components/CallsCountdown";
 import { celebrate } from "@/components/CelebrationHost";
 import { formatPct, formatPlayMoney } from "@/lib/format";
 import type { CallPlayerView, DailyCallsState } from "@/lib/daily-calls";
+import { personalYesterdaySummary } from "@/lib/yesterday-personal";
 
 export function DailyCallsBoard({
   initial,
@@ -79,8 +80,18 @@ export function DailyCallsBoard({
     }
   }
 
+  const yesterdaySummary = personalYesterdaySummary(state.previous);
+
   return (
     <div style={{ display: "grid", gap: 14 }}>
+      {state.previous?.score != null ? (
+        <YesterdayReveal picks={state.previous.picks} score={state.previous.score} summary={yesterdaySummary} />
+      ) : yesterdaySummary ? (
+        <section className="card" style={{ padding: 16 }}>
+          <strong>{yesterdaySummary}</strong>
+        </section>
+      ) : null}
+
       <CallsCountdown
         targetIso={state.window.status === "resolved" ? state.window.locksAt : countdownTarget}
         label={state.window.status === "resolved" ? "Window closes" : countdownLabel}
@@ -105,7 +116,7 @@ export function DailyCallsBoard({
               Score <strong>{state.previous?.score ?? state.mine?.score ?? "—"}</strong>
             </span>
             <span>
-              Streak <strong>{state.totals.currentStreak}</strong>
+              Streak <strong>{state.playStreak}</strong>
             </span>
             <span>
               Total <strong>{state.totals.totalScore}</strong>
@@ -219,10 +230,6 @@ export function DailyCallsBoard({
         </section>
       )}
 
-      {state.previous?.score != null && (
-        <YesterdayReveal picks={state.previous.picks} score={state.previous.score} />
-      )}
-
       {state.previous && state.previous.score == null && (
         <section className="card" style={{ padding: 16, display: "grid", gap: 8 }}>
           <strong>Previous call day {state.previous.dayKey}</strong>
@@ -264,9 +271,11 @@ export function DailyCallsBoard({
 function YesterdayReveal({
   picks,
   score,
+  summary,
 }: {
   picks: Array<{ id: string; shortName: string; correct: boolean | null; points: number | null }>;
   score: number;
+  summary: string | null;
 }) {
   const [shown, setShown] = useState(0);
   useEffect(() => {
@@ -279,7 +288,9 @@ function YesterdayReveal({
     .join("");
   return (
     <section className="card" style={{ padding: 16, display: "grid", gap: 8 }}>
-      <strong>Yesterday · {shown >= picks.length ? `${score} pts` : "Revealing…"}</strong>
+      <strong>
+        {shown >= picks.length ? summary ?? `Yesterday · ${score} pts` : "Yesterday · Revealing…"}
+      </strong>
       {picks.slice(0, shown).map((pick) => (
         <div key={pick.id} style={{ display: "flex", justifyContent: "space-between" }}>
           <span>{pick.shortName}</span>

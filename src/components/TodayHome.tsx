@@ -2,6 +2,7 @@ import Link from "next/link";
 import { CallsCountdown } from "@/components/CallsCountdown";
 import { formatPct } from "@/lib/format";
 import type { readTodayHome } from "@/lib/today-home";
+import { personalYesterdaySummary } from "@/lib/yesterday-personal";
 
 export function TodayHome({
   today,
@@ -25,12 +26,12 @@ export function TodayHome({
           />
         ) : null}
         <div className="muted" style={{ fontSize: 13 }}>
-          Yesterday:{" "}
-          {today.yesterday?.status === "ready" && today.yesterday.best
-            ? `${today.yesterday.best.shortName} · ${formatPct(today.yesterday.best.changePct)}`
-            : today.yesterday?.status === "waiting"
-              ? "waiting on the close"
-              : "no scored call"}
+          {personalYesterdaySummary(today.personalYesterday) ??
+            (today.yesterday?.status === "ready" && today.yesterday.best
+              ? `Yesterday: ${today.yesterday.best.shortName} · ${formatPct(today.yesterday.best.changePct)}`
+              : today.yesterday?.status === "waiting"
+                ? "Yesterday: waiting on the close"
+                : "Yesterday: no scored call")}
         </div>
         <div className="muted" style={{ fontSize: 13 }}>
           Play streak {today.streak?.streakCount ?? 0}

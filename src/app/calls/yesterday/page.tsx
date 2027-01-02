@@ -1,7 +1,10 @@
 import { ShareBestCall } from "@/components/ShareBestCall";
 import { YesterdayBestCallCard } from "@/components/YesterdayBestCallCard";
+import { getSessionUser } from "@/lib/auth";
+import { readDailyCallsState } from "@/lib/daily-calls";
 import { siteUrl } from "@/lib/legal";
 import { readYesterdayBestCall } from "@/lib/yesterday-best-call";
+import { personalYesterdaySummary } from "@/lib/yesterday-personal";
 import { ensureRefreshLoop } from "@/lib/refresh";
 
 export const dynamic = "force-dynamic";
@@ -30,7 +33,12 @@ export async function generateMetadata() {
 
 export default async function YesterdayBestCallPage() {
   ensureRefreshLoop();
-  const reveal = await readYesterdayBestCall();
+  const user = await getSessionUser();
+  const [reveal, calls] = await Promise.all([
+    readYesterdayBestCall(),
+    user ? readDailyCallsState(user.id).catch(() => null) : Promise.resolve(null),
+  ]);
+  const personal = personalYesterdaySummary(calls?.previous ?? null);
   const shareUrl = `${siteUrl()}/calls/yesterday`;
   return (
     <div style={{ display: "grid", gap: 16, paddingTop: 8 }}>
@@ -40,6 +48,20 @@ export default async function YesterdayBestCallPage() {
           The rarest successful Daily Call from {reveal.callDay}. Human callers only.
         </p>
       </div>
+      {personal ? (
+        <section className="card" style={{ padding: 16, display: "grid", gap: 8 }}>
+          <strong style={{ fontSize: 20 }}>{personal}</strong>
+          {calls?.previous?.picks.map((pick) => (
+            <div key={pick.id} style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+              <span>{pick.shortName}</span>
+              <span className={pick.correct ? "up" : "muted"}>
+                {pick.correct ? "Rose" : pick.correct === false ? "No rise" : "Pending"}
+                {pick.points != null ? ` · ${pick.points} pts` : ""}
+              </span>
+            </div>
+          ))}
+        </section>
+      ) : null}
       <YesterdayBestCallCard reveal={reveal} />
       {reveal.status === "ready" && reveal.best ? (
         <>
@@ -49,7 +71,7 @@ export default async function YesterdayBestCallPage() {
             alt="Yesterday's best call card"
             width={1200}
             height={675}
-            style={{ width: "100%", height: "auto", borderRadius: 20, border: "1px solid var(--line)" }}
+            className="xi-share-preview"
           />
           <ShareBestCall url={shareUrl} title="Yesterday's best call on Exchange XI" />
         </>

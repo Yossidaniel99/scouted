@@ -32,7 +32,7 @@ function MiniCard({ holding }: { holding: HoldingView }) {
       href={`/player/${holding.playerId}`}
       className="xi-mini-card"
       style={{ boxShadow: glow }}
-      aria-label={`${holding.shortName} ${formatPlayMoney(holding.pnl)}`}
+      aria-label={`${holding.shortName} value ${formatPlayMoney(holding.value)}, P&L ${formatPlayMoney(holding.pnl)}`}
     >
       <span className="xi-mini-card-frame" style={{ background: frame }}>
         <span
@@ -46,11 +46,12 @@ function MiniCard({ holding }: { holding: HoldingView }) {
             {holding.initials}
           </span>
           <strong className="xi-mini-name">{holding.shortName}</strong>
+          <span style={{ fontSize: 10, fontWeight: 800 }}>{formatPlayMoney(holding.value)}</span>
           <span
             className={holding.pnl > 0 ? "up" : holding.pnl < 0 ? "down" : "muted"}
-            style={{ fontSize: 10, fontWeight: 800 }}
+            style={{ fontSize: 9, fontWeight: 800 }}
           >
-            {holding.pnl > 0 ? "+" : ""}
+            P&L {holding.pnl > 0 ? "+" : ""}
             {formatPlayMoney(holding.pnl)}
           </span>
           <span className="xi-mini-meta">{formatPct(holding.pnlPct)}</span>

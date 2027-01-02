@@ -3,23 +3,32 @@
 import { useEffect, useState } from "react";
 
 export function StickyTradeBar() {
-  const [hidden, setHidden] = useState(false);
+  const [visible, setVisible] = useState(false);
 
   useEffect(() => {
     const panel = document.getElementById("trade-panel");
-    if (!panel || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        setHidden(Boolean(entry?.isIntersecting));
-      },
-      { threshold: 0.01, rootMargin: "0px 0px -72px 0px" },
-    );
-    observer.observe(panel);
-    return () => observer.disconnect();
+    if (!panel) return;
+
+    const update = () => {
+      const rect = panel.getBoundingClientRect();
+      setVisible(rect.bottom < 0);
+    };
+
+    update();
+    window.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    return () => {
+      window.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
   }, []);
 
   return (
-    <div className="xi-sticky-trade" data-hidden={hidden ? "true" : "false"} hidden={hidden}>
+    <div
+      className="xi-sticky-trade"
+      data-hidden={visible ? "false" : "true"}
+      hidden={!visible}
+    >
       <a href="#trade-panel" className="lime-btn">
         Buy
       </a>

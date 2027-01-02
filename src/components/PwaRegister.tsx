@@ -26,13 +26,18 @@ export function PwaRegister() {
   return (
     <button
       type="button"
-      className="chip"
+      className="chip xi-install"
+      aria-label="Install app"
+      title="Install app"
       onClick={async () => {
         await installEvent.prompt();
         setInstallEvent(null);
       }}
     >
-      Install app
+      <span className="xi-install-icon" aria-hidden>
+        ↓
+      </span>
+      <span className="xi-install-label">Install app</span>
     </button>
   );
 }

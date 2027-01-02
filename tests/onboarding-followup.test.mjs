@@ -13,7 +13,8 @@ test("market filters collapse on small screens and sticky trade uses fixed posit
   const sticky = readFileSync(new URL("../src/components/StickyTradeBar.tsx", import.meta.url), "utf8");
   const playerPage = readFileSync(new URL("../src/app/player/[id]/page.tsx", import.meta.url), "utf8");
   const trade = readFileSync(new URL("../src/components/TradePanel.tsx", import.meta.url), "utf8");
-  assert.match(sticky, /IntersectionObserver/);
+  assert.match(sticky, /getBoundingClientRect/);
+  assert.match(sticky, /rect\.bottom < 0/);
   assert.match(sticky, /trade-panel/);
   assert.match(playerPage, /StickyTradeBar/);
   assert.match(trade, /id="trade-panel"/);
