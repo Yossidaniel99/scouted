@@ -420,7 +420,19 @@ export function computeExchangeXIValue(input: ModelValueInput): ModelValueBreakd
     const rawRatio = current.modelValue / anchor;
     const cappedRatio = clamp(rawRatio, 1 - CLUB_MOVE_MAX_DROP, 1 / (1 - CLUB_MOVE_MAX_DROP));
     const applied = 1 + (cappedRatio - 1) * weight;
-    return { ...current, modelValue: round2(anchor * applied) };
+    let modelValue = round2(anchor * applied);
+    // A player who is still a regular after the move should not lose more than
+    // the move cap because the season baseline was rebuilt. A low minutes share
+    // is left uncapped so a real loss of playing time can still reprice him.
+    if (
+      input.priorMoveValue != null &&
+      input.priorMoveValue > 0 &&
+      current.minutesShare >= 0.55 &&
+      modelValue < input.priorMoveValue * (1 - CLUB_MOVE_MAX_DROP)
+    ) {
+      modelValue = round2(input.priorMoveValue * (1 - CLUB_MOVE_MAX_DROP));
+    }
+    return { ...current, modelValue };
   }
   if (input.priorLeagueStrength != null && Number.isFinite(input.priorLeagueStrength)) {
     const weight = clamp(input.leagueChangeWeight ?? 1, 0, 1);
