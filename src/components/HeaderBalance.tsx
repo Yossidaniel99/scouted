@@ -48,7 +48,7 @@ export function HeaderBalance({ user }: { user: SessionUser }) {
         {formatPlayMoney(value)}
       </span>
       <span
-        className={dayChangePct > 0 ? "up" : dayChangePct < 0 ? "down" : "muted"}
+        className={`xi-day-change ${dayChangePct > 0 ? "up" : dayChangePct < 0 ? "down" : "muted"}`}
         style={{ fontSize: 11, fontWeight: 700 }}
       >
         {formatPct(dayChangePct)}
