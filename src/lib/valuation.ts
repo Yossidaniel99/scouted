@@ -128,6 +128,12 @@ export type ModelValueInput = {
   leagueChangeWeight?: number | null;
   /** Parent-club league while the player is on loan. */
   parentLeagueId?: number | null;
+  /**
+   * Model value on the day before the move. While set, the capped move is
+   * measured from this frozen value so a season flip or a minutes reset
+   * cannot pull the anchor down with it.
+   */
+  priorMoveValue?: number | null;
   /** Club and league inputs from immediately before a move. */
   priorMove?: {
     leagueId: number | null;
@@ -407,11 +413,14 @@ export function computeExchangeXIValue(input: ModelValueInput): ModelValueBreakd
       priorMove: null,
       priorLeagueStrength: null,
     });
-    if (!(prior.modelValue > 0)) return current;
-    const rawRatio = current.modelValue / prior.modelValue;
+    const anchor = input.priorMoveValue != null && input.priorMoveValue > 0
+      ? input.priorMoveValue
+      : prior.modelValue;
+    if (!(anchor > 0)) return current;
+    const rawRatio = current.modelValue / anchor;
     const cappedRatio = clamp(rawRatio, 1 - CLUB_MOVE_MAX_DROP, 1 / (1 - CLUB_MOVE_MAX_DROP));
     const applied = 1 + (cappedRatio - 1) * weight;
-    return { ...current, modelValue: round2(prior.modelValue * applied) };
+    return { ...current, modelValue: round2(anchor * applied) };
   }
   if (input.priorLeagueStrength != null && Number.isFinite(input.priorLeagueStrength)) {
     const weight = clamp(input.leagueChangeWeight ?? 1, 0, 1);

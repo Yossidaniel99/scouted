@@ -10,6 +10,7 @@ import {
 import { addUtcDays, eachUtcDate, type ReconstructionDayInput } from "./price-reconstruction";
 import {
   buildSeasonBaseline,
+  computeExchangeXIValue,
   leagueChangeWeightFor,
   leagueStrengthFor,
   type RecentFormInput,
@@ -454,6 +455,7 @@ export function buildReconstructionDays(input: {
   let moveFromTeamId: number | null = null;
   let parentLeagueId: number | null = null;
   let priorMove: NonNullable<ReconstructionDayInput["modelInput"]["priorMove"]> | null = null;
+  let priorMoveValue: number | null = null;
 
   for (const date of eachUtcDate(input.start, input.end)) {
     const labelledSeason = labelledSeasonForDate(date);
@@ -477,6 +479,7 @@ export function buildReconstructionDays(input: {
         teamPoints: carriedDay.modelInput.teamPoints ?? null,
         leagueStrength: leagueStrengthFor(carriedDay.modelInput.leagueId ?? priorLeagueId),
       };
+      priorMoveValue = computeExchangeXIValue(carriedDay.modelInput).modelValue;
       carriedSlice = null;
     }
     if (club.teamId != null) priorTeamId = club.teamId;
@@ -572,16 +575,30 @@ export function buildReconstructionDays(input: {
       ?? matchSeasonSlice(input.matches, input.fixtures, season - 1, date);
     const prior2 = primarySeasonSlice(input.seasonStats, season - 2)
       ?? matchSeasonSlice(input.matches, input.fixtures, season - 2, date);
-    const baseline = buildSeasonBaseline([
+    let baseline = buildSeasonBaseline([
       currentSeasonSlice(currentSlice, preMoveSlice, matchesSinceArrival, standing?.played ?? null),
       prior1,
       prior2,
     ]);
-
+    // Until he has played for the new club, keep the pre-move baseline. A club
+    // whose season has already started would otherwise replace that baseline
+    // on the transfer date and the price would fall before any appearance.
+    if (leagueMoveDate && currentSlice.minutes <= 0 && carriedDay?.modelInput.baseline) {
+      baseline = carriedDay.modelInput.baseline;
+    }
     const matchesAtNewClub =
       leagueMoveDate == null
         ? LEAGUE_CHANGE_FULL_MATCHES_SAFE
         : clubFixtures.filter((fixture) => fixture.date >= (leagueMoveDate ?? date) && fixture.date <= date).length;
+    // Hold the frozen pre-move value through the phase-in, and until he has
+    // actually played, so the cap cannot be measured from a reset baseline.
+    if (
+      priorMoveValue != null &&
+      matchesAtNewClub >= LEAGUE_CHANGE_FULL_MATCHES_SAFE &&
+      currentSlice.minutes > 0
+    ) {
+      priorMoveValue = null;
+    }
     const day: ReconstructionDayInput = {
       date,
       modelInput: {
@@ -596,6 +613,7 @@ export function buildReconstructionDays(input: {
         leagueChangeWeight: leagueMoveDate == null ? 1 : leagueChangeWeightFor(matchesAtNewClub),
         parentLeagueId,
         priorMove,
+        priorMoveValue,
         standingRank: standing?.rank ?? null,
         leagueTeamCount: standing?.teamCount ?? league?.teamCount ?? 20,
         teamPlayed: standing?.played ?? null,
