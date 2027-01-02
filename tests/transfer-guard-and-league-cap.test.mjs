@@ -339,3 +339,43 @@ test("a move onto a club that has already started the season stays inside the ca
     assert.ok(value >= before * 0.6 - 0.05, `${day.date} fell past the cap: ${before} -> ${value}`);
   }
 });
+
+test("a regular starter stays within 40 percent of the pre-move value after the new season is weighted in", () => {
+  const fixtures = [];
+  fixtures.push({
+    match_date: "2026-05-16", league_id: 78, season: 2025, home_team_id: 173, away_team_id: 174,
+    home_goals: 1, away_goals: 0, status: "FT",
+  });
+  const psv = ["2026-08-09", "2026-08-16", "2026-08-23", "2026-08-30", "2026-09-05", "2026-09-13", "2026-09-20", "2026-09-27", "2026-10-04", "2026-10-18", "2026-10-25", "2026-11-01", "2026-11-08"];
+  for (const date of ["2026-05-17", ...psv]) {
+    fixtures.push({
+      match_date: date, league_id: 88, season: date < "2026-07-01" ? 2025 : 2026,
+      home_team_id: 197, away_team_id: 198, home_goals: 1, away_goals: 0, status: "FT",
+    });
+  }
+  const matches = [
+    { match_date: "2026-05-17", api_team_id: 173, league_id: 78, minutes: 90, rating: 6.83, goals: 0, assists: 0, yellow_cards: 0, red_cards: 0, played: true, season: 2025 },
+  ];
+  for (const date of psv.filter((item) => item >= "2026-09-05")) {
+    matches.push({
+      match_date: date, api_team_id: 197, league_id: 88, minutes: 90, rating: 7.3,
+      goals: 0, assists: 0, yellow_cards: 0, red_cards: 0, played: true, season: 2026,
+    });
+  }
+  const days = buildReconstructionDays({
+    start: "2026-08-01",
+    end: "2026-11-08",
+    player: { birthDate: "1999-07-01", storedAge: 26, positionGroup: "DF", teamId: 197, leagueId: 88, name: "Lutsharel Geertruida" },
+    matches,
+    transfers: [{ transfer_date: "2026-08-21", from_team_id: 173, to_team_id: 197, from_team: "RB Leipzig", to_team: "PSV", fee_text: "Loan" }],
+    seasonStats: [
+      { season: 2025, league_id: 39, team_id: 71, minutes: 1715, rating: 6.83, goals: 0, assists: 0, team_played: 30 },
+      { season: 2024, league_id: 78, team_id: 173, minutes: 3041, rating: 7.41, goals: 8, assists: 5, team_played: 34 },
+    ],
+    fixtures,
+  });
+  const before = computeExchangeXIValue(days.find((day) => day.date === "2026-08-16").modelInput).modelValue;
+  const later = computeExchangeXIValue(days.find((day) => day.date === "2026-11-08").modelInput);
+  assert.ok(later.minutesShare >= 0.55);
+  assert.ok(later.modelValue >= before * 0.6 - 0.05, `starter fell past the cap: ${before} -> ${later.modelValue}`);
+});

@@ -590,15 +590,6 @@ export function buildReconstructionDays(input: {
       leagueMoveDate == null
         ? LEAGUE_CHANGE_FULL_MATCHES_SAFE
         : clubFixtures.filter((fixture) => fixture.date >= (leagueMoveDate ?? date) && fixture.date <= date).length;
-    // Hold the frozen pre-move value through the phase-in, and until he has
-    // actually played, so the cap cannot be measured from a reset baseline.
-    if (
-      priorMoveValue != null &&
-      matchesAtNewClub >= LEAGUE_CHANGE_FULL_MATCHES_SAFE &&
-      currentSlice.minutes > 0
-    ) {
-      priorMoveValue = null;
-    }
     const day: ReconstructionDayInput = {
       date,
       modelInput: {
