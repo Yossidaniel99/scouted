@@ -108,6 +108,57 @@ function emptyForm(): RecentFormInput {
   };
 }
 
+function sliceShare(slice: SeasonStatSlice): number {
+  if (slice.minutesShare != null && Number.isFinite(slice.minutesShare)) return slice.minutesShare;
+  const played = slice.teamPlayed && slice.teamPlayed > 0 ? slice.teamPlayed : 34;
+  return Math.min(1, Math.max(0, slice.minutes / (played * 90)));
+}
+
+/** Current-season evidence after a move: pre-move minutes keep the old club's match count. */
+function currentSeasonSlice(
+  current: SeasonStatSlice,
+  preMove: SeasonStatSlice | null,
+  matchesSinceArrival: number | null,
+  standingPlayed: number | null,
+): SeasonStatSlice | null {
+  const currentPlayed = matchesSinceArrival && matchesSinceArrival > 0
+    ? matchesSinceArrival
+    : standingPlayed;
+  if (!(current.minutes > 0) && !(preMove && preMove.minutes > 0)) return null;
+  if (!(current.minutes > 0)) return preMove;
+  const atClub = { ...current, teamPlayed: currentPlayed ?? current.teamPlayed };
+  if (!preMove || !(preMove.minutes > 0)) return atClub;
+  const minutes = preMove.minutes + atClub.minutes;
+  const ratingDen = (preMove.rating != null ? preMove.minutes : 0) + (atClub.rating != null ? atClub.minutes : 0);
+  const ratingNum =
+    (preMove.rating != null ? preMove.rating * preMove.minutes : 0) +
+    (atClub.rating != null ? atClub.rating * atClub.minutes : 0);
+  return {
+    season: current.season,
+    minutes,
+    rating: ratingDen > 0 ? ratingNum / ratingDen : null,
+    goals: preMove.goals + atClub.goals,
+    assists: preMove.assists + atClub.assists,
+    teamPlayed: currentPlayed ?? atClub.teamPlayed,
+    minutesShare: (sliceShare(preMove) * preMove.minutes + sliceShare(atClub) * atClub.minutes) / minutes,
+  };
+}
+
+function matchSeasonSlice(
+  matches: ReconstructionMatchRow[],
+  fixtures: ReconstructionFixtureRow[],
+  season: number,
+  asOf: string,
+): SeasonStatSlice | null {
+  const ytd = ytdFromMatches(matches, season, asOf);
+  if (!(ytd.slice.minutes > 0)) return null;
+  const teamId = [...matches].reverse().find((row) => row.season === season && row.match_date <= asOf)?.api_team_id ?? null;
+  const played = finishedClubFixtures(fixtures, teamId).filter(
+    (fixture) => fixture.season === season && fixture.date <= asOf,
+  ).length;
+  return { ...ytd.slice, teamPlayed: played > 0 ? played : null };
+}
+
 function primarySeasonSlice(rows: ReconstructionSeasonStatRow[], season: number): SeasonStatSlice | null {
   const matching = rows.filter((row) => row.season === season && row.minutes > 0);
   if (matching.length === 0) return null;
@@ -400,6 +451,7 @@ export function buildReconstructionDays(input: {
   let priorLeagueId: number | null = null;
   let priorTeamId: number | null = null;
   let leagueMoveDate: string | null = null;
+  let moveFromTeamId: number | null = null;
   let parentLeagueId: number | null = null;
   let priorMove: NonNullable<ReconstructionDayInput["modelInput"]["priorMove"]> | null = null;
 
@@ -408,8 +460,13 @@ export function buildReconstructionDays(input: {
     const club = clubOnDate(date, transfers, input.matches, fallbackClub, input.fixtures);
     if (priorLeagueId == null) priorLeagueId = club.leagueId;
     if (priorTeamId == null) priorTeamId = club.teamId;
-    if (club.teamId != null && priorTeamId != null && club.teamId !== priorTeamId && leagueMoveDate == null && carriedDay) {
+    // Each club change restarts the cap. Anchoring only the first move in the
+    // window left a later summer transfer priced against an earlier club, and
+    // the phase-in was already finished by the time the player actually moved.
+    if (club.teamId != null && priorTeamId != null && club.teamId !== priorTeamId && carriedDay) {
       leagueMoveDate = date;
+      moveFromTeamId = priorTeamId;
+      priorLeagueId = carriedDay.modelInput.leagueId ?? priorLeagueId;
       const loan = transfers.find((transfer) => transfer.transfer_date === date && isLoanFee(transfer.fee_text));
       parentLeagueId = loan ? priorLeagueId : null;
       priorMove = {
@@ -420,7 +477,10 @@ export function buildReconstructionDays(input: {
         teamPoints: carriedDay.modelInput.teamPoints ?? null,
         leagueStrength: leagueStrengthFor(carriedDay.modelInput.leagueId ?? priorLeagueId),
       };
+      carriedSlice = null;
     }
+    if (club.teamId != null) priorTeamId = club.teamId;
+    if (club.leagueId != null && leagueMoveDate == null) priorLeagueId = club.leagueId;
     const clubFixtures = finishedClubFixtures(input.fixtures, club.teamId);
     const matchDates = clubMatchDates(clubFixtures, club.teamId);
     const idle = carriedDay != null && isClubIdleDay(matchDates, date) && !transferOnDate(transfers, date);
@@ -440,7 +500,17 @@ export function buildReconstructionDays(input: {
       clubFixtures,
       teamId: club.teamId,
     });
-    const ytd = ytdFromMatches(input.matches, season, date);
+    // After a move, only appearances at the new club count as current form.
+    // Minutes earned before the move stay in their own slice, divided by the
+    // matches the previous club had actually played. Dividing those minutes by
+    // the new club's full season, including matches before he arrived, treated
+    // the registration gap as unused playing time and kept cutting value.
+    const clubMatches = leagueMoveDate == null
+      ? input.matches
+      : input.matches.filter(
+          (row) => row.api_team_id === club.teamId && row.match_date >= leagueMoveDate!,
+        );
+    const ytd = ytdFromMatches(clubMatches, season, date);
     let currentSlice = ytd.slice;
     let form = ytd.form;
     if (!ytd.hadMatchData && carriedSlice && carriedSlice.season === season) {
@@ -448,7 +518,33 @@ export function buildReconstructionDays(input: {
       form = carriedForm;
     } else if (ytd.hadMatchData) {
       carriedSlice = currentSlice;
-      carriedForm = form;
+      if (form.gamesPlayed > 0 || leagueMoveDate == null) carriedForm = form;
+    }
+    if (leagueMoveDate && form.gamesPlayed === 0 && carriedForm.gamesPlayed > 0) {
+      form = carriedForm;
+    }
+    const matchesSinceArrival =
+      leagueMoveDate == null
+        ? null
+        : clubFixtures.filter(
+            (fixture) =>
+              fixture.season === season &&
+              fixture.date >= leagueMoveDate! &&
+              fixture.date <= date,
+          ).length;
+    let preMoveSlice: SeasonStatSlice | null = null;
+    if (leagueMoveDate && moveFromTeamId != null) {
+      const preMove = ytdFromMatches(
+        input.matches.filter((row) => row.match_date < leagueMoveDate!),
+        season,
+        date,
+      );
+      if (preMove.slice.minutes > 0) {
+        const oldPlayed = finishedClubFixtures(input.fixtures, moveFromTeamId).filter(
+          (fixture) => fixture.season === season && fixture.date < leagueMoveDate!,
+        ).length;
+        preMoveSlice = { ...preMove.slice, teamPlayed: oldPlayed > 0 ? oldPlayed : null };
+      }
     }
 
     const standing = standingOnDate(timeline, club.leagueId, season, club.teamId, date);
@@ -468,12 +564,16 @@ export function buildReconstructionDays(input: {
       continue;
     }
     const league = club.leagueId != null ? SYNC_LEAGUE_BY_ID.get(club.leagueId) : undefined;
-    const prior1 = primarySeasonSlice(input.seasonStats, season - 1);
-    const prior2 = primarySeasonSlice(input.seasonStats, season - 2);
+    // Season totals are preferred, but a missing season row must not erase
+    // minutes that are already stored as match stats. Otherwise the first
+    // match of a new season, or a move onto a club that has already played,
+    // resets the baseline and the price falls far past the move cap.
+    const prior1 = primarySeasonSlice(input.seasonStats, season - 1)
+      ?? matchSeasonSlice(input.matches, input.fixtures, season - 1, date);
+    const prior2 = primarySeasonSlice(input.seasonStats, season - 2)
+      ?? matchSeasonSlice(input.matches, input.fixtures, season - 2, date);
     const baseline = buildSeasonBaseline([
-      currentSlice.minutes > 0
-        ? { ...currentSlice, teamPlayed: standing?.played ?? currentSlice.teamPlayed }
-        : null,
+      currentSeasonSlice(currentSlice, preMoveSlice, matchesSinceArrival, standing?.played ?? null),
       prior1,
       prior2,
     ]);

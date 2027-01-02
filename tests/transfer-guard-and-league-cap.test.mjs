@@ -195,3 +195,110 @@ test("a loan keeps part of the parent league and phases the change in after matc
   assert.equal(loanDay.parentLeagueId, 140);
   assert.equal(loanDay.leagueChangeWeight, 0);
 });
+
+test("a later move is capped against the club the player just left", () => {
+  const fixtures = [];
+  const add = (team, league, season, dates) => {
+    for (const date of dates) {
+      fixtures.push({
+        match_date: date,
+        league_id: league,
+        season,
+        home_team_id: team,
+        away_team_id: team + 1,
+        home_goals: 1,
+        away_goals: 0,
+        status: "FT",
+      });
+    }
+  };
+  add(51, 39, 2025, ["2026-05-24"]);
+  add(51, 39, 2026, ["2026-08-22", "2026-08-29"]);
+  add(59, 40, 2025, ["2026-01-10", "2026-02-14", "2026-04-18", "2026-05-02"]);
+  add(69, 40, 2025, ["2026-05-02"]);
+  add(69, 40, 2026, ["2026-08-15", "2026-08-22", "2026-08-29", "2026-09-05", "2026-09-12"]);
+  const days = buildReconstructionDays({
+    start: "2026-01-01",
+    end: "2026-09-12",
+    player: { birthDate: "2001-11-09", storedAge: 24, positionGroup: "DF", teamId: 69, leagueId: 40, name: "Eiran Cashin" },
+    matches: [
+      { match_date: "2026-02-14", api_team_id: 59, league_id: 40, minutes: 90, rating: 7.1, goals: 0, assists: 0, yellow_cards: 0, red_cards: 0, played: true, season: 2025 },
+      { match_date: "2026-08-22", api_team_id: 51, league_id: 39, minutes: 90, rating: 6.9, goals: 0, assists: 0, yellow_cards: 0, red_cards: 0, played: true, season: 2026 },
+    ],
+    transfers: [
+      { transfer_date: "2026-01-05", from_team_id: 51, to_team_id: 59, from_team: "Brighton", to_team: "Blackburn", fee_text: "Loan" },
+      { transfer_date: "2026-05-30", from_team_id: 59, to_team_id: 51, from_team: "Blackburn", to_team: "Brighton", fee_text: "Return from loan" },
+      { transfer_date: "2026-09-01", from_team_id: 51, to_team_id: 69, from_team: "Brighton", to_team: "Derby", fee_text: "Loan" },
+    ],
+    seasonStats: [
+      { season: 2025, league_id: 40, team_id: 59, minutes: 1800, rating: 6.9, goals: 1, assists: 1, team_played: 46 },
+      { season: 2024, league_id: 40, team_id: 69, minutes: 3000, rating: 7.1, goals: 2, assists: 1, team_played: 46 },
+    ],
+    fixtures,
+  });
+  const moveDay = days.find((day) => day.date === "2026-09-01").modelInput;
+  assert.equal(moveDay.priorMove?.leagueId, 39);
+  assert.equal(moveDay.leagueChangeWeight, 0);
+  assert.equal(moveDay.parentLeagueId, 39);
+  const series = reconstructDailySeries({ days });
+  const before = series.points.find((point) => point.date === "2026-08-30").price;
+  const trough = Math.min(
+    ...series.points.filter((point) => point.date >= "2026-09-01").map((point) => point.price),
+  );
+  assert.ok(trough >= before * 0.6 - 0.05, `later move fell past the cap: ${before} -> ${trough}`);
+});
+
+test("minutes from before a move are not divided by the new club's earlier matches", () => {
+  const fixtures = [];
+  for (const date of ["2026-05-17", "2026-08-23", "2026-08-30"]) {
+    fixtures.push({
+      match_date: date,
+      league_id: 39,
+      season: date < "2026-07-01" ? 2025 : 2026,
+      home_team_id: 36,
+      away_team_id: 40,
+      home_goals: 1,
+      away_goals: 0,
+      status: "FT",
+    });
+  }
+  for (const date of ["2026-05-10", "2026-08-16", "2026-08-23", "2026-08-30", "2026-09-07", "2026-09-14", "2026-09-20"]) {
+    fixtures.push({
+      match_date: date,
+      league_id: 94,
+      season: date < "2026-07-01" ? 2025 : 2026,
+      home_team_id: 230,
+      away_team_id: 231,
+      home_goals: 1,
+      away_goals: 1,
+      status: "FT",
+    });
+  }
+  const days = buildReconstructionDays({
+    start: "2026-08-01",
+    end: "2026-09-20",
+    player: { birthDate: "2007-03-01", storedAge: 19, positionGroup: "DF", teamId: 230, leagueId: 94, name: "Samuel Amissah" },
+    matches: [
+      { match_date: "2026-05-17", api_team_id: 36, league_id: 39, minutes: 70, rating: 6.8, goals: 0, assists: 0, yellow_cards: 0, red_cards: 0, played: true, season: 2025 },
+      { match_date: "2026-08-23", api_team_id: 36, league_id: 39, minutes: 20, rating: 6.5, goals: 0, assists: 0, yellow_cards: 0, red_cards: 0, played: true, season: 2026 },
+    ],
+    transfers: [
+      { transfer_date: "2026-08-30", from_team_id: 36, to_team_id: 230, from_team: "Fulham", to_team: "Estoril", fee_text: "Loan" },
+    ],
+    seasonStats: [],
+    fixtures,
+  });
+  const before = days.find((day) => day.date === "2026-08-29").modelInput;
+  const after = days.find((day) => day.date === "2026-09-07").modelInput;
+  assert.ok(before.baseline && after.baseline);
+  assert.ok(
+    after.baseline.minutesShare >= before.baseline.minutesShare * 0.8,
+    `pre-move minutes were diluted: ${before.baseline.minutesShare} -> ${after.baseline.minutesShare}`,
+  );
+  const series = reconstructDailySeries({ days });
+  const pre = series.points.find((point) => point.date === "2026-08-29").price;
+  const trough = Math.min(
+    ...series.points.filter((point) => point.date >= "2026-08-30").map((point) => point.price),
+  );
+  assert.ok(trough >= pre * 0.6 - 0.05, `registration gap fell past the cap: ${pre} -> ${trough}`);
+});
