@@ -2,6 +2,7 @@ import Link from "next/link";
 import { AccountSecurity } from "@/components/AccountSecurity";
 import { GuestSaveBanner } from "@/components/GuestSaveBanner";
 import { ProfileEditor } from "@/components/ProfileEditor";
+import { PwaRegister } from "@/components/PwaRegister";
 import { getSessionUser } from "@/lib/auth";
 import { TrophyCabinet } from "@/components/TrophyCabinet";
 import { evaluateAchievementsForRequest } from "@/lib/achievements";
@@ -33,6 +34,7 @@ export default async function ProfilePage() {
         </p>
       </div>
       <GuestSaveBanner show={user.isGuest} />
+      <PwaRegister placement="profile" />
       <ProfileEditor
         displayName={user.displayName}
         avatarUrl={user.avatarUrl}

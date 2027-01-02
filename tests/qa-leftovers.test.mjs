@@ -24,9 +24,10 @@ test("header install control, market spacing, pitch value, and nav contrast stay
   const card = readFileSync(new URL("../src/lib/best-call-card.tsx", import.meta.url), "utf8");
   const sticky = readFileSync(new URL("../src/components/StickyTradeBar.tsx", import.meta.url), "utf8");
 
-  assert.match(pwa, /xi-install/);
+  assert.match(pwa, /xi-install-header/);
   assert.match(pwa, /aria-label="Install app"/);
-  assert.match(css, /\.xi-install-label/);
+  assert.match(css, /\.xi-install-header/);
+  assert.match(css, /\.xi-day-change/);
   assert.match(css, /color: #d7deea/);
   assert.match(market, /gap: 4/);
   assert.match(pitch, /formatPlayMoney\(holding\.value\)/);
@@ -35,7 +36,9 @@ test("header install control, market spacing, pitch value, and nav contrast stay
   assert.match(calls, /YesterdayReveal/);
   assert.match(today, /personalYesterdaySummary/);
   assert.match(yesterday, /personalYesterdaySummary/);
-  assert.match(card, /fontSize: 68/);
+  assert.match(card, /fontSize: 84/);
+  const profile = readFileSync(new URL("../src/app/profile/page.tsx", import.meta.url), "utf8");
+  assert.match(profile, /placement="profile"/);
   assert.match(sticky, /rect\.bottom < 0/);
   assert.match(sticky, /useState\(false\)/);
 });

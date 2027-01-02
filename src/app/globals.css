@@ -555,17 +555,7 @@ select {
 }
 
 .xi-install {
-  min-width: 44px;
-  padding: 0 10px;
-  justify-content: center;
   flex: 0 0 auto;
-}
-
-.xi-install-icon {
-  display: none;
-  font-size: 16px;
-  font-weight: 800;
-  line-height: 1;
 }
 
 .xi-share-preview {
@@ -576,17 +566,13 @@ select {
 }
 
 @media (max-width: 799px) {
-  .xi-install-label {
-    display: none;
-  }
-
-  .xi-install-icon {
-    display: inline;
+  .xi-install-header {
+    display: none !important;
   }
 
   .xi-header-brand {
     flex: 1 1 auto;
-    overflow: hidden;
+    min-width: 0;
   }
 
   .xi-header-actions {
@@ -595,6 +581,12 @@ select {
 
   .xi-brand {
     font-size: 15px;
+  }
+}
+
+@media (max-width: 480px) {
+  .xi-day-change {
+    display: none;
   }
 }
 

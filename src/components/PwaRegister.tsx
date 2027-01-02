@@ -7,37 +7,52 @@ type InstallPromptEvent = Event & {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 };
 
-export function PwaRegister() {
+const INSTALL_EVENT = "xi-install-prompt";
+
+function readInstallEvent(): InstallPromptEvent | null {
+  return (window as unknown as { xiInstallEvent?: InstallPromptEvent | null }).xiInstallEvent ?? null;
+}
+
+export function PwaRegister({ placement = "header" }: { placement?: "header" | "profile" }) {
   const [installEvent, setInstallEvent] = useState<InstallPromptEvent | null>(null);
 
   useEffect(() => {
-    if ("serviceWorker" in navigator) {
+    if (placement === "header" && "serviceWorker" in navigator) {
       void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
     }
     function onPrompt(event: Event) {
       event.preventDefault();
-      setInstallEvent(event as InstallPromptEvent);
+      const promptEvent = event as InstallPromptEvent;
+      (window as unknown as { xiInstallEvent?: InstallPromptEvent | null }).xiInstallEvent = promptEvent;
+      window.dispatchEvent(new Event(INSTALL_EVENT));
+    }
+    function onReady() {
+      setInstallEvent(readInstallEvent());
     }
     window.addEventListener("beforeinstallprompt", onPrompt);
-    return () => window.removeEventListener("beforeinstallprompt", onPrompt);
-  }, []);
+    window.addEventListener(INSTALL_EVENT, onReady);
+    onReady();
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onPrompt);
+      window.removeEventListener(INSTALL_EVENT, onReady);
+    };
+  }, [placement]);
 
   if (!installEvent) return null;
   return (
     <button
       type="button"
-      className="chip xi-install"
+      className={placement === "header" ? "chip xi-install xi-install-header" : "lime-btn"}
       aria-label="Install app"
       title="Install app"
       onClick={async () => {
         await installEvent.prompt();
+        (window as unknown as { xiInstallEvent?: InstallPromptEvent | null }).xiInstallEvent = null;
+        window.dispatchEvent(new Event(INSTALL_EVENT));
         setInstallEvent(null);
       }}
     >
-      <span className="xi-install-icon" aria-hidden>
-        ↓
-      </span>
-      <span className="xi-install-label">Install app</span>
+      Install app
     </button>
   );
 }
