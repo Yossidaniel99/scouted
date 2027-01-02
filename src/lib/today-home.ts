@@ -26,5 +26,13 @@ export async function readTodayHome(userId: number) {
   } else {
     suggested = { href: "/market", label: "Scout the market" };
   }
-  return { calls, streak, openDuels, yesterday, division, suggested };
+  return {
+    calls,
+    streak,
+    openDuels,
+    yesterday,
+    division,
+    suggested,
+    personalYesterday: calls?.previous ?? null,
+  };
 }

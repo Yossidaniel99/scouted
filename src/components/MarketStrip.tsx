@@ -38,7 +38,7 @@ export async function MarketStrip({
           {formatPct(index.returnPct)}
         </div>
       </div>
-      <div>
+      <div style={{ display: "grid", gap: 4, justifyItems: "start" }}>
         <div className="muted" style={{ fontSize: 11 }}>Daily Calls</div>
         {banner ? (
           <CallsCountdown
@@ -49,7 +49,7 @@ export async function MarketStrip({
         ) : (
           <strong>—</strong>
         )}
-        <Link href="/calls" className="tap-link" style={{ fontSize: 12, minHeight: 44 }}>
+        <Link href="/calls" className="tap-link" style={{ fontSize: 12, minHeight: 44, marginTop: 2 }}>
           Play
         </Link>
       </div>

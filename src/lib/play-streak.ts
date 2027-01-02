@@ -10,7 +10,81 @@ export type PlayStreakView = {
   daysToNextFreeze: number;
 };
 
+async function backfillPlayDays(userId: number): Promise<void> {
+  const callDays = await sql<{ day_key: string }>(
+    "select day_key from daily_calls where user_id = $1",
+    [userId],
+  );
+  for (const row of callDays) {
+    await sql(
+      `insert into play_days (user_id, day_key, source)
+       values ($1, $2, 'daily_call')
+       on conflict do nothing`,
+      [userId, row.day_key],
+    );
+  }
+  const trades = await sql<{ created_at: string | Date }>(
+    "select created_at from trades where user_id = $1",
+    [userId],
+  );
+  for (const row of trades) {
+    const at = row.created_at instanceof Date ? row.created_at : new Date(row.created_at);
+    if (Number.isNaN(at.getTime())) continue;
+    await sql(
+      `insert into play_days (user_id, day_key, source)
+       values ($1, $2, 'trade')
+       on conflict do nothing`,
+      [userId, dayKeyInZone(at)],
+    );
+  }
+}
+
+function streakEndingOn(days: string[], lastDay: string): number {
+  const set = new Set(days);
+  let streak = 0;
+  let cursor = lastDay;
+  while (set.has(cursor)) {
+    streak += 1;
+    cursor = previousDayKey(cursor);
+  }
+  return streak;
+}
+
+async function repairMissingPlayStreak(userId: number): Promise<void> {
+  await backfillPlayDays(userId);
+  const todayKey = dayKeyInZone(new Date());
+  const existing = await sql<{ streak_count: number; last_play_day: string | null }>(
+    "select streak_count, last_play_day from play_streaks where user_id = $1",
+    [userId],
+  );
+  const stored = existing[0];
+  if (stored && stored.streak_count > 0) return;
+
+  const rows = await sql<{ day_key: string }>(
+    "select day_key from play_days where user_id = $1 order by day_key asc",
+    [userId],
+  );
+  const days = rows.map((row) => row.day_key);
+  const last = days[days.length - 1] ?? null;
+  if (!last) return;
+  const yesterday = previousDayKey(todayKey);
+  if (last !== todayKey && last !== yesterday) return;
+  const streak = streakEndingOn(days, last);
+  await sql(
+    `insert into play_streaks (
+       user_id, streak_count, last_play_day, freeze_available, days_since_freeze, updated_at
+     ) values ($1, $2, $3, 0, $2, now())
+     on conflict (user_id) do update set
+       streak_count = excluded.streak_count,
+       last_play_day = excluded.last_play_day,
+       updated_at = now()
+     where play_streaks.streak_count = 0`,
+    [userId, streak, last],
+  );
+}
+
 export async function readPlayStreak(userId: number): Promise<PlayStreakView> {
+  await repairMissingPlayStreak(userId).catch(() => undefined);
   const todayKey = dayKeyInZone(new Date());
   const rows = await sql<{
     streak_count: number;

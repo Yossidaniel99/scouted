@@ -26,15 +26,15 @@ export function BestCallCardView({ reveal }: { reveal: YesterdayBestCall }) {
     >
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%" }}>
         <div style={{ display: "flex", flexDirection: "column" }}>
-          <div style={{ display: "flex", color: LIME, fontSize: 28, fontWeight: 800 }}>Exchange XI</div>
-          <div style={{ display: "flex", color: MUTED, fontSize: 18 }}>exchangexi.com</div>
+          <div style={{ display: "flex", color: LIME, fontSize: 44, fontWeight: 800 }}>Exchange XI</div>
+          <div style={{ display: "flex", color: MUTED, fontSize: 30 }}>exchangexi.com</div>
         </div>
         <div
           style={{
             display: "flex",
             background: LIME,
             color: "#14200a",
-            fontSize: 18,
+            fontSize: 28,
             fontWeight: 800,
             padding: "8px 14px",
             borderRadius: 999,
@@ -46,8 +46,8 @@ export function BestCallCardView({ reveal }: { reveal: YesterdayBestCall }) {
 
       {reveal.status !== "ready" || !best ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <div style={{ display: "flex", fontSize: 42, fontWeight: 800 }}>Yesterday&apos;s best call</div>
-          <div style={{ display: "flex", color: MUTED, fontSize: 24 }}>
+          <div style={{ display: "flex", fontSize: 56, fontWeight: 800 }}>Yesterday&apos;s best call</div>
+          <div style={{ display: "flex", color: MUTED, fontSize: 34 }}>
             {reveal.status === "waiting"
               ? "Yesterday's Daily Calls are waiting on the next price update."
               : "No human Daily Calls were scored for this day."}
@@ -68,27 +68,27 @@ export function BestCallCardView({ reveal }: { reveal: YesterdayBestCall }) {
             }}
           >
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              <div style={{ display: "flex", color: MUTED, fontSize: 20 }}>Rarest successful call · {reveal.callDay}</div>
-              <div style={{ display: "flex", fontSize: 52, fontWeight: 800 }}>{best.shortName}</div>
-              <div style={{ display: "flex", color: MUTED, fontSize: 22 }}>{best.club}</div>
+              <div style={{ display: "flex", color: MUTED, fontSize: 30 }}>Rarest successful call · {reveal.callDay}</div>
+              <div style={{ display: "flex", fontSize: 68, fontWeight: 800 }}>{best.shortName}</div>
+              <div style={{ display: "flex", color: MUTED, fontSize: 34 }}>{best.club}</div>
             </div>
             <div style={{ display: "flex", gap: 28 }}>
               <div style={{ display: "flex", flexDirection: "column" }}>
-                <div style={{ display: "flex", color: MUTED, fontSize: 16 }}>Move</div>
-                <div style={{ display: "flex", color: UP, fontSize: 36, fontWeight: 800 }}>{formatPct(best.changePct)}</div>
+                <div style={{ display: "flex", color: MUTED, fontSize: 26 }}>Move</div>
+                <div style={{ display: "flex", color: UP, fontSize: 48, fontWeight: 800 }}>{formatPct(best.changePct)}</div>
               </div>
               <div style={{ display: "flex", flexDirection: "column" }}>
-                <div style={{ display: "flex", color: MUTED, fontSize: 16 }}>Callers</div>
-                <div style={{ display: "flex", fontSize: 36, fontWeight: 800 }}>{best.callerCount}</div>
+                <div style={{ display: "flex", color: MUTED, fontSize: 26 }}>Callers</div>
+                <div style={{ display: "flex", fontSize: 48, fontWeight: 800 }}>{best.callerCount}</div>
               </div>
               <div style={{ display: "flex", flexDirection: "column" }}>
-                <div style={{ display: "flex", color: MUTED, fontSize: 16 }}>Rarity</div>
-                <div style={{ display: "flex", color: LIME, fontSize: 36, fontWeight: 800 }}>
+                <div style={{ display: "flex", color: MUTED, fontSize: 26 }}>Rarity</div>
+                <div style={{ display: "flex", color: LIME, fontSize: 48, fontWeight: 800 }}>
                   {best.rarityMult.toFixed(2)}×
                 </div>
               </div>
             </div>
-            <div style={{ display: "flex", color: MUTED, fontSize: 20 }}>
+            <div style={{ display: "flex", color: MUTED, fontSize: 30 }}>
               Called by {best.callers.map((caller) => caller.displayName).join(", ") || "a human trader"}
             </div>
           </div>
@@ -104,11 +104,11 @@ export function BestCallCardView({ reveal }: { reveal: YesterdayBestCall }) {
               padding: 28,
             }}
           >
-            <div style={{ display: "flex", fontSize: 24, fontWeight: 800 }}>Top 3 rare calls</div>
+            <div style={{ display: "flex", fontSize: 36, fontWeight: 800 }}>Top 3 rare calls</div>
             {reveal.top.map((pick, index) => (
               <div
                 key={pick.playerId}
-                style={{ display: "flex", justifyContent: "space-between", fontSize: 24, fontWeight: 700 }}
+                style={{ display: "flex", justifyContent: "space-between", fontSize: 34, fontWeight: 700 }}
               >
                 <div style={{ display: "flex" }}>
                   {index + 1}. {pick.shortName}

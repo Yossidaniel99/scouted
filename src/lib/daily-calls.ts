@@ -15,6 +15,11 @@ import {
   rarityMultiplier,
 } from "./daily-calls-score";
 import { insertNotification } from "./notifications";
+import { playStreakCount } from "./play-streak";
+
+async function playStreakForCalls(userId: number): Promise<number> {
+  return playStreakCount(userId).catch(() => 0);
+}
 
 export class DailyCallError extends Error {
   status: number;
@@ -82,6 +87,7 @@ export type DailyCallsState = {
   mine: DailyCallView | null;
   previous: DailyCallView | null;
   totals: CallTotalsView;
+  playStreak: number;
   board: CallBoardRow[];
   boardDay: string | null;
 };
@@ -664,6 +670,7 @@ export async function readDailyCallsState(
     totals: userId
       ? await readTotals(userId, window.callDay)
       : { totalScore: 0, daysPlayed: 0, currentStreak: 0, bestStreak: 0, lastCallDay: null },
+    playStreak: userId ? await playStreakForCalls(userId) : 0,
     board: await readBoard(boardDay),
     boardDay,
   };
